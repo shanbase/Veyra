@@ -78,6 +78,7 @@ import { MessageActionMenu, type MessageActionMenuState } from "./MessageActionM
 import { ForwardMessageDialog } from "./ForwardMessageDialog";
 import { ReportMessageDialog } from "./ReportMessageDialog";
 import { useCall } from "@/components/calls/CallProvider";
+import { CALLS_ENABLED } from "@/lib/calls";
 import { CallLogCard, parseCallLog } from "@/components/chat/CallLogCard";
 
 
@@ -2140,7 +2141,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
             {muted ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
           </Button>
         )}
-        {isDM && conversationIdProp && callContext && (() => {
+        {CALLS_ENABLED && isDM && conversationIdProp && callContext && (() => {
           const myCall = callContext.activeCall?.conversationId === conversationIdProp;
           const live = callContext.liveCallFor(conversationIdProp);
           const inCallElsewhere = !!callContext.activeCall && !myCall;

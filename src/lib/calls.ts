@@ -22,6 +22,10 @@ const OPUS_FRAME = 960; // 20 ms @ 48 kHz
 // true to re-enable once Opus audio is verified end-to-end.
 const OPUS_ENABLED = false;
 
+// Voice calling UI is hidden while the feature is in heavy development.
+// Flip to true to re-show the call button (server support stays intact).
+export const CALLS_ENABLED = false;
+
 let opusSupportPromise: Promise<boolean> | null = null;
 function opusSupported(): Promise<boolean> {
   if (!OPUS_ENABLED) return Promise.resolve(false);
