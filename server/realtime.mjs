@@ -293,21 +293,6 @@ async function deliverBroadcasts(messages) {
   }
 }
 
-// Call signalling (invite/accept/decline/end) rides the same Supabase
-// Realtime broadcast transport as DB changes, but on a dedicated 'call-signal'
-// event sent to each member's user topic so ringing works app-wide, not just
-// inside the open conversation.
-export async function publishCallSignal(payload, userIds) {
-  const ids = [...new Set((userIds || []).filter(Boolean))];
-  if (!ids.length) return;
-  const messages = ids.map((userId) => ({
-    topic: mariaDbRealtimeTopic(userId),
-    event: 'call-signal',
-    payload,
-  }));
-  await deliverBroadcasts(messages);
-}
-
 export function changeFromDataRequest(payload, result) {
   const table = payload?.table;
   const operation = payload?.operation;

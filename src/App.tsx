@@ -7,7 +7,6 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AndroidUpdateCheck } from "@/components/AndroidUpdateCheck";
 import { MaintenanceGate } from "@/components/MaintenanceGate";
-import { CallProvider } from "@/components/calls/CallProvider";
 
 const Index = lazy(() => import("./pages/Index"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -38,7 +37,6 @@ const App = () => (
         <Sonner />
         <BrowserRouter>
           <MaintenanceGate>
-          <CallProvider>
           <Suspense fallback={<RouteLoading />}>
             <Routes>
               <Route path="/" element={<Index />} />
@@ -54,7 +52,6 @@ const App = () => (
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
-          </CallProvider>
           </MaintenanceGate>
         </BrowserRouter>
       </TooltipProvider>
