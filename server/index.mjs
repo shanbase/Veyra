@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { pool } from './db.mjs';
 import { createApp } from './app.mjs';
 import { closeRedis } from './redis.mjs';
-import { isCallUpgradePath, handleCallUpgrade } from './calls.mjs';
+import { isCallUpgradePath, handleCallUpgrade, isMumbleUpgradePath, handleMumbleUpgrade } from './calls.mjs';
 
 const isProduction = process.env.NODE_ENV === 'production';
 // Altare/other PaaS inject PORT automatically; 3001 is the local default.
@@ -58,11 +58,16 @@ let server;
 function listen() {
   server = app.listen(port, '0.0.0.0');
 
-  // Voice calls: the audio/signalling socket upgrades on /api/calls/ws. Any
-  // other upgrade path is rejected — nothing else on this server uses WS.
+  // Voice calls: the signalling socket upgrades on /api/calls/ws and the
+  // Mumble voice proxy on /api/calls/mumble-ws. Any other upgrade path is
+  // rejected — nothing else on this server uses WS.
   server.on('upgrade', (req, socket, head) => {
     if (isCallUpgradePath(req)) {
       handleCallUpgrade(req, socket, head);
+      return;
+    }
+    if (isMumbleUpgradePath(req)) {
+      handleMumbleUpgrade(req, socket, head);
       return;
     }
     socket.destroy();

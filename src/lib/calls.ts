@@ -1,65 +1,13 @@
 import { apiFetch, getNativeSessionToken, isNativeVeyraApp } from "@/lib/nativeSession";
+import { MumbleCallSession, type MumbleCredentials } from "@/lib/mumbleCall";
 
-// Voice calls: PCM16 16 kHz mono, 20 ms frames (640 bytes) over
-// /api/calls/ws. The server mixes all speakers and returns one stream per
-// listener. Signalling (invite/accept/decline/end) travels separately over
-// Supabase Realtime 'call-signal' events — see CallProvider.
+// Voice calls: signalling (invite/accept/decline/end, participant list,
+// mute badges) travels over /api/calls/ws as JSON, and audio travels through
+// a dedicated Mumble server reached via mumble-web-proxy — see mumbleCall.ts
+// and docs/calls.md.
 
-export const CALL_FRAME_SAMPLES = 320;
-export const CALL_SAMPLE_RATE = 16000;
-
-// Opus transport: WebCodecs AudioEncoder/Decoder at 48 kHz (the only rate
-// Opus supports there), resampled from our 16 kHz mix rate. Packets are
-// ~12x smaller than PCM and conceal small losses. The server tags Opus
-// frames with a 0x01 prefix byte; raw 640-byte frames stay PCM for
-// backward compatibility with older clients/servers.
-const OPUS_TAG = 0x01;
-const OPUS_RATE = 48000;
-const OPUS_FRAME = 960; // 20 ms @ 48 kHz
-
-// Opus transport is disabled until the WebCodecs chain is proven clean —
-// clients negotiate PCM16 which has worked reliably since 1.2.9. Flip to
-// true to re-enable once Opus audio is verified end-to-end.
-const OPUS_ENABLED = false;
-
-// Voice calling UI is hidden while the feature is in heavy development.
-// Flip to true to re-show the call button (server support stays intact).
-export const CALLS_ENABLED = false;
-
-let opusSupportPromise: Promise<boolean> | null = null;
-function opusSupported(): Promise<boolean> {
-  if (!OPUS_ENABLED) return Promise.resolve(false);
-  if (!opusSupportPromise) {
-    opusSupportPromise = (async () => {
-      try {
-        if (typeof AudioEncoder === "undefined" || typeof AudioDecoder === "undefined") return false;
-        const [enc, dec] = await Promise.all([
-          AudioEncoder.isConfigSupported({ codec: "opus", sampleRate: OPUS_RATE, numberOfChannels: 1, bitrate: 24000 } as AudioEncoderConfig),
-          AudioDecoder.isConfigSupported({ codec: "opus", sampleRate: OPUS_RATE, numberOfChannels: 1 } as AudioDecoderConfig),
-        ]);
-        return Boolean(enc.supported && dec.supported);
-      } catch {
-        return false;
-      }
-    })();
-  }
-  return opusSupportPromise;
-}
-
-// 16 kHz Int16 -> 48 kHz Float32, linear interpolation (960 samples).
-function upsampleTo48k(pcm: Int16Array): Float32Array {
-  const out = new Float32Array(OPUS_FRAME);
-  const step = (CALL_FRAME_SAMPLES - 1) / (OPUS_FRAME - 1);
-  for (let i = 0; i < OPUS_FRAME; i++) {
-    const p = i * step;
-    const i0 = Math.min(Math.floor(p), CALL_FRAME_SAMPLES - 1);
-    const frac = p - i0;
-    const a = pcm[i0] / 0x8000;
-    const b = pcm[Math.min(i0 + 1, CALL_FRAME_SAMPLES - 1)] / 0x8000;
-    out[i] = a + (b - a) * frac;
-  }
-  return out;
-}
+// Voice calling UI is shown now that audio runs on the Mumble transport.
+export const CALLS_ENABLED = true;
 
 export type CallParticipant = { userId: string; name: string; avatarUrl?: string; muted: boolean };
 
@@ -205,21 +153,12 @@ async function wsUrl() {
 
 export class CallSession {
   private ws: WebSocket | null = null;
-  private audioCtx: AudioContext | null = null;
-  private worklet: AudioWorkletNode | null = null;
-  private stream: MediaStream | null = null;
-  private nextPlayTime = 0;
-  private muted = false;      // effective mute sent to the server/others
+  private mumble: MumbleCallSession | null = null;
+  private muted = false;      // effective mute sent to others
   private userMuted = false;  // the user's own mute toggle
   private deafened = false;   // deafen = self-mute + local playback mute
   private closed = false;
   private micDenied = false;
-  private opusCapable = false;
-  private opusActive = false;
-  private opusEncoder: AudioEncoder | null = null;
-  private opusDecoder: AudioDecoder | null = null;
-  private opusTxTs = 0;
-  private opusRxTs = 0;
   readonly callId: string;
   readonly conversationId: string;
   participants: CallParticipant[] = [];
@@ -239,13 +178,12 @@ export class CallSession {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 
   private attachSocket(ws: WebSocket) {
-    ws.binaryType = "arraybuffer";
     ws.onmessage = (event) => {
       if (typeof event.data === "string") {
         this.handleSignal(JSON.parse(event.data));
-      } else {
-        this.playFrame(event.data as ArrayBuffer);
       }
+      // Binary audio frames are legacy — the Mumble transport carries audio
+      // now, so anything binary arriving here is ignored.
     };
     ws.onclose = () => {
       if (this.closed) return;
@@ -280,40 +218,7 @@ export class CallSession {
 
   private sendJoin() {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      // Claim Opus only when encoder AND decoder were actually created —
-      // the server mirrors this in `welcome.codec` and will send Opus frames
-      // back, which we cannot decode without a live AudioDecoder.
-      const opusReady = Boolean(this.opusEncoder && this.opusDecoder);
-      this.ws.send(JSON.stringify({ type: "join", callId: this.callId, codec: opusReady ? "opus" : "pcm" }));
-    }
-  }
-
-  private async ensureOpus() {
-    if (this.opusEncoder || this.opusDecoder) return;
-    try {
-      const encoder = new AudioEncoder({
-        output: (chunk) => {
-          const data = new Uint8Array(chunk.byteLength);
-          chunk.copyTo(data);
-          const tagged = new Uint8Array(1 + data.length);
-          tagged[0] = OPUS_TAG;
-          tagged.set(data, 1);
-          if (this.ws && this.ws.readyState === WebSocket.OPEN && !this.muted) {
-            this.ws.send(tagged.buffer);
-          }
-        },
-        error: () => { this.opusActive = false; },
-      });
-      await encoder.configure({ codec: "opus", sampleRate: OPUS_RATE, numberOfChannels: 1, bitrate: 24000 } as AudioEncoderConfig);
-      const decoder = new AudioDecoder({
-        output: (audioData) => this.playOpusData(audioData),
-        error: () => {},
-      });
-      await decoder.configure({ codec: "opus", sampleRate: OPUS_RATE, numberOfChannels: 1 } as AudioDecoderConfig);
-      this.opusEncoder = encoder;
-      this.opusDecoder = decoder;
-    } catch {
-      this.opusActive = false;
+      this.ws.send(JSON.stringify({ type: "join", callId: this.callId }));
     }
   }
 
@@ -334,150 +239,46 @@ export class CallSession {
     }
   }
 
+  private async mumbleCredentials(): Promise<MumbleCredentials> {
+    const body = await callApi("/mumble", {
+      method: "POST",
+      body: JSON.stringify({ callId: this.callId }),
+    });
+    if (!body?.url || !body?.channel || !body?.username) {
+      throw new Error(body?.error || "Voice server is not configured.");
+    }
+    return {
+      url: String(body.url),
+      username: String(body.username),
+      password: String(body.password || ""),
+      channel: String(body.channel),
+    };
+  }
+
   async start(): Promise<void> {
+    // Audio transport first: if the Mumble connect fails we never join the
+    // signalling room, so nobody sees us as a participant who can't speak.
+    this.mumble = await MumbleCallSession.connect(() => this.mumbleCredentials(), {
+      onError: (message) => this.events.onError?.(message),
+    });
+    // Mic is optional: users without one (or who deny permission) still join
+    // and hear the call — Mumble simply receives no voice from them.
+    await this.mumble.startMic().catch(() => {
+      this.micDenied = true;
+      this.events.onMicDenied?.();
+    });
+
     const url = await wsUrl();
     this.ws = new WebSocket(url);
     this.attachSocket(this.ws);
     await this.waitOpen(this.ws);
-
-    // AudioContext is created up-front for PLAYBACK even when the mic fails —
-    // mic-less users must still hear the call. It starts 'suspended' under
-    // autoplay policy; playFrame() keeps retrying resume() until it runs.
-    this.audioCtx = new AudioContext({ latencyHint: "interactive" });
-    void this.audioCtx.resume().catch(() => {});
-
-    // Opus support check is cheap and cached — do it before join so the
-    // codec preference reaches the server in the join message. ensureOpus()
-    // must run BEFORE sendJoin: the codec we claim must reflect a decoder
-    // that actually exists, or the server sends Opus we can't play (total
-    // silence — this was the 1.2.10 audio outage).
-    this.opusCapable = await opusSupported();
-    if (this.opusCapable) await this.ensureOpus();
-
-    // Mic is optional: users without one (or who deny permission) still join
-    // and hear the call — the server simply receives no frames from them.
-    await this.startMic().catch(() => {
-      this.micDenied = true;
-      this.events.onMicDenied?.();
-    });
     this.sendJoin();
-  }
-
-  private scriptProcessor: ScriptProcessorNode | null = null;
-
-  private async startMic() {
-    if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone API unavailable.");
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
-        // Chrome/Edge expose stronger RNNoise-based processing through the
-        // non-standard goog* constraints — ignored harmlessly elsewhere.
-        googEchoCancellation: true,
-        googNoiseSuppression: true,
-        googAutoGainControl: true,
-        googHighpassFilter: true,
-        googTypingNoiseDetection: true,
-      } as MediaTrackConstraints,
-      video: false,
-    });
-    const source = this.audioCtx!.createMediaStreamSource(this.stream);
-
-    let workletReady = false;
-    if (this.audioCtx.audioWorklet) {
-      try {
-        await this.audioCtx.audioWorklet.addModule("/call-capture-worklet.js");
-        workletReady = true;
-      } catch {
-        // Worklet failed to load — fall through to the ScriptProcessor path
-        // instead of giving up on the mic entirely.
-      }
-    }
-    if (workletReady) {
-      this.worklet = new AudioWorkletNode(this.audioCtx!, "call-capture");
-      this.worklet.port.onmessage = (event) => {
-        this.sendAudioFrame(new Int16Array(event.data as ArrayBuffer));
-      };
-      source.connect(this.worklet);
-      // The worklet only feeds the socket — never connect it to destination or
-      // the user hears their own mic back.
-      return;
-    }
-
-    // Fallback for WebViews without AudioWorklet: ScriptProcessorNode is
-    // deprecated but universally supported. It must stay connected to pull
-    // audio, so route it through a zero-gain node to avoid feedback.
-    const step = this.audioCtx.sampleRate / CALL_SAMPLE_RATE;
-    const pending: number[] = [];
-    const out = new Float32Array(CALL_FRAME_SAMPLES);
-    let outPos = 0;
-    let outLen = 0;
-    const processor = this.audioCtx.createScriptProcessor(2048, 1, 1);
-    processor.onaudioprocess = (event) => {
-      const input = event.inputBuffer.getChannelData(0);
-      for (let i = 0; i < input.length; i++) pending.push(input[i]);
-      while (outPos + step <= pending.length) {
-        const i0 = Math.floor(outPos);
-        const frac = outPos - i0;
-        const a = pending[i0];
-        const b = pending[i0 + 1] || a;
-        out[outLen++] = a + (b - a) * frac;
-        outPos += step;
-        if (outLen === CALL_FRAME_SAMPLES) {
-          outLen = 0;
-          const pcm = new Int16Array(CALL_FRAME_SAMPLES);
-          for (let i = 0; i < CALL_FRAME_SAMPLES; i++) {
-            const s = Math.max(-1, Math.min(1, out[i]));
-            pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
-          }
-          this.sendAudioFrame(pcm);
-        }
-      }
-      const consumed = Math.floor(outPos);
-      if (consumed > 0) {
-        pending.splice(0, consumed);
-        outPos -= consumed;
-      }
-      if (pending.length > this.audioCtx!.sampleRate) pending.splice(0, pending.length - this.audioCtx!.sampleRate);
-    };
-    const muteGain = this.audioCtx.createGain();
-    muteGain.gain.value = 0;
-    source.connect(processor);
-    processor.connect(muteGain);
-    muteGain.connect(this.audioCtx.destination);
-    this.scriptProcessor = processor;
-  }
-
-  private sendAudioFrame(pcm: Int16Array) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN || this.muted) return;
-    if (this.opusActive && this.opusEncoder) {
-      // Backpressure: if the encoder is backed up, drop the frame rather
-      // than queueing seconds of stale audio.
-      if (this.opusEncoder.encodeQueueSize > 12) return;
-      const audioData = new AudioData({
-        format: "f32",
-        sampleRate: OPUS_RATE,
-        numberOfFrames: OPUS_FRAME,
-        numberOfChannels: 1,
-        timestamp: this.opusTxTs,
-        data: upsampleTo48k(pcm).buffer as ArrayBuffer,
-      });
-      this.opusTxTs += 20000;
-      try { this.opusEncoder.encode(audioData); } catch { /* encoder resetting */ }
-      audioData.close();
-      return;
-    }
-    this.ws.send(pcm.buffer);
   }
 
   private handleSignal(msg: Record<string, unknown>) {
     switch (msg.type) {
       case "welcome":
         this.reconnectAttempts = 0;
-        // Server echoes the codec it will use; only trust it if our codec
-        // objects exist (guaranteed by the honest join above).
-        this.opusActive = msg.codec === "opus" && Boolean(this.opusEncoder && this.opusDecoder);
         this.participants = (msg.participants as CallParticipant[]) || [];
         this.events.onParticipants?.(this.participants);
         break;
@@ -504,98 +305,6 @@ export class CallSession {
     }
   }
 
-  private playFrame(buffer: ArrayBuffer) {
-    // Deafen mutes all remote audio for THIS listener only — frames are
-    // dropped client-side; other participants are unaffected.
-    if (this.deafened) return;
-    if (!this.audioCtx) {
-      // Playback context was never created (shouldn't happen) — skip.
-      return;
-    }
-    // Autoplay policy keeps the context 'suspended' until a user gesture;
-    // keep retrying on every frame — once it unblocks, audio starts flowing.
-    if (this.audioCtx.state === "suspended") void this.audioCtx.resume().catch(() => {});
-    // Opus frames are tagged 0x01 and are never exactly 640 bytes; raw PCM
-    // frames are exactly FRAME_SAMPLES*2 with no tag.
-    if (buffer.byteLength !== CALL_FRAME_SAMPLES * 2) {
-      const view = new Uint8Array(buffer);
-      if (view.length > 1 && view[0] === OPUS_TAG && this.opusDecoder) {
-        const chunk = new EncodedAudioChunk({ type: "key", timestamp: this.opusRxTs, data: view.subarray(1) });
-        this.opusRxTs += 20000;
-        try { this.opusDecoder.decode(chunk); } catch { /* undecodable packet */ }
-      }
-      return;
-    }
-    if (buffer.byteLength < CALL_FRAME_SAMPLES * 2) return;
-    const pcm = new Int16Array(buffer);
-    const audioBuffer = this.audioCtx.createBuffer(1, CALL_FRAME_SAMPLES, CALL_SAMPLE_RATE);
-    const channel = audioBuffer.getChannelData(0);
-    // ~0.5 ms fades at frame edges kill boundary clicks when buffers are
-    // scheduled back-to-back or after a jitter reset.
-    const FADE = 8;
-    for (let i = 0; i < CALL_FRAME_SAMPLES; i++) {
-      let v = pcm[i] / 0x8000;
-      if (i < FADE) v *= i / FADE;
-      else if (i >= CALL_FRAME_SAMPLES - FADE) v *= (CALL_FRAME_SAMPLES - i) / FADE;
-      channel[i] = v;
-    }
-    this.scheduleBuffer(audioBuffer);
-  }
-
-  private scheduleBuffer(audioBuffer: AudioBuffer) {
-    const source = this.audioCtx!.createBufferSource();
-    source.buffer = audioBuffer;
-    source.connect(this.audioCtx!.destination);
-    // Jitter buffer: schedule ~180 ms ahead so network bursts don't cause
-    // underruns (that was the choppy/cut-out sound). Two resync rules:
-    //  - fell behind → restart the cushion
-    //  - got too far ahead (>400 ms) → pull back, otherwise delay grows forever
-    const now = this.audioCtx!.currentTime;
-    if (this.nextPlayTime < now + 0.05 || this.nextPlayTime > now + 0.6) this.nextPlayTime = now + 0.22;
-    source.start(this.nextPlayTime);
-    this.nextPlayTime += audioBuffer.duration;
-  }
-
-  private playOpusData(audioData: AudioData) {
-    if (!this.audioCtx || this.deafened) {
-      audioData.close();
-      return;
-    }
-    if (this.audioCtx.state === "suspended") void this.audioCtx.resume().catch(() => {});
-    const frames = audioData.numberOfFrames;
-    const rate = audioData.sampleRate || OPUS_RATE;
-    // Copy in the AudioData's NATIVE sample format, then convert ourselves —
-    // copyTo's format conversion is inconsistent across browsers and produced
-    // garbage (static) on some WebViews.
-    const fmt = String(audioData.format || "f32");
-    const bytesPer = fmt === "s16" ? 2 : fmt === "u8" ? 1 : 4;
-    const raw = new Uint8Array(frames * bytesPer);
-    try {
-      audioData.copyTo(raw, { planeIndex: 0 });
-    } catch {
-      audioData.close();
-      return;
-    }
-    audioData.close();
-    const samples = new Float32Array(frames);
-    if (fmt === "f32") {
-      samples.set(new Float32Array(raw.buffer, raw.byteOffset, frames));
-    } else if (fmt === "s16") {
-      const v = new Int16Array(raw.buffer, raw.byteOffset, frames);
-      for (let i = 0; i < frames; i++) samples[i] = v[i] / 0x8000;
-    } else if (fmt === "s32") {
-      const v = new Int32Array(raw.buffer, raw.byteOffset, frames);
-      for (let i = 0; i < frames; i++) samples[i] = v[i] / 0x80000000;
-    } else if (fmt === "u8") {
-      for (let i = 0; i < frames; i++) samples[i] = (raw[i] - 128) / 128;
-    } else {
-      return;
-    }
-    const audioBuffer = this.audioCtx.createBuffer(1, frames, rate);
-    audioBuffer.getChannelData(0).set(samples);
-    this.scheduleBuffer(audioBuffer);
-  }
-
   setMuted(muted: boolean) {
     this.userMuted = muted;
     this.applyEffectiveMute();
@@ -603,13 +312,14 @@ export class CallSession {
 
   setDeafened(deafened: boolean) {
     this.deafened = deafened;
+    this.mumble?.setDeafened(deafened);
     this.applyEffectiveMute();
   }
 
   private applyEffectiveMute() {
     const effective = this.userMuted || this.deafened;
     this.muted = effective;
-    for (const track of this.stream?.getAudioTracks() || []) track.enabled = !effective;
+    this.mumble?.setMuted(effective);
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: "mute", muted: effective }));
     }
@@ -623,22 +333,12 @@ export class CallSession {
     this.closed = true;
     this.cleanup();
     this.ws?.close();
+    this.ws = null;
   }
 
   private cleanup() {
     this.closed = true;
-    try { void this.opusEncoder?.close(); } catch { /* ignore */ }
-    try { void this.opusDecoder?.close(); } catch { /* ignore */ }
-    this.opusEncoder = null;
-    this.opusDecoder = null;
-    this.opusActive = false;
-    for (const track of this.stream?.getTracks() || []) track.stop();
-    this.stream = null;
-    void this.worklet?.disconnect();
-    this.worklet = null;
-    this.scriptProcessor?.disconnect();
-    this.scriptProcessor = null;
-    void this.audioCtx?.close().catch(() => {});
-    this.audioCtx = null;
+    this.mumble?.leave();
+    this.mumble = null;
   }
 }

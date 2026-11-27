@@ -8,7 +8,7 @@ import { purgeExpiredAttachments, cleanupExpiredAuthArtifacts } from './maintena
 import { authenticateRequest, registerAuthRoutes } from './auth.mjs';
 import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbConversationTopic, publishMariaDbChanges } from './realtime.mjs';
 import { getSupabaseAdmin } from './supabase-admin.mjs';
-import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats } from './redis.mjs';
+import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from './redis.mjs';
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from './encryption.mjs';
 import { u3StorageEnabled, u3Config, u3ObjectUrl, u3PresignUpload, u3PresignDownload } from './storage.mjs';
 import { assertQueuesConfig } from './queues.mjs';
@@ -105,6 +105,7 @@ export function createApp() {
   }
   assertQueuesConfig();
   startDbHealthMonitor();
+  warmRedis().catch(() => {});
   app.disable('x-powered-by');
   // Vercel/other reverse proxies append the real client IP to X-Forwarded-For;
   // trusting one hop makes req.ip (used by auth rate limits) the client IP.

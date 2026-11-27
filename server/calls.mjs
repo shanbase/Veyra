@@ -1,131 +1,59 @@
+import net from 'node:net';
+import tls from 'node:tls';
 import { randomUUID } from 'node:crypto';
-import fs from 'node:fs';
-import path from 'node:path';
-import { createRequire } from 'node:module';
 import { WebSocket, WebSocketServer } from 'ws';
 import { pool } from './db.mjs';
 import { publishCallSignal, publishMariaDbChanges } from './realtime.mjs';
 import { encryptRowForTable, decryptRowsForTable } from './encryption.mjs';
 import { resolveSessionUser } from './auth.mjs';
-import { verifyCallTicket } from './call-tickets.mjs';
+import { verifyCallTicket, signCallProxyToken, verifyCallProxyToken } from './call-tickets.mjs';
 import { sendCallInvitePush } from './notifications.mjs';
 
-// Voice calls carry encoded audio (Opus via WebCodecs when available, raw
-// PCM16 16 kHz mono 20 ms frames = 640 bytes otherwise) over a WebSocket. The server keeps one pending frame per speaker
-// and, on a 20 ms tick, mixes all pending frames and sends each participant a
-// single stream with their own contribution subtracted — so every client only
-// ever schedules one playback stream regardless of group size.
+// Voice calls: signalling only. This socket carries JSON events (join,
+// mute, leave, peer join/leave, participant list) — audio flows through a
+// dedicated Mumble server instead. Clients fetch per-call Mumble credentials
+// from POST /api/calls/mumble and connect to the Murmur server through
+// mumble-web-proxy's WebSocket endpoint (browsers can't speak the raw Mumble
+// TCP/UDP protocol).
 //
 // Signalling (invite/accept/decline/end) does NOT go over this socket — it is
 // broadcast through Supabase Realtime 'call-signal' events on each member's
-// user topic, so ringing works even when the conversation isn't open. The WS
-// only handles audio plus in-call peer join/leave/mute events.
+// user topic, so ringing works even when the conversation isn't open.
 //
 // This only works on the long-running Node server (Altare/self-hosted). On
 // Vercel's serverless functions the REST endpoints work but the WS upgrade
 // never happens, so clients degrade gracefully.
 
-const FRAME_SAMPLES = 320; // 20 ms @ 16 kHz
-const FRAME_BYTES = FRAME_SAMPLES * 2;
-const TICK_MS = 20;
+const MAX_PAYLOAD = 64 * 1024;
 const MAX_PARTICIPANTS = 12;
 const RING_TIMEOUT_MS = 90_000;
 const EMPTY_GRACE_MS = 30_000;
-const STALE_FRAME_MS = 400;
-const MAX_AUDIO_PAYLOAD = 16 * 1024;
 
-// ---- Opus codec (optional, WASM — no native build) ----
-// Wire format: binary frames are tagged — 0x01 + Opus packet, or a raw
-// 640-byte PCM16 frame from peers that don't do Opus. Opus runs at 48 kHz
-// (WebCodecs requirement) while the mixer stays at 16 kHz, so frames are
-// resampled at the edges. ~54-byte packets vs 640-byte PCM = ~12x less
-// bandwidth and real loss concealment.
-let OPUS_OK = false;
-let OpusCtor = null;
-let opusInit = null;
-// Lazy + guarded: opusscript's wasm must exist on disk before we import it —
-// serverless bundles (Vercel) don't trace the .wasm, and a missing file aborts
-// the process asynchronously (uncatchable). Skipping the import entirely keeps
-// the API alive; PCM fallback covers audio when Opus is unavailable.
-function ensureOpus() {
-  if (!opusInit) {
-    opusInit = (async () => {
-      try {
-        const req = createRequire(import.meta.url);
-        const pkgDir = path.dirname(req.resolve('opusscript'));
-        if (!fs.existsSync(path.join(pkgDir, 'build', 'opusscript_native_wasm.wasm'))) return;
-        const mod = await import('opusscript');
-        const Ctor = mod.default || mod;
-        new Ctor(48000, 1, Ctor.Application?.VOIP ?? 2048).delete();
-        OpusCtor = Ctor;
-        OPUS_OK = true;
-      } catch { /* Opus unavailable — PCM path still works everywhere. */ }
-    })();
-  }
-  return opusInit;
-}
-
-const OPUS_TAG = 0x01;
-const OPUS_RATE = 48000;
-const OPUS_FRAME = 960; // 20 ms @ 48 kHz
-
-function resampleLinear(src, srcLen, dstLen) {
-  const out = new Int16Array(dstLen);
-  const step = (srcLen - 1) / Math.max(1, dstLen - 1);
-  for (let i = 0; i < dstLen; i++) {
-    const p = i * step;
-    const i0 = Math.min(Math.floor(p), srcLen - 1);
-    const frac = p - i0;
-    const a = src[i0];
-    const b = src[Math.min(i0 + 1, srcLen - 1)];
-    out[i] = Math.round(a + (b - a) * frac);
-  }
-  return out;
-}
-const up48 = (pcm16) => resampleLinear(pcm16, FRAME_SAMPLES, OPUS_FRAME);
-const down16 = (pcm48) => resampleLinear(pcm48.subarray(0, OPUS_FRAME), OPUS_FRAME, FRAME_SAMPLES);
-
-function opusApp() { return OpusCtor.Application?.VOIP ?? 2048; }
-function opusDecoderFor(socket) {
-  if (!socket.opusDec) socket.opusDec = new OpusCtor(OPUS_RATE, 1, opusApp());
-  return socket.opusDec;
-}
-function opusEncoderFor(socket) {
-  if (!socket.opusEnc) {
-    socket.opusEnc = new OpusCtor(OPUS_RATE, 1, opusApp());
-    try { socket.opusEnc.setBitrate(24000); } catch { /* default bitrate */ }
-  }
-  return socket.opusEnc;
-}
-function destroyOpus(socket) {
-  try { socket.opusDec?.delete(); } catch { /* ignore */ }
-  try { socket.opusEnc?.delete(); } catch { /* ignore */ }
-  socket.opusDec = null;
-  socket.opusEnc = null;
-}
-
-function decodeIncomingOpus(socket, packet) {
+// ---- Mumble transport ----
+// Two ways to reach mumble-web-proxy:
+//   MUMBLE_URL      — public ws(s):// endpoint clients connect to directly.
+//   MUMBLE_UPSTREAM — internal ws(s):// address of the proxy (e.g. another
+//                     Altare app's private-network IP). This server then
+//                     proxies /api/calls/mumble-ws upgrades to it, so the
+//                     proxy needs no public domain of its own and browser
+//                     auth (session cookie / native token / pt ticket)
+//                     gates access to Murmur.
+// MUMBLE_PASSWORD is the murmur.ini `serverpassword` value required for
+// unregistered users — leave empty when the server accepts open joins.
+const MUMBLE_URL = String(process.env.MUMBLE_URL || '').replace(/\/+$/, '');
+const MUMBLE_PASSWORD = String(process.env.MUMBLE_PASSWORD || '');
+const MUMBLE_PROXY_PATH = '/api/calls/mumble-ws';
+const mumbleUpstream = (() => {
   try {
-    const bytes = opusDecoderFor(socket).decode(packet);
-    // decode() returns a pooled Buffer — slice() copies into a fresh,
-    // 2-byte-aligned ArrayBuffer before viewing as Int16Array.
-    const pcm48 = new Int16Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-    if (pcm48.length < OPUS_FRAME) return null;
-    return down16(pcm48.subarray(0, OPUS_FRAME));
-  } catch { return null; }
-}
-
-function encodeOutgoingOpus(socket, pcm320) {
-  const pkt = opusEncoderFor(socket).encode(up48(pcm320), OPUS_FRAME);
-  const out = Buffer.allocUnsafe(1 + pkt.length);
-  out[0] = OPUS_TAG;
-  pkt.copy(out, 1);
-  return out;
-}
+    const url = new URL(String(process.env.MUMBLE_UPSTREAM || ''));
+    return url.protocol === 'ws:' || url.protocol === 'wss:' ? url : null;
+  } catch {
+    return null;
+  }
+})();
 
 const calls = new Map(); // callId -> call record
-const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_AUDIO_PAYLOAD, perMessageDeflate: false });
-let mixTimer = null;
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD, perMessageDeflate: false });
 
 // In-memory fixed-window limit for call creation (broadcasts fan out to every
 // member, so unbounded starts would be an abuse vector).
@@ -203,7 +131,6 @@ function endCall(call, reason) {
     try { socket.close(1000, reason || 'call ended'); } catch { /* ignore */ }
   }
   call.sockets.clear();
-  call.audio.clear();
   // Keep the record briefly so late REST polls see 'ended' rather than 404.
   setTimeout(() => calls.delete(call.id), 60_000).unref?.();
 }
@@ -263,95 +190,6 @@ function scheduleEmptyCleanup(call) {
   call.emptyTimer.unref?.();
 }
 
-function ensureMixTimer() {
-  if (mixTimer) return;
-  // Drift-corrected scheduler: setInterval slips under load, which bunches
-  // frames and sounds like chopping. Schedule each tick relative to the
-  // previous deadline instead.
-  let expected = Date.now() + TICK_MS;
-  const tick = () => {
-    mixTick();
-    expected += TICK_MS;
-    mixTimer = setTimeout(tick, Math.max(0, expected - Date.now()));
-    mixTimer.unref?.();
-  };
-  mixTimer = setTimeout(tick, TICK_MS);
-  mixTimer.unref?.();
-}
-
-function mixTick() {
-  const now = Date.now();
-  for (const call of calls.values()) {
-    try {
-      mixCall(call, now);
-    } catch (error) {
-      // One bad room must never kill the mixer for everyone else.
-      console.warn('Call mix failed:', error?.message || error);
-    }
-  }
-}
-
-function mixCall(call, now) {
-    if (call.state === 'ended' || call.sockets.size === 0) return;
-    // Per-speaker jitter buffer: each tick picks the queued frame whose
-    // arrival is closest to a ~30 ms playout target, so bursty network
-    // delivery smooths out instead of chopping whole frames.
-    const PLAYOUT_AGE_MS = 60;
-    const chosen = new Map();
-    for (const [userId, queue] of call.audio) {
-      while (queue.length && now - queue[0].at > STALE_FRAME_MS) queue.shift();
-      if (!queue.length) { call.audio.delete(userId); continue; }
-      const target = now - PLAYOUT_AGE_MS;
-      let best = 0;
-      let bestDelta = Infinity;
-      for (let i = 0; i < queue.length; i++) {
-        const d = Math.abs(queue[i].at - target);
-        if (d < bestDelta) { bestDelta = d; best = i; }
-      }
-      chosen.set(userId, queue[best]);
-      queue.splice(0, best + 1);
-      if (!queue.length) call.audio.delete(userId);
-    }
-    if (!chosen.size) return;
-
-    const total = new Int32Array(FRAME_SAMPLES);
-    for (const { frame } of chosen.values()) {
-      for (let i = 0; i < FRAME_SAMPLES; i++) total[i] += frame[i];
-    }
-
-    for (const [userId, socket] of call.sockets) {
-      if (socket.readyState !== WebSocket.OPEN) continue;
-      // Fresh buffer per recipient — reusing one Buffer across socket.send()
-      // calls lets later writes corrupt frames still queued for earlier
-      // recipients, which is what made audio arrive silent/garbled.
-      const own = chosen.get(userId);
-      const view = new Int16Array(FRAME_SAMPLES);
-      for (let i = 0; i < FRAME_SAMPLES; i++) {
-        // Soft-clip via tanh: loud mixes compress smoothly instead of the
-        // hard clamp's harsh digital distortion.
-        const sample = total[i] - (own ? own.frame[i] : 0);
-        view[i] = Math.round(Math.tanh(sample / 32768) * 32767);
-      }
-      if (socket.bufferedAmount > 256 * 1024) continue; // slow consumer — drop
-      const payload = socket.wantsOpus && OPUS_OK
-        ? encodeOutgoingOpus(socket, view)
-        : Buffer.from(view.buffer, view.byteOffset, FRAME_BYTES);
-      try { socket.send(payload); } catch { /* socket closing */ }
-    }
-}
-
-function parseAudioFrame(data) {
-  let buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
-  if (buf.length < 2) return null;
-  // Int16Array views require 2-byte alignment; copy when the underlying
-  // ArrayBuffer slice isn't aligned.
-  if (buf.byteOffset % 2 !== 0) buf = Buffer.from(buf);
-  const samples = Math.min(FRAME_SAMPLES, Math.floor(buf.length / 2));
-  const frame = new Int16Array(FRAME_SAMPLES);
-  frame.set(new Int16Array(buf.buffer, buf.byteOffset, samples));
-  return frame;
-}
-
 function participantList(call) {
   return [...call.sockets.entries()].map(([userId, socket]) => ({
     userId,
@@ -395,20 +233,18 @@ async function handleJoin(socket, call, user) {
   call.accepted.add(user.id);
   call.declined.delete(user.id);
   if (becameActive) call.state = 'active';
-  // First real audio connection starts the call clock — covers both the
+  // First real connection starts the call clock — covers both the
   // ringing→active WS path and REST-accept-then-join.
   if (!call.activeAt) call.activeAt = Date.now();
   call.peakParticipants = Math.max(call.peakParticipants || 1, call.sockets.size);
   if (call.emptyTimer) { clearTimeout(call.emptyTimer); call.emptyTimer = null; }
   if (call.ringTimer) { clearTimeout(call.ringTimer); call.ringTimer = null; }
-  ensureMixTimer();
 
   sendJson(socket, {
     type: 'welcome',
     callId: call.id,
     conversationId: call.conversationId,
     state: call.state,
-    codec: socket.wantsOpus ? 'opus' : 'pcm',
     participants: participantList(call),
   });
   broadcastRoom(call, { type: 'peer-joined', userId: user.id, name: socket.displayName, avatarUrl: socket.avatarUrl }, user.id);
@@ -427,7 +263,6 @@ function handleLeave(socket) {
   const userId = socket.userId;
   if (call.sockets.get(userId) !== socket) return; // superseded by a newer socket
   call.sockets.delete(userId);
-  call.audio.delete(userId);
   broadcastRoom(call, { type: 'peer-left', userId });
   if (call.sockets.size === 0) {
     if (call.state === 'ringing') {
@@ -442,24 +277,7 @@ function handleLeave(socket) {
 
 wss.on('connection', (socket) => {
   socket.on('message', async (data, isBinary) => {
-    if (isBinary) {
-      const call = socket.callId ? getCall(socket.callId) : null;
-      if (!call || call.state !== 'active' || socket.muted) return;
-      const raw = Buffer.isBuffer(data) ? data : Buffer.from(data);
-      // Opus packets are tagged 0x01 and are never 640 bytes; raw PCM frames
-      // are exactly FRAME_BYTES with no tag (legacy clients).
-      const frame = raw.length !== FRAME_BYTES && raw.length > 1 && raw[0] === OPUS_TAG && socket.wantsOpus && OPUS_OK
-        ? decodeIncomingOpus(socket, raw.subarray(1))
-        : parseAudioFrame(raw);
-      if (!frame) return;
-      // Small per-speaker jitter queue (max ~240 ms) — latest-wins made
-      // bursty arrivals drop whole frames and sound robotic.
-      let queue = call.audio.get(socket.userId);
-      if (!queue) { queue = []; call.audio.set(socket.userId, queue); }
-      queue.push({ frame, at: Date.now() });
-      if (queue.length > 16) queue.shift();
-      return;
-    }
+    if (isBinary) return; // audio moved to Mumble — ignore legacy frames
     let msg;
     try { msg = JSON.parse(String(data)); } catch { return; }
     if (msg?.type === 'join' && typeof msg.callId === 'string') {
@@ -473,8 +291,6 @@ wss.on('connection', (socket) => {
         sendJson(socket, { type: 'error', message: 'You are not allowed to join this call.' });
         return;
       }
-      await ensureOpus();
-      socket.wantsOpus = OPUS_OK && msg.codec === 'opus';
       await handleJoin(socket, call, user);
       return;
     }
@@ -482,7 +298,6 @@ wss.on('connection', (socket) => {
       socket.muted = msg.muted;
       const call = socket.callId ? getCall(socket.callId) : null;
       if (call) {
-        call.audio.delete(socket.userId);
         broadcastRoom(call, { type: 'muted', userId: socket.userId, muted: msg.muted }, socket.userId);
       }
       return;
@@ -491,8 +306,8 @@ wss.on('connection', (socket) => {
       handleLeave(socket);
     }
   });
-  socket.on('close', () => { destroyOpus(socket); handleLeave(socket); });
-  socket.on('error', () => { destroyOpus(socket); handleLeave(socket); });
+  socket.on('close', () => handleLeave(socket));
+  socket.on('error', () => handleLeave(socket));
 });
 
 // Reap dead sockets: proxies can hold a TCP connection open long after the
@@ -549,7 +364,6 @@ export function registerCallRoutes(app, authenticate) {
       accepted: new Set([req.user.id]),
       declined: new Set(),
       sockets: new Map(),
-      audio: new Map(),
       ringTimer: null,
       ringCancelTimer: null,
       emptyTimer: null,
@@ -600,6 +414,39 @@ export function registerCallRoutes(app, authenticate) {
     res.json({ callId: call.id, conversationId, state: call.state, title });
   });
 
+  // Mints short-lived Mumble join credentials for this call. The username is
+  // unique per join so reconnects/races never collide on Murmur, and the
+  // channel name is deterministic per call so every participant lands in the
+  // same temporary channel (first joiner creates it).
+  app.post('/api/calls/mumble', async (req, res) => {
+    const callId = String(req.body?.callId || req.body?.call_id || '');
+    const call = getCall(callId);
+    if (!call || call.state === 'ended') return res.status(404).json({ error: 'Call not found.' });
+    if (!(await isMember(call.conversationId, req.user.id))) {
+      return res.status(403).json({ error: 'You are not a member of this conversation.' });
+    }
+    if (!MUMBLE_URL && !mumbleUpstream) {
+      return res.status(503).json({ error: 'Voice server is not configured.' });
+    }
+    let url = MUMBLE_URL;
+    if (!url) {
+      // Proxy mode: hand the client this server's own WS endpoint. The
+      // x-forwarded-proto header matters on PaaS where req.protocol is
+      // always http behind the TLS-terminating edge.
+      const edgeProto = String(req.get('x-forwarded-proto') || req.protocol || 'http');
+      const scheme = edgeProto === 'https' ? 'wss' : 'ws';
+      const host = String(req.get('host') || 'localhost');
+      const pt = signCallProxyToken(req.user.id, call.id);
+      url = `${scheme}://${host}${MUMBLE_PROXY_PATH}${pt ? `?pt=${encodeURIComponent(pt)}` : ''}`;
+    }
+    res.json({
+      url,
+      username: `veyra-${req.user.id}-${randomUUID().slice(0, 8)}`,
+      password: MUMBLE_PASSWORD,
+      channel: `call-${call.id}`,
+    });
+  });
+
   app.post('/api/calls/:callId/accept', async (req, res) => {
     const call = getCall(req.params.callId);
     if (!call || call.state === 'ended') return res.status(404).json({ error: 'Call not found.' });
@@ -610,7 +457,7 @@ export function registerCallRoutes(app, authenticate) {
     call.declined.delete(req.user.id);
     if (call.state === 'ringing' && call.sockets.size === 0) {
       call.state = 'active';
-      // Accepted but nobody has opened the audio socket yet — don't let the
+      // Accepted but nobody has opened the socket yet — don't let the
       // call linger forever if they never connect.
       scheduleEmptyCleanup(call);
     }
@@ -717,7 +564,6 @@ export function handleCallUpgrade(req, socket, head) {
     }
     wss.handleUpgrade(req, socket, head, (ws) => {
       ws.user = { id: user.id, username: user.username, display_name: user.display_name, avatar_url: user.avatar_url };
-      ws.binaryType = 'nodebuffer';
       wss.emit('connection', ws, req);
     });
   }).catch(() => {
@@ -729,6 +575,102 @@ export function handleCallUpgrade(req, socket, head) {
 export function isCallUpgradePath(req) {
   try {
     return new URL(req.url || '/', 'http://localhost').pathname === '/api/calls/ws';
+  } catch {
+    return false;
+  }
+}
+
+// ---- Mumble proxy upgrade ----
+// /api/calls/mumble-ws is a raw TCP pipe to MUMBLE_UPSTREAM (the internal
+// mumble-web-proxy). The client's HTTP Upgrade request is forwarded nearly
+// verbatim — only Host is rewritten and credentials headers stripped — so
+// the WS session (and its binary Mumble frames) flows end-to-end.
+
+function rejectUpgrade(socket, status, text) {
+  try {
+    socket.write(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\n\r\n`);
+  } catch { /* ignore */ }
+  socket.destroy();
+}
+
+async function resolveMumbleUpgradeUser(req) {
+  const url = new URL(req.url || '/', 'http://localhost');
+  const pt = url.searchParams.get('pt');
+  if (pt) {
+    const claims = verifyCallProxyToken(pt);
+    if (!claims) return null;
+    const call = getCall(claims.callId);
+    if (!call || call.state === 'ended') return null;
+    if (!(await isMember(call.conversationId, claims.userId))) return null;
+    const [rows] = await pool.execute(
+      'SELECT id, username, display_name, avatar_url FROM profiles WHERE id = ? LIMIT 1',
+      [claims.userId],
+    );
+    return rows[0] || null;
+  }
+  // No proxy token — fall back to the same session/ticket auth as the
+  // signalling socket so same-origin browsers and native apps both work.
+  return resolveUpgradeUser(req);
+}
+
+function pipeToMumbleUpstream(req, socket, head) {
+  const useTls = mumbleUpstream.protocol === 'wss:';
+  const port = Number(mumbleUpstream.port || (useTls ? 443 : 80));
+  const upstream = useTls
+    ? tls.connect({ host: mumbleUpstream.hostname, port, servername: mumbleUpstream.hostname })
+    : net.connect({ host: mumbleUpstream.hostname, port });
+
+  const cleanup = (error) => {
+    if (error) console.warn('Mumble proxy upstream error:', error?.message || error);
+    try { upstream.destroy(); } catch { /* ignore */ }
+    try { socket.destroy(); } catch { /* ignore */ }
+  };
+  upstream.setTimeout(15_000);
+  upstream.once('timeout', () => cleanup(new Error('upstream connect timed out')));
+  upstream.once('error', cleanup);
+  socket.once('error', cleanup);
+  socket.once('close', () => cleanup());
+
+  const onReady = () => {
+    upstream.setTimeout(0);
+    const upstreamPath = mumbleUpstream.pathname || '/';
+    const raw = Array.isArray(req.rawHeaders) ? req.rawHeaders : [];
+    const lines = [`${req.method || 'GET'} ${upstreamPath} HTTP/${req.httpVersion || '1.1'}`];
+    for (let i = 0; i + 1 < raw.length; i += 2) {
+      const name = String(raw[i]).toLowerCase();
+      // Host is rewritten below; cookies/authorization must not leak the
+      // caller's Veyra credentials to the proxy container.
+      if (name === 'host' || name === 'cookie' || name === 'authorization') continue;
+      lines.push(`${raw[i]}: ${raw[i + 1]}`);
+    }
+    lines.push(`Host: ${mumbleUpstream.host}`);
+    upstream.write(`${lines.join('\r\n')}\r\n\r\n`);
+    if (head && head.length) upstream.write(head);
+    socket.pipe(upstream);
+    upstream.pipe(socket);
+  };
+  upstream.once(useTls ? 'secureConnect' : 'connect', onReady);
+}
+
+export function handleMumbleUpgrade(req, socket, head) {
+  if (!mumbleUpstream) {
+    rejectUpgrade(socket, '503', 'Service Unavailable');
+    return;
+  }
+  resolveMumbleUpgradeUser(req)
+    .then((user) => {
+      if (!user) {
+        rejectUpgrade(socket, '401', 'Unauthorized');
+        return;
+      }
+      pipeToMumbleUpstream(req, socket, head);
+    })
+    .catch(() => rejectUpgrade(socket, '401', 'Unauthorized'));
+}
+
+export function isMumbleUpgradePath(req) {
+  try {
+    return new URL(req.url || '/', 'http://localhost').pathname === MUMBLE_PROXY_PATH;
   } catch {
     return false;
   }

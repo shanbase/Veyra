@@ -6,8 +6,12 @@ const inFlight = new Map();
 const MAX_IN_FLIGHT = 500;
 let client;
 let connectPromise;
+let keepaliveTimer = null;
 let redisDisabledUntil = 0;
 let redisFailures = 0;
+// Managed Redis/Valkey instances can be suspended for idleness; a tiny PING
+// every minute keeps the connection warm even when no user traffic flows.
+const REDIS_KEEPALIVE_MS = 60 * 1000;
 // After REDIS_FAILURE_THRESHOLD consecutive connect failures Redis is turned
 // off completely for REDIS_DISABLE_MS — callers use their database fallbacks
 // instead of every request paying a connect timeout. Once the cooldown ends
@@ -39,6 +43,14 @@ function getClient() {
     });
     client.on('error', (error) => console.warn('Redis unavailable; using database fallback:', error.message));
     client.on('end', () => { redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000); });
+    if (!keepaliveTimer) {
+      keepaliveTimer = setInterval(() => {
+        // readyClient() also re-attempts a connect once the disable cooldown
+        // expires, so Redis comes back on its own even with no user traffic.
+        readyClient().then((ready) => ready?.ping().catch(() => {})).catch(() => {});
+      }, REDIS_KEEPALIVE_MS);
+      keepaliveTimer.unref?.();
+    }
   }
   return client;
 }
@@ -453,6 +465,13 @@ export async function invalidateReadCache(table) {
     console.warn('Redis cache invalidation failed; short cache TTL remains:', error.message);
     redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
   }
+}
+
+// Eagerly create the client and start the keepalive so a managed Redis that
+// suspends idle instances stays warm even before the first user request.
+export async function warmRedis() {
+  if (!redisUrl) return;
+  await readyClient();
 }
 
 export async function closeRedis() {

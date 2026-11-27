@@ -1,6 +1,6 @@
 import express from 'express';
 import { pool, startDbHealthMonitor } from './db.mjs';
-import { registerCallRoutes, callTicketAuth, handleCallUpgrade, isCallUpgradePath } from './calls.mjs';
+import { registerCallRoutes, callTicketAuth, handleCallUpgrade, isCallUpgradePath, isMumbleUpgradePath, handleMumbleUpgrade } from './calls.mjs';
 
 // Standalone voice-call server for the dedicated Altare Docker app
 // (veyra-calls). It runs ONLY the call REST API + audio WebSocket — no chat,
@@ -48,6 +48,10 @@ const server = app.listen(port, '0.0.0.0');
 server.on('upgrade', (req, socket, head) => {
   if (isCallUpgradePath(req)) {
     handleCallUpgrade(req, socket, head);
+    return;
+  }
+  if (isMumbleUpgradePath(req)) {
+    handleMumbleUpgrade(req, socket, head);
     return;
   }
   socket.destroy();
