@@ -74,7 +74,6 @@ const UPSERT_CONFLICT = {
   native_push_tokens: 'id',
   notification_digest_state: 'user_id, channel_key',
   notification_preferences: 'user_id',
-  notification_trigger_events: 'token',
   pinned_conversations: 'user_id, conversation_id',
   poll_options: 'id',
   poll_votes: 'poll_id, option_id, user_id',

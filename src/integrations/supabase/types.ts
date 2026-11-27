@@ -495,30 +495,6 @@ export type Database = {
         }
         Relationships: []
       }
-      notification_trigger_events: {
-        Row: {
-          channel: string
-          created_at: string
-          id: string
-          message_id: string
-          token: string
-        }
-        Insert: {
-          channel: string
-          created_at?: string
-          id?: string
-          message_id: string
-          token?: string
-        }
-        Update: {
-          channel?: string
-          created_at?: string
-          id?: string
-          message_id?: string
-          token?: string
-        }
-        Relationships: []
-      }
       pinned_conversations: {
         Row: {
           conversation_id: string

@@ -306,16 +306,6 @@ CREATE TABLE IF NOT EXISTS notification_digest_state (
   CONSTRAINT fk_notification_digest_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 );
 
-CREATE TABLE IF NOT EXISTS notification_trigger_events (
-  id VARCHAR(36) NOT NULL PRIMARY KEY,
-  channel VARCHAR(32) NOT NULL,
-  message_id VARCHAR(36) NOT NULL,
-  token VARCHAR(128) NOT NULL,
-  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
-  CONSTRAINT uq_notification_trigger UNIQUE (token)
-);
-CREATE INDEX IF NOT EXISTS idx_notification_trigger_created ON notification_trigger_events (created_at);
-
 CREATE TABLE IF NOT EXISTS native_push_tokens (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
   user_id VARCHAR(36) NOT NULL,

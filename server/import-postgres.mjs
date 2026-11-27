@@ -9,7 +9,7 @@ const tables = [
   'profiles', 'user_roles', 'conversations', 'conversation_members', 'friend_requests',
   'blocked_users', 'messages', 'global_messages', 'announcement_messages', 'message_reactions',
   'pinned_conversations', 'polls', 'poll_options', 'poll_votes', 'notification_preferences',
-  'notification_digest_state', 'notification_trigger_events', 'native_push_tokens', 'admin_logs',
+  'notification_digest_state', 'native_push_tokens', 'admin_logs',
 ];
 const source = new Pool({ connectionString: sourceUrl, ssl: { rejectUnauthorized: false } });
 const target = await pool.getConnection();

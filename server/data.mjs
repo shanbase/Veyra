@@ -10,7 +10,7 @@ const TABLES = new Set([
   'admin_logs', 'announcement_messages', 'blocked_users', 'conversation_members',
   'conversations', 'friend_requests', 'global_messages', 'message_reactions',
   'messages', 'message_reports', 'native_push_tokens', 'notification_digest_state',
-  'notification_preferences', 'notification_trigger_events', 'pinned_conversations',
+  'notification_preferences', 'pinned_conversations',
   'poll_options', 'poll_votes', 'polls', 'profiles', 'user_roles',
   'profile_links', 'profile_friend_codes',
 ]);
@@ -105,7 +105,6 @@ async function policy(table, userId, operation) {
     native_push_tokens: ['user_id'],
   };
 
-  if (table === 'notification_trigger_events') return { sql: '1 = 0', args: [] };
   if (table === 'message_reports') {
     if (admin) return { sql: '1 = 1', args: [] };
     // Reports are write-only for regular users — nobody reads other people's
@@ -871,7 +870,6 @@ async function canInsert(table, row, userId, access) {
   if (table === 'admin_logs') return admin && row.admin_id === userId;
   if (table === 'profiles') return row.id === userId;
   if (table === 'user_roles') return await isSuperAdmin(userId) && ['user', 'admin', 'super_admin'].includes(row.role);
-  if (table === 'notification_trigger_events') return false;
   if (table === 'message_reports') {
     return row.reporter_id === userId
       && ['messages', 'global_messages', 'announcement_messages'].includes(row.message_table)

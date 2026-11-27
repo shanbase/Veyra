@@ -301,16 +301,6 @@ CREATE TABLE IF NOT EXISTS notification_digest_state (
   CONSTRAINT fk_notification_digest_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
-CREATE TABLE IF NOT EXISTS notification_trigger_events (
-  id CHAR(36) NOT NULL PRIMARY KEY,
-  channel VARCHAR(32) NOT NULL,
-  message_id CHAR(36) NOT NULL,
-  token VARCHAR(128) NOT NULL,
-  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
-  UNIQUE KEY uq_notification_trigger (token),
-  KEY idx_notification_trigger_created (created_at)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
-
 CREATE TABLE IF NOT EXISTS native_push_tokens (
   id CHAR(36) NOT NULL PRIMARY KEY,
   user_id CHAR(36) NOT NULL,
