@@ -13,3 +13,10 @@ veyra-34b8f-firebase-adminsdk-fbsvc-bd880cd9d2.json
 google-services.json
 
 startup-debug.log
+
+# Local-only helper/test scripts
+scripts/create-user.mjs
+scripts/ddos-test.mjs
+scripts/test-db.mjs
+scripts/test-redis.mjs
+scripts/user-load-test.mjs

@@ -315,7 +315,7 @@ function createPgPool(config = pgConfig()) {
   };
 }
 
-export const pool = isPostgres
+const rawPool = isPostgres
   ? createPgPool()
   : mysql.createPool({
       host: process.env.MARIADB_HOST || '127.0.0.1',
@@ -334,6 +334,141 @@ export const pool = isPostgres
       timezone: 'Z',
       decimalNumbers: true,
     });
+
+// ---------------------------------------------------------------------------
+// Primary-database circuit breaker + health monitor
+// ---------------------------------------------------------------------------
+// After DB_FAILURE_THRESHOLD consecutive connectivity failures the pool is
+// considered down: queries fail fast instead of each waiting out the driver's
+// 30 s connect timeout, and a background probe retries on a slower cadence.
+// When the active dialect is PostgreSQL the outage also raises automatic
+// maintenance mode (see autoMaintenanceState) so users see the maintenance
+// screen instead of per-request 503s; MariaDB outages only trip the breaker.
+const DB_FAILURE_THRESHOLD = 3;
+const DB_PROBE_INTERVAL_MS = 60 * 1000;
+const DB_RETRY_INTERVAL_MS = 2 * 60 * 1000;
+const DB_CIRCUIT_OPEN = 'DB_CIRCUIT_OPEN';
+
+let dbConsecutiveFailures = 0;
+let dbDown = false;
+let probeInFlight = false;
+let probeTimer = null;
+let monitorStarted = false;
+
+const DB_CONN_ERROR = /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|ECONNRESET|EPIPE|EAI_AGAIN|PROTOCOL_CONNECTION_LOST|ECONNABORTED|PROTOCOL_ENQUEUE_AFTER_FATAL_ERROR|pool is draining|too many connections|server has gone away|connection terminated|connection timeout|terminating connection|connect ECONN/i;
+const DB_CONN_CODES = new Set(['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNRESET', 'EPIPE', 'EAI_AGAIN', 'PROTOCOL_CONNECTION_LOST', 'ECONNABORTED']);
+
+function isDbConnectivityError(error) {
+  return error?.code === DB_CIRCUIT_OPEN
+    ? false
+    : DB_CONN_CODES.has(error?.code) || DB_CONN_ERROR.test(String(error?.code || '')) || DB_CONN_ERROR.test(String(error?.message || ''));
+}
+
+function circuitOpenError() {
+  const error = new Error(`The ${isPostgres ? 'PostgreSQL' : 'MariaDB'} database is temporarily unavailable.`);
+  error.code = DB_CIRCUIT_OPEN;
+  return error;
+}
+
+function noteDbConnectivityFailure(error) {
+  if (!isDbConnectivityError(error)) return;
+  dbConsecutiveFailures += 1;
+  if (!dbDown && dbConsecutiveFailures >= DB_FAILURE_THRESHOLD) {
+    dbDown = true;
+    console.error(`Primary database unreachable after ${DB_FAILURE_THRESHOLD} consecutive failures; ${isPostgres ? 'enabling automatic maintenance mode' : 'pausing database access until it recovers'}. Last error:`, error?.message || error);
+  }
+}
+
+function noteDbSuccess() {
+  dbConsecutiveFailures = 0;
+  if (dbDown) {
+    dbDown = false;
+    console.log('Primary database recovered; database access restored.');
+  }
+}
+
+function scheduleProbe(delay) {
+  if (probeTimer) clearTimeout(probeTimer);
+  probeTimer = setTimeout(runProbe, delay);
+  probeTimer.unref?.();
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function runProbe() {
+  if (probeInFlight) return;
+  probeInFlight = true;
+  try {
+    if (dbDown) {
+      // Slow cadence while down: a single cheap probe decides recovery.
+      try {
+        await rawPool.query('SELECT 1');
+        noteDbSuccess();
+      } catch { /* still down — next probe in DB_RETRY_INTERVAL_MS */ }
+    } else {
+      // While healthy, run the same 3-attempt check so a silent outage is
+      // detected even when there is no traffic to surface it.
+      for (let attempt = 0; attempt < DB_FAILURE_THRESHOLD; attempt += 1) {
+        try {
+          await rawPool.query('SELECT 1');
+          noteDbSuccess();
+          break;
+        } catch (error) {
+          noteDbConnectivityFailure(error);
+          if (dbDown || attempt === DB_FAILURE_THRESHOLD - 1) break;
+          await sleep(250);
+        }
+      }
+    }
+  } finally {
+    probeInFlight = false;
+    scheduleProbe(dbDown ? DB_RETRY_INTERVAL_MS : DB_PROBE_INTERVAL_MS);
+  }
+}
+
+export function startDbHealthMonitor() {
+  if (monitorStarted) return;
+  monitorStarted = true;
+  // Give the database a moment to accept connections after process start
+  // before the first probe; traffic failures count toward the threshold too.
+  scheduleProbe(15 * 1000);
+}
+
+// Automatic maintenance state for the API layer. Only PostgreSQL outages
+// raise it — a MariaDB outage just opens the circuit breaker. Returns null
+// when no automatic maintenance applies so callers can fall through to the
+// env/Redis maintenance flag.
+export function autoMaintenanceState() {
+  if (!dbDown || !isPostgres) return null;
+  return {
+    active: true,
+    reason: 'The database is temporarily unreachable. We are retrying automatically — please check back soon.',
+  };
+}
+
+function guarded(promise) {
+  if (dbDown) return Promise.reject(circuitOpenError());
+  return promise.then(
+    (value) => { dbConsecutiveFailures = 0; return value; },
+    (error) => { noteDbConnectivityFailure(error); throw error; },
+  );
+}
+
+export const pool = {
+  query: (sql, params) => guarded(rawPool.query(sql, params)),
+  execute: (sql, params) => guarded(rawPool.execute(sql, params)),
+  getConnection: () => {
+    if (dbDown) return Promise.reject(circuitOpenError());
+    return rawPool.getConnection().then(
+      (connection) => {
+        dbConsecutiveFailures = 0;
+        return connection;
+      },
+      (error) => { noteDbConnectivityFailure(error); throw error; },
+    );
+  },
+  end: () => rawPool.end(),
+};
 
 // Read replicas: POSTGRES_READ_URL (default) plus optional per-region URLs
 // POSTGRES_READ_URL_US / POSTGRES_READ_URL_EU (Postgres dialect only).

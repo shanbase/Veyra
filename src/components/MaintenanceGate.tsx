@@ -4,6 +4,7 @@ import { ServerOff, ArrowRight } from "lucide-react";
 const STATUS_PAGE_URL = "https://uptime-kuma.go.altare.global/status/veyra";
 
 type GateState = "loading" | "up" | "down";
+type MaintenanceInfo = { maintenance?: boolean; reason?: string | null };
 
 /**
  * Shows a maintenance screen when the API reports maintenance mode. The check
@@ -12,6 +13,7 @@ type GateState = "loading" | "up" | "down";
  */
 export function MaintenanceGate({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<GateState>("loading");
+  const [reason, setReason] = useState<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -19,8 +21,10 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
     const timer = setTimeout(() => controller.abort(), 5000);
     fetch("/api/maintenance", { cache: "no-store", signal: controller.signal })
       .then((response) => (response.ok ? response.json() : null))
-      .then((data) => {
-        if (alive) setState(data?.maintenance ? "down" : "up");
+      .then((data: MaintenanceInfo | null) => {
+        if (!alive) return;
+        setState(data?.maintenance ? "down" : "up");
+        setReason(data?.reason ?? null);
       })
       .catch(() => {
         if (alive) setState("up");
@@ -50,7 +54,7 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
           </div>
           <h1 className="text-xl font-semibold">We're working on the server!</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            We'll be back soon — thanks for your patience.
+            {reason || "We'll be back soon — thanks for your patience."}
           </p>
           <a
             href={STATUS_PAGE_URL}

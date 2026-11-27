@@ -46,29 +46,45 @@ if (isProduction) {
 // This file is only the standalone/self-hosted entrypoint — Vercel uses
 // server/vercel-handler.mjs instead, so it always listens. Binding 0.0.0.0 is
 // required on container platforms (Altare allocates the port, not the host).
-// On EADDRINUSE we exit immediately: zero-downtime platforms keep the old
-// version on the port until this process exits, then restart it — retrying
-// in-process just stalls the deploy.
-const server = app.listen(port, '0.0.0.0');
+// On EADDRINUSE the previous deploy's process can briefly outlive its
+// SIGTERM, so retry for ~60 s before giving up — exiting immediately raced
+// the platform's process teardown and failed otherwise-healthy deploys.
+// Other listen errors still exit at once.
+const LISTEN_RETRY_MS = 2000;
+const LISTEN_RETRY_LIMIT = 30;
+let listenAttempts = 0;
+let server;
 
-// Voice calls: the audio/signalling socket upgrades on /api/calls/ws. Any
-// other upgrade path is rejected — nothing else on this server uses WS.
-server.on('upgrade', (req, socket, head) => {
-  if (isCallUpgradePath(req)) {
-    handleCallUpgrade(req, socket, head);
-    return;
-  }
-  socket.destroy();
-});
+function listen() {
+  server = app.listen(port, '0.0.0.0');
 
-server.once('listening', () => {
-  console.log(`Veyra API listening on 0.0.0.0:${port}.`);
-});
+  // Voice calls: the audio/signalling socket upgrades on /api/calls/ws. Any
+  // other upgrade path is rejected — nothing else on this server uses WS.
+  server.on('upgrade', (req, socket, head) => {
+    if (isCallUpgradePath(req)) {
+      handleCallUpgrade(req, socket, head);
+      return;
+    }
+    socket.destroy();
+  });
 
-server.on('error', (error) => {
-  console.error('Veyra API failed to listen:', error);
-  process.exit(1);
-});
+  server.once('listening', () => {
+    console.log(`Veyra API listening on 0.0.0.0:${port}.`);
+  });
+
+  server.on('error', (error) => {
+    if (error?.code === 'EADDRINUSE' && listenAttempts < LISTEN_RETRY_LIMIT) {
+      listenAttempts += 1;
+      console.warn(`Port ${port} still in use (attempt ${listenAttempts}/${LISTEN_RETRY_LIMIT}); retrying in ${LISTEN_RETRY_MS / 1000}s.`);
+      setTimeout(listen, LISTEN_RETRY_MS).unref?.();
+      return;
+    }
+    console.error('Veyra API failed to listen:', error);
+    process.exit(1);
+  });
+}
+
+listen();
 
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {

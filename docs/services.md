@@ -28,6 +28,11 @@ Everything Veyra depends on, what each service is used for, and where it runs.
 | **hCaptcha** | Bot protection on auth forms. | `VITE_HCAPTCHA_SITE_KEY`, `HCAPTCHA_SECRET` |
 | **GIPHY** | GIF picker in chat (`VITE_GIPHY_API_KEY`; public beta fallback). | `VITE_GIPHY_API_KEY` |
 
+## Resilience behavior
+
+- **Redis:** after 3 consecutive connection failures it is disabled for 5 minutes; all helpers fall back to the database path, then a fresh probe retries automatically (`server/redis.mjs`).
+- **Primary database:** `server/db.mjs` runs a circuit breaker — 3 consecutive connectivity failures (traffic or the 60 s health probe) mark the pool down so queries fail fast instead of stacking 30 s connect timeouts. While down, a probe retries every 2 minutes and restores access on the first success. With `USE_MARIADB=false` (PostgreSQL primary) the outage also raises **automatic maintenance mode** — `/api/maintenance` returns `{ maintenance: true, reason }` and the web app shows the reason on the maintenance screen, overriding `MAINTENANCE_MODE=false`. A MariaDB-primary outage only trips the breaker (no maintenance screen).
+
 ## Data flow cheat-sheet
 
 - **Message send:** client → `/api/data` insert → MariaDB/PG write (+ EZMSG queue when enabled) → scoped Supabase Realtime broadcast → recipients. Media bytes go browser → object storage (Supabase or U3 presigned PUT) in parallel.

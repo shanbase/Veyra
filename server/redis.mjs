@@ -7,6 +7,25 @@ const MAX_IN_FLIGHT = 500;
 let client;
 let connectPromise;
 let redisDisabledUntil = 0;
+let redisFailures = 0;
+// After REDIS_FAILURE_THRESHOLD consecutive connect failures Redis is turned
+// off completely for REDIS_DISABLE_MS — callers use their database fallbacks
+// instead of every request paying a connect timeout. Once the cooldown ends
+// the next caller gets a fresh set of attempts.
+const REDIS_FAILURE_THRESHOLD = 3;
+const REDIS_DISABLE_MS = 5 * 60 * 1000;
+
+function noteRedisConnectFailure(error) {
+  redisFailures += 1;
+  if (redisFailures >= REDIS_FAILURE_THRESHOLD) {
+    redisFailures = 0;
+    redisDisabledUntil = Date.now() + REDIS_DISABLE_MS;
+    console.warn(`Redis disabled for ${Math.round(REDIS_DISABLE_MS / 60000)} minutes after ${REDIS_FAILURE_THRESHOLD} consecutive connection failures:`, error?.message || error);
+    return;
+  }
+  redisDisabledUntil = Date.now() + 5000;
+  console.warn('Redis connection failed; using database fallback:', error?.message || error);
+}
 
 function getClient() {
   if (!redisUrl || Date.now() < redisDisabledUntil) return null;
@@ -18,8 +37,8 @@ function getClient() {
         reconnectStrategy: (retries) => (retries > 2 ? false : Math.min(250 * 2 ** retries, 1000)),
       },
     });
-    client.on('error', (error) => console.warn('Redis unavailable; using MariaDB path:', error.message));
-    client.on('end', () => { redisDisabledUntil = Date.now() + 2000; });
+    client.on('error', (error) => console.warn('Redis unavailable; using database fallback:', error.message));
+    client.on('end', () => { redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000); });
   }
   return client;
 }
@@ -27,13 +46,18 @@ function getClient() {
 async function readyClient() {
   const current = getClient();
   if (!current) return null;
-  if (current.isReady) return current;
+  if (current.isReady) {
+    redisFailures = 0;
+    return current;
+  }
   if (!connectPromise) {
-    connectPromise = current.connect().catch((error) => {
-      redisDisabledUntil = Date.now() + 5000;
-      console.warn('Redis connection failed; using MariaDB path:', error.message);
-      return null;
-    }).finally(() => { connectPromise = undefined; });
+    connectPromise = current.connect()
+      .then((connected) => { redisFailures = 0; return connected; })
+      .catch((error) => {
+        noteRedisConnectFailure(error);
+        return null;
+      })
+      .finally(() => { connectPromise = undefined; });
   }
   return connectPromise;
 }
@@ -64,7 +88,7 @@ export async function cachedRead(userId, table, payload, operation) {
       if (cached) return JSON.parse(cached);
     } catch (error) {
       console.warn('Redis read cache failed; using MariaDB:', error.message);
-      redisDisabledUntil = Date.now() + 2000;
+      redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
       return operation();
     }
 
@@ -76,7 +100,7 @@ export async function cachedRead(userId, table, payload, operation) {
       try { await redis.set(valueKey, serialized, { EX: 2 }); }
       catch (error) {
         console.warn('Redis cache write failed; returning MariaDB result:', error.message);
-        redisDisabledUntil = Date.now() + 2000;
+        redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
       }
     }
     return value;
@@ -108,7 +132,7 @@ export async function consumeRateLimit(key, limit, windowMs) {
     return { allowed: count <= limit, count, limit };
   } catch (error) {
     console.warn('Redis rate limit failed; caller should use its fallback:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return null;
   }
 }
@@ -124,7 +148,7 @@ export async function enqueueRealtimeBatch(messages) {
     ]);
   } catch (error) {
     console.warn('Redis realtime queue unavailable; broadcasting directly:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return null;
   }
 }
@@ -140,7 +164,7 @@ export async function pendingRealtimeBatches(limit = 20) {
     }));
   } catch (error) {
     console.warn('Redis realtime queue read failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return [];
   }
 }
@@ -163,7 +187,7 @@ export async function redisGetJson(key) {
     return raw ? JSON.parse(raw) : null;
   } catch (error) {
     console.warn('Redis get failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return null;
   }
 }
@@ -174,7 +198,7 @@ export async function redisSetJson(key, value, ttlSeconds) {
   try { await redis.set(key, JSON.stringify(value), { EX: ttlSeconds }); }
   catch (error) {
     console.warn('Redis set failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
   }
 }
 
@@ -193,7 +217,7 @@ export async function redisDeletePattern(pattern) {
     return deleted;
   } catch (error) {
     console.warn('Redis pattern delete failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return 0;
   }
 }
@@ -204,7 +228,7 @@ export async function redisDel(...keys) {
   try { await redis.del(keys); }
   catch (error) {
     console.warn('Redis delete failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
   }
 }
 
@@ -229,7 +253,7 @@ export async function ezmsgPush(item) {
     return true;
   } catch (error) {
     console.warn('EZMSG enqueue failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return false;
   }
 }
@@ -240,7 +264,7 @@ export async function ezmsgPop() {
   try { return await redis.sendCommand(['RPOPLPUSH', EZMSG_QUEUE, EZMSG_PROCESSING]); }
   catch (error) {
     console.warn('EZMSG dequeue failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return null;
   }
 }
@@ -273,7 +297,7 @@ export async function ezmsgPending(limit = 500) {
       .filter(Boolean);
   } catch (error) {
     console.warn('EZMSG pending scan failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return [];
   }
 }
@@ -315,7 +339,7 @@ export async function ezmsgScheduleRetry(item) {
     return true;
   } catch (error) {
     console.warn('EZMSG retry scheduling failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return false;
   }
 }
@@ -327,7 +351,7 @@ export async function ezmsgMoveDueRetries(limit = 200) {
     return await redis.sendCommand(['EVAL', EZMSG_MOVE_DUE_LUA, '2', EZMSG_RETRY, EZMSG_QUEUE, String(Date.now()), String(limit)]);
   } catch (error) {
     console.warn('EZMSG retry move failed:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return 0;
   }
 }
@@ -427,7 +451,7 @@ export async function invalidateReadCache(table) {
     await Promise.all(affectedTables.map((affected) => redis.incr(`veyra:v1:epoch:${affected}`)));
   } catch (error) {
     console.warn('Redis cache invalidation failed; short cache TTL remains:', error.message);
-    redisDisabledUntil = Date.now() + 2000;
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
   }
 }
 

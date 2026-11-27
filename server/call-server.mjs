@@ -1,5 +1,5 @@
 import express from 'express';
-import { pool } from './db.mjs';
+import { pool, startDbHealthMonitor } from './db.mjs';
 import { registerCallRoutes, callTicketAuth, handleCallUpgrade, isCallUpgradePath } from './calls.mjs';
 
 // Standalone voice-call server for the dedicated Altare Docker app
@@ -14,6 +14,7 @@ import { registerCallRoutes, callTicketAuth, handleCallUpgrade, isCallUpgradePat
 // PORT is injected by the platform.
 
 const port = Number(process.env.PORT || process.env.APP_PORT || 3001);
+startDbHealthMonitor();
 
 const app = express();
 app.disable('x-powered-by');

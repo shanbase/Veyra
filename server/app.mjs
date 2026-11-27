@@ -1,6 +1,6 @@
 import express from 'express';
 import { createHash } from 'node:crypto';
-import { pool, isPostgres, regionStore, regionForCountry } from './db.mjs';
+import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
 import { queryData } from './data.mjs';
 import { callRpc } from './rpc.mjs';
 import { sendTestNotification, deliverPushNotification } from './notifications.mjs';
@@ -21,15 +21,22 @@ const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
 // off; otherwise a Redis flag (veyra:v1:maintenance = 1) toggles it at runtime
 // without a redeploy. Redis is best-effort — unreachable means "off".
 const MAINTENANCE_REDIS_KEY = 'veyra:v1:maintenance';
-async function isMaintenanceMode() {
+// Resolves to { active, reason }. Automatic maintenance (primary PostgreSQL
+// outage detected by the db.mjs health monitor) takes precedence over every
+// other source, including MAINTENANCE_MODE=false — the site cannot serve
+// traffic without its database, so the env flag cannot force it back on.
+async function maintenanceState() {
+  const auto = autoMaintenanceState();
+  if (auto) return auto;
   const env = String(process.env.MAINTENANCE_MODE || '').trim().toLowerCase();
-  if (env === 'true' || env === '1' || env === 'yes') return true;
-  if (env === 'false' || env === '0' || env === 'no') return false;
+  if (env === 'true' || env === '1' || env === 'yes') return { active: true, reason: null };
+  if (env === 'false' || env === '0' || env === 'no') return { active: false, reason: null };
   try {
     const flag = await redisGetJson(MAINTENANCE_REDIS_KEY);
-    return flag === 1 || flag === '1' || flag === true;
+    const active = flag === 1 || flag === '1' || flag === true;
+    return { active, reason: null };
   } catch {
-    return false;
+    return { active: false, reason: null };
   }
 }
 const PROFILE_UPLOAD_TYPES = new Set(['image/jpeg', 'image/gif']);
@@ -76,7 +83,7 @@ async function consumeRequestRateLimit(key, limit, windowMs) {
   return consumeLocalRateLimit(key, limit, windowMs);
 }
 
-const INFRA_ERROR_CODES = new Set(['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNRESET', 'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'ECONNABORTED']);
+const INFRA_ERROR_CODES = new Set(['ECONNREFUSED', 'ETIMEDOUT', 'ENOTFOUND', 'ECONNRESET', 'EPIPE', 'PROTOCOL_CONNECTION_LOST', 'ECONNABORTED', 'DB_CIRCUIT_OPEN']);
 function isInfraError(error) {
   return INFRA_ERROR_CODES.has(error?.code)
     || /ECONNREFUSED|ETIMEDOUT|ENOTFOUND|pool|timeout|connect/i.test(String(error?.message || ''));
@@ -97,6 +104,7 @@ export function createApp() {
     console.warn('MESSAGE_ENCRYPTION_KEY is not set; message content will be stored without database encryption.');
   }
   assertQueuesConfig();
+  startDbHealthMonitor();
   app.disable('x-powered-by');
   // Vercel/other reverse proxies append the real client IP to X-Forwarded-For;
   // trusting one hop makes req.ip (used by auth rate limits) the client IP.
@@ -163,7 +171,8 @@ export function createApp() {
   let releaseCache = { at: 0, body: null };
   app.get('/api/maintenance', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
-    res.json({ maintenance: await isMaintenanceMode() });
+    const state = await maintenanceState();
+    res.json({ maintenance: state.active, reason: state.reason });
   });
   // Admin-only runtime toggle. Registered before the /api auth middleware so
   // it stays reachable while maintenance is on (otherwise you could never
@@ -176,9 +185,9 @@ export function createApp() {
         if (!rows.length) return res.status(403).json({ error: 'Admin access required.' });
         const enabled = req.body?.enabled === true || req.body?.enabled === 'true' || req.body?.enabled === 1 || req.body?.enabled === '1';
         await redisSetJson(MAINTENANCE_REDIS_KEY, enabled ? 1 : 0);
-        const confirmed = await isMaintenanceMode();
-        if (confirmed !== enabled) {
-          return res.status(503).json({ error: 'Redis is unavailable — set MAINTENANCE_MODE env var instead.' });
+        const state = await maintenanceState();
+        if (state.active !== enabled) {
+          return res.status(503).json({ error: state.reason || 'Redis is unavailable — set MAINTENANCE_MODE env var instead.' });
         }
         res.json({ maintenance: enabled });
       } catch {
@@ -221,8 +230,9 @@ export function createApp() {
     }
     // Maintenance mode locks down every API route except the public status
     // probe itself (registered above, so it never reaches this middleware).
-    if (await isMaintenanceMode()) {
-      return res.status(503).json({ error: 'maintenance' });
+    const maintenance = await maintenanceState();
+    if (maintenance.active) {
+      return res.status(503).json({ error: 'maintenance', reason: maintenance.reason });
     }
     authenticateRequest(req, res, next);
   });
