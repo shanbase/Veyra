@@ -5,11 +5,9 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { FriendsList } from "@/components/chat/FriendsList";
 import { ChatView } from "@/components/chat/ChatView";
 import { NavSidebar } from "@/components/chat/NavSidebar";
-import { RightSidebar } from "@/components/chat/RightSidebar";
 import { registerNativePush } from "@/lib/pushNotifications";
 
 type ActivePane = "global" | "announcements" | "dm" | "list";
-type NavView = "home" | "friends" | "requests";
 
 export default function ChatLayout() {
   const { user, loading } = useAuth();
@@ -17,8 +15,6 @@ export default function ChatLayout() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
-  const [navView, setNavView] = useState<NavView>("home");
-  const [rightSidebarUserId, setRightSidebarUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && !user) navigate("/auth");
@@ -148,7 +144,7 @@ export default function ChatLayout() {
   return (
     <div className="flex h-[100dvh] bg-background">
       {/* Left Navigation Sidebar */}
-      <NavSidebar activeView={navView} onViewChange={setNavView} />
+      <NavSidebar />
 
       {/* DM List Sidebar */}
       <div className="w-60 flex-shrink-0 bg-sidebar-accent border-r border-sidebar-border overflow-hidden">
@@ -169,11 +165,6 @@ export default function ChatLayout() {
         )}
         {channelPanes}
       </div>
-
-      {/* Right Sidebar - Profile/Active Users */}
-      {rightSidebarUserId && (
-        <RightSidebar userId={rightSidebarUserId} onClose={() => setRightSidebarUserId(null)} />
-      )}
     </div>
   );
 }

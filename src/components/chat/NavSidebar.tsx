@@ -7,12 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Home, Users, MessageSquare, Settings, Megaphone, Globe } from "lucide-react";
 
-interface NavSidebarProps {
-  activeView: "home" | "friends" | "requests";
-  onViewChange: (view: "home" | "friends" | "requests") => void;
-}
-
-export function NavSidebar({ activeView, onViewChange }: NavSidebarProps) {
+export function NavSidebar() {
   const { user } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -131,21 +126,21 @@ export function NavSidebar({ activeView, onViewChange }: NavSidebarProps) {
       <NavButton
         icon={Home}
         label="Direct Messages"
-        isActive={activeView === "home"}
-        onClick={() => onViewChange("home")}
+        isActive={location.pathname === "/chat" || location.pathname.startsWith("/chat?")}
+        onClick={() => navigate("/chat")}
       />
       <NavButton
         icon={Users}
         label="Friends"
-        isActive={activeView === "friends"}
-        onClick={() => onViewChange("friends")}
+        isActive={location.pathname === "/friends"}
+        onClick={() => navigate("/friends")}
       />
       <NavButton
         icon={MessageSquare}
         label="Message Requests"
-        isActive={activeView === "requests"}
+        isActive={false}
         badge={friendRequestCount}
-        onClick={() => onViewChange("requests")}
+        onClick={() => navigate("/friends")}
       />
       <div className="flex-1" />
       <NavButton
