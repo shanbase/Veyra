@@ -2043,7 +2043,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
           </div>
         </div>
       )}
-      <div className="mx-2 mt-2 mb-0 p-2 sm:m-3 sm:mb-0 sm:p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex items-center gap-2 sm:gap-3 flex-shrink-0">
+      <div className="h-12 px-4 border-b border-border bg-sidebar-accent flex items-center gap-3 flex-shrink-0">
         {isMobile && onBack && (
           <Button variant="ghost" size="icon" onClick={onBack} className="h-8 w-8 -ml-1 flex-shrink-0">
             <ArrowLeft className="h-5 w-5" />
@@ -2911,7 +2911,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         )}
       </ScrollArea>
 
-      <form onSubmit={sendMessage} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex-shrink-0">
+      <form onSubmit={sendMessage} className="mx-4 mb-4 p-3 rounded-lg bg-sidebar-accent border border-sidebar-border flex-shrink-0">
         {!canPost ? (
           <div className="text-center text-sm text-muted-foreground py-2">
             Only admins can post in this channel.

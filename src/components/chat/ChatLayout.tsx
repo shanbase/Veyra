@@ -4,9 +4,12 @@ import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { FriendsList } from "@/components/chat/FriendsList";
 import { ChatView } from "@/components/chat/ChatView";
+import { NavSidebar } from "@/components/chat/NavSidebar";
+import { RightSidebar } from "@/components/chat/RightSidebar";
 import { registerNativePush } from "@/lib/pushNotifications";
 
 type ActivePane = "global" | "announcements" | "dm" | "list";
+type NavView = "home" | "friends" | "requests";
 
 export default function ChatLayout() {
   const { user, loading } = useAuth();
@@ -14,6 +17,8 @@ export default function ChatLayout() {
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
+  const [navView, setNavView] = useState<NavView>("home");
+  const [rightSidebarUserId, setRightSidebarUserId] = useState<string | null>(null);
 
   useEffect(() => {
     if (!loading && !user) navigate("/auth");
@@ -141,14 +146,20 @@ export default function ChatLayout() {
   }
 
   return (
-    <div className="flex h-[100dvh] gap-3 p-3 bg-background">
-      <div className="w-80 flex-shrink-0 float-panel overflow-hidden">
+    <div className="flex h-[100dvh] bg-background">
+      {/* Left Navigation Sidebar */}
+      <NavSidebar activeView={navView} onViewChange={setNavView} />
+
+      {/* DM List Sidebar */}
+      <div className="w-60 flex-shrink-0 bg-sidebar-accent border-r border-sidebar-border overflow-hidden">
         <FriendsList
           onSelectConversation={handleSelectConversation}
           selectedConversationId={active === "dm" ? activeConversationId : null}
         />
       </div>
-      <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
+
+      {/* Main Chat Area */}
+      <div className="flex-1 min-w-0 bg-background overflow-hidden">
         {active === "list" && (
           <div className="flex h-full items-center justify-center">
             <p className="text-lg text-muted-foreground">
@@ -158,6 +169,11 @@ export default function ChatLayout() {
         )}
         {channelPanes}
       </div>
+
+      {/* Right Sidebar - Profile/Active Users */}
+      {rightSidebarUserId && (
+        <RightSidebar userId={rightSidebarUserId} onClose={() => setRightSidebarUserId(null)} />
+      )}
     </div>
   );
 }

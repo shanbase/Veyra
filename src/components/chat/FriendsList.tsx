@@ -23,7 +23,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { UserPlus, Check, X, Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell } from "lucide-react";
+import { UserPlus, Check, X, Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell, MessageSquare } from "lucide-react";
 import { Separator } from "@/components/ui/separator";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
@@ -598,206 +598,130 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
   return (
     <div className="flex flex-col h-full bg-transparent">
-      <div className="p-4">
-        <h2 className="text-lg font-semibold text-sidebar-foreground mb-3">Veyra</h2>
-        <div className="flex gap-2">
-          <Input
-            placeholder="Add friend by username"
-            value={searchUsername}
-            onChange={(e) => setSearchUsername(e.target.value)}
-            className="text-sm"
-            onKeyDown={(e) => e.key === "Enter" && sendFriendRequest()}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            name="friend-search"
-            id="friend-search"
-            data-lpignore="true"
-            data-form-type="other"
-          />
-          <Button size="icon" onClick={sendFriendRequest} disabled={loading} aria-label="Send friend request">
-            <UserPlus className="h-4 w-4" />
-          </Button>
-        </div>
+      {/* Search Bar */}
+      <div className="p-3">
+        <Input
+          placeholder="Find or start a conversation"
+          value={searchUsername}
+          onChange={(e) => setSearchUsername(e.target.value)}
+          className="text-sm bg-sidebar-background border-sidebar-border"
+          onKeyDown={(e) => e.key === "Enter" && sendFriendRequest()}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          name="friend-search"
+          id="friend-search"
+          data-lpignore="true"
+          data-form-type="other"
+        />
       </div>
 
       {friendRequests.length > 0 && (
-        <div className="p-4">
-          <h3 className="text-sm font-medium text-sidebar-foreground mb-2">
-            Friend Requests ({friendRequests.length})
-          </h3>
-          <div className="space-y-2">
-            {friendRequests.map((request) => (
-              <div
-                key={request.id}
-                className="flex items-center justify-between p-2 rounded-lg bg-sidebar-accent"
-              >
-                <div className="flex items-center gap-2">
-                  <div className="relative">
-                    <Avatar className="h-8 w-8">
-                      <AvatarImage src={request.sender?.avatar_url || undefined} />
-                      <AvatarFallback>
-                        {request.sender?.username?.[0]?.toUpperCase() || "?"}
-                      </AvatarFallback>
-                    </Avatar>
-                    {request.sender && isUserOnline(request.sender.id) && (
-                      <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-green-500 border-2 border-sidebar-accent" />
-                    )}
-                  </div>
-                  <span className="text-sm text-sidebar-accent-foreground">
-                    {request.sender?.display_name || request.sender?.username}
-                  </span>
-                </div>
-                <div className="flex gap-1">
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7"
-                    onClick={() => handleFriendRequest(request.id, true)}
-                    aria-label="Accept friend request"
-                  >
-                    <Check className="h-4 w-4 text-green-500" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7"
-                    onClick={() => handleFriendRequest(request.id, false)}
-                    aria-label="Decline friend request"
-                  >
-                    <X className="h-4 w-4 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
+        <div className="px-2">
+          <button
+            onClick={() => navigate("/chat")}
+            className="flex items-center gap-2 px-3 py-2 w-full text-left rounded hover:bg-sidebar-background text-sm text-sidebar-foreground"
+          >
+            <UserPlus className="h-4 w-4" />
+            <span>Friends</span>
+          </button>
+          <button
+            className="flex items-center gap-2 px-3 py-2 w-full text-left rounded bg-sidebar-background text-sm text-sidebar-foreground font-medium"
+          >
+            <MessageSquare className="h-4 w-4" />
+            <span>Message Requests</span>
+            {friendRequests.length > 0 && (
+              <Badge variant="destructive" className="ml-auto h-5 min-w-5 flex items-center justify-center rounded-full px-1 text-xs">
+                {friendRequests.length}
+              </Badge>
+            )}
+          </button>
         </div>
       )}
 
-      {/* Announcements & Global Chat Buttons */}
-      <div className="px-4 py-2 space-y-2">
+      {/* Direct Messages Header */}
+      <div className="px-3 py-2 flex items-center justify-between">
+        <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+          Direct Messages
+        </h3>
         <Button
-          variant="outline"
-          className="w-full justify-between"
-          onClick={() => {
-            if (user?.id) {
-              setUnreadAnnouncementCount(0);
-              void markAnnouncementsRead(user.id).catch((error) =>
-                console.error("Error marking announcements as read:", error),
-              );
-            }
-            navigate("/announcements");
-          }}
+          size="icon"
+          variant="ghost"
+          className="h-5 w-5"
+          onClick={() => setShowCreateGroup(true)}
+          title="Add friend"
+          aria-label="Add friend"
         >
-          <span className="flex items-center gap-2">
-            <Megaphone className="h-4 w-4" />
-            Announcements
-          </span>
-          {unreadAnnouncementCount > 0 && (
-            <Badge variant="default" className="h-5 min-w-5 flex items-center justify-center rounded-full px-1.5 text-xs">
-              {unreadAnnouncementCount > 99 ? "99+" : unreadAnnouncementCount}
-            </Badge>
-          )}
-        </Button>
-        <Separator className="my-2" />
-        <Button
-          variant="outline"
-          className="w-full justify-between"
-          onClick={() => navigate("/global-chat")}
-        >
-          <span className="flex items-center gap-2">
-            <Globe className="h-4 w-4" />
-            Global Chat
-          </span>
-          {myProfile?.global_muted && (
-            <BellOff className="h-4 w-4 text-muted-foreground" />
-          )}
+          <Plus className="h-3 w-3" />
         </Button>
       </div>
 
       <div className="flex-1 overflow-hidden flex flex-col">
         <ScrollArea className="flex-1">
           <div className="px-2 pb-2">
-            <div className="flex items-center justify-between px-2 pt-3 pb-1">
-              <h3 className="text-sm font-medium text-sidebar-foreground">Groups</h3>
-              <Button
-                size="sm"
-                variant="ghost"
-                className="h-7 px-2 text-xs"
-                onClick={() => setShowCreateGroup(true)}
-                title="Create group"
-                aria-label="Create new group chat"
-              >
-                <Plus className="h-3.5 w-3.5 mr-1" />
-                New
-              </Button>
-            </div>
-
-            {groups.length === 0 ? (
-              <p className="text-xs text-muted-foreground text-center py-2 px-3">
-                No groups yet.
-              </p>
-            ) : (
-              groups.map((g) => {
-                const displayName =
-                  g.name && g.name.trim().length > 0
-                    ? g.name
-                    : g.member_previews
-                        .map((m) => m.display_name || m.username || "Member")
-                        .slice(0, 3)
-                        .join(", ");
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => onSelectConversation(g.id)}
-                    className={`flex items-center gap-3 p-3 rounded-lg transition-colors w-full text-left ${
-                      selectedConversationId === g.id
-                        ? "bg-sidebar-accent"
-                        : "hover:bg-sidebar-accent/50"
-                    }`}
-                  >
-                    <GroupAvatar members={g.member_previews} name={g.name} />
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="font-medium text-sidebar-foreground truncate">
-                          {displayName}
-                        </p>
-                        {g.is_pinned && (
-                          <Pin className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-                        )}
-                        {g.muted && (
-                          <BellOff className="h-3 w-3 text-muted-foreground flex-shrink-0" />
-                        )}
+            {/* Groups Section */}
+            {groups.length > 0 && (
+              <>
+                <div className="flex items-center justify-between px-2 pt-3 pb-1">
+                  <h3 className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    Groups
+                  </h3>
+                </div>
+                {groups.map((g) => {
+                  const displayName =
+                    g.name && g.name.trim().length > 0
+                      ? g.name
+                      : g.member_previews
+                          .map((m) => m.display_name || m.username || "Member")
+                          .slice(0, 3)
+                          .join(", ");
+                  return (
+                    <button
+                      key={g.id}
+                      type="button"
+                      onClick={() => onSelectConversation(g.id)}
+                      className={`flex items-center gap-3 px-2 py-1.5 rounded transition-colors w-full text-left ${
+                        selectedConversationId === g.id
+                          ? "bg-sidebar-background"
+                          : "hover:bg-sidebar-background/50"
+                      }`}
+                    >
+                      <GroupAvatar members={g.member_previews} name={g.name} />
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-sm font-medium text-sidebar-foreground truncate">
+                            {displayName}
+                          </p>
+                          {g.is_pinned && (
+                            <Pin className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+                          )}
+                          {g.muted && (
+                            <BellOff className="h-3 w-3 text-muted-foreground flex-shrink-0" />
+                          )}
+                        </div>
                       </div>
-                      <p className="text-xs text-muted-foreground flex items-center gap-1">
-                        <Users className="h-3 w-3" />
-                        {g.member_count} {g.member_count === 1 ? "member" : "members"}
-                      </p>
-                    </div>
-                    {g.unread_count > 0 && (
-                      <Badge variant="default" className="h-5 min-w-5 flex items-center justify-center rounded-full px-1.5 text-xs flex-shrink-0">
-                        {g.unread_count > 99 ? "99+" : g.unread_count}
-                      </Badge>
-                    )}
-                  </button>
-                );
-              })
+                      {g.unread_count > 0 && (
+                        <Badge variant="destructive" className="h-5 min-w-5 flex items-center justify-center rounded-full px-1 text-xs flex-shrink-0">
+                          {g.unread_count > 99 ? "99+" : g.unread_count}
+                        </Badge>
+                      )}
+                    </button>
+                  );
+                })}
+              </>
             )}
 
-            <h3 className="text-sm font-medium text-sidebar-foreground px-2 pt-4 pb-1">
-              Direct Messages
-            </h3>
+            {/* Direct Messages */}
             {conversations.map((conv) => {
               const isOnline = conv.other_user && isUserOnline(conv.other_user.id);
               return (
                 <div
                   key={conv.id}
-                  className={`flex items-center gap-3 p-3 rounded-lg transition-colors ${
+                  className={`flex items-center gap-3 px-2 py-1.5 rounded transition-colors ${
                     selectedConversationId === conv.id
-                      ? "bg-sidebar-accent"
-                      : "hover:bg-sidebar-accent/50"
+                      ? "bg-sidebar-background"
+                      : "hover:bg-sidebar-background/50"
                   }`}
                 >
                   <button
@@ -805,24 +729,21 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                     className="flex items-center gap-3 flex-1 min-w-0"
                   >
                     <div className="relative flex-shrink-0">
-                      <Avatar className="h-10 w-10">
+                      <Avatar className="h-8 w-8">
                         <AvatarImage src={conv.other_user?.avatar_url || undefined} />
                         <AvatarFallback>
                           {conv.other_user?.username?.[0]?.toUpperCase() || "?"}
                         </AvatarFallback>
                       </Avatar>
                       <span
-                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-sidebar ${
+                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-sidebar-accent ${
                           isOnline ? "bg-green-500" : "bg-muted-foreground"
                         }`}
                       />
                     </div>
                     <div className="text-left flex-1 min-w-0">
-                      <p className="font-medium text-sidebar-foreground truncate">
+                      <p className="text-sm font-medium text-sidebar-foreground truncate">
                         {conv.other_user?.display_name || conv.other_user?.username || "Unknown"}
-                      </p>
-                      <p className="text-xs text-muted-foreground">
-                        {isOnline ? "Online" : "Offline"}
                       </p>
                     </div>
                   </button>
@@ -834,7 +755,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                       <BellOff className="h-3 w-3 text-muted-foreground" />
                     )}
                     {conv.unread_count && conv.unread_count > 0 ? (
-                      <Badge variant="default" className="h-5 min-w-5 flex items-center justify-center rounded-full px-1.5 text-xs">
+                      <Badge variant="destructive" className="h-5 min-w-5 flex items-center justify-center rounded-full px-1 text-xs">
                         {conv.unread_count > 99 ? "99+" : conv.unread_count}
                       </Badge>
                     ) : null}
@@ -843,10 +764,10 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                         <Button
                           size="icon"
                           variant="ghost"
-                          className="h-8 w-8"
+                          className="h-6 w-6"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <MoreVertical className="h-4 w-4" />
+                          <MoreVertical className="h-3 w-3" />
                         </Button>
                       </PopoverTrigger>
                       <PopoverContent className="w-64 p-0" align="end">
@@ -895,9 +816,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                               </>
                             )}
                           </Button>
-                          <Button 
-                            variant="destructive" 
-                            className="w-full" 
+                          <Button
+                            variant="destructive"
+                            className="w-full"
                             onClick={() => setShowUnfriendDialog(conv)}
                           >
                             <UserMinus className="h-4 w-4 mr-2" />
@@ -910,9 +831,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                 </div>
               );
             })}
-            {conversations.length === 0 && (
+            {conversations.length === 0 && groups.length === 0 && (
               <p className="text-sm text-muted-foreground text-center py-8 px-3">
-                No friends yet. Add someone above!
+                No conversations yet. Add friends above!
               </p>
             )}
           </div>
@@ -921,10 +842,10 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
       {/* Admin Dashboard Link - shows for admins */}
       {isAdmin && (
-        <div className="px-4 py-2">
+        <div className="px-2 py-2">
           <Button
-            variant="outline"
-            className="w-full justify-start gap-2"
+            variant="ghost"
+            className="w-full justify-start gap-2 text-sm h-8"
             onClick={() => navigate("/admin")}
           >
             {isSuperAdmin ? (
@@ -966,49 +887,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-
-      <div className="p-3">
-        <div className="flex items-center gap-2 rounded-2xl border border-sidebar-border bg-sidebar-accent/60 backdrop-blur p-2 shadow-sm">
-          <button
-            type="button"
-            onClick={() => user && setProfileOpenUserId(user.id)}
-            className="block rounded-full focus:outline-none flex-shrink-0"
-            aria-label="Open profile"
-          >
-            <Avatar className="h-8 w-8 flex-shrink-0">
-              <AvatarImage src={myProfile?.avatar_url || undefined} />
-              <AvatarFallback>
-                {myProfile?.username?.[0]?.toUpperCase() || user?.email?.[0]?.toUpperCase() || "?"}
-              </AvatarFallback>
-            </Avatar>
-          </button>
-          <button
-            type="button"
-            onClick={() => user && setProfileOpenUserId(user.id)}
-            className="flex flex-col flex-1 min-w-0 rounded-xl px-1 py-1 hover:bg-sidebar-accent transition-colors focus:outline-none text-left"
-          >
-            <span className="text-sm font-medium text-sidebar-foreground truncate">
-              {myProfile?.display_name || myProfile?.username || "Profile"}
-            </span>
-            {isStatusActive(myProfile) && (
-              <span className="text-xs text-muted-foreground truncate">
-                {myProfile?.custom_status_emoji ? `${myProfile.custom_status_emoji} ` : ""}
-                {myProfile?.custom_status_text}
-              </span>
-            )}
-          </button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8 text-muted-foreground flex-shrink-0"
-            onClick={() => navigate("/settings")}
-            aria-label="Settings"
-          >
-            <Settings className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
-
 
       <UserProfileDialog
         userId={profileOpenUserId}
