@@ -1,5 +1,5 @@
 import { randomUUID, createSign } from 'node:crypto';
-import { pool } from './db.mjs';
+import { pool } from '../core/db.mjs';
 import { enqueueJob } from './queues.mjs';
 
 const DEFAULT_SERVER = process.env.NTFY_SERVER_URL || 'https://ntfy.chat-amani.xyz';

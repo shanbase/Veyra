@@ -1,7 +1,7 @@
 import { createHash, randomBytes, randomUUID, scrypt as scryptCallback, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
-import { pool } from './db.mjs';
-import { consumeRateLimit, redisGetJson, redisSetJson, redisDel } from './redis.mjs';
+import { pool } from '../core/db.mjs';
+import { consumeRateLimit, redisGetJson, redisSetJson, redisDel } from '../services/redis.mjs';
 
 const scrypt = promisify(scryptCallback);
 const COOKIE = 'veyra_session';

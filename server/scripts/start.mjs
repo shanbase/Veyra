@@ -33,7 +33,7 @@ log('boot', JSON.stringify({
 }));
 
 try {
-  await import('./index.mjs');
+  await import('../core/index.mjs');
   log('index.mjs loaded');
 } catch (error) {
   log('IMPORT_FAILED', error);

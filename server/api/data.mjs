@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { pool, readPool, isPostgres } from './db.mjs';
+import { pool, readPool, isPostgres } from '../core/db.mjs';
 import { ensureDirectMessage } from './rpc.mjs';
-import { notifyNewMessage } from './notifications.mjs';
-import { cachedRead, invalidateReadCache, redisGetJson, redisSetJson, cachedUserRoles, invalidateUserRole, ezmsgPush, ezmsgPop, ezmsgAck, ezmsgPending, ezmsgRecover, ezmsgMarkFailed, ezmsgScheduleRetry, ezmsgMoveDueRetries, isTransientQueueError } from './redis.mjs';
-import { decryptRowsForTable, encryptRowForTable } from './encryption.mjs';
-import { publishMariaDbChanges } from './realtime.mjs';
+import { notifyNewMessage } from '../services/notifications.mjs';
+import { cachedRead, invalidateReadCache, redisGetJson, redisSetJson, cachedUserRoles, invalidateUserRole, ezmsgPush, ezmsgPop, ezmsgAck, ezmsgPending, ezmsgRecover, ezmsgMarkFailed, ezmsgScheduleRetry, ezmsgMoveDueRetries, isTransientQueueError } from '../services/redis.mjs';
+import { decryptRowsForTable, encryptRowForTable } from '../services/encryption.mjs';
+import { publishMariaDbChanges } from '../realtime/realtime.mjs';
 
 const TABLES = new Set([
   'admin_logs', 'announcement_messages', 'blocked_users', 'conversation_members',

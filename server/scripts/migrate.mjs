@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
-import { dialect, pool } from './db.mjs';
-import { redisDeletePattern, closeRedis } from './redis.mjs';
+import { dialect, pool } from '../core/db.mjs';
+import { redisDeletePattern, closeRedis } from '../services/redis.mjs';
 
 const schemaFile = dialect === 'postgres' ? 'schema.postgres.sql' : 'schema.sql';
 const schemaPath = new URL(`../database/${schemaFile}`, import.meta.url);

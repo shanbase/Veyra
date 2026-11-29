@@ -433,7 +433,7 @@ CREATE TABLE IF NOT EXISTS profile_friend_codes (
 
 
 -- GIF picker favorites, one row per (user, gif). payload is the serialized
--- GifItem JSON, AES-256-GCM encrypted at rest via server/encryption.mjs.
+-- GifItem JSON, AES-256-GCM encrypted at rest via server/services/encryption.mjs.
 CREATE TABLE IF NOT EXISTS gif_favorites (
   user_id VARCHAR(36) NOT NULL,
   gif_id VARCHAR(64) NOT NULL,

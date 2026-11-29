@@ -203,7 +203,7 @@ function rewriteSerializedMedia(serialized) {
 }
 
 async function rewriteDatabaseUrls() {
-  const { pool, dialect } = await import('../server/db.mjs');
+  const { pool, dialect } = await import('../server/core/db.mjs');
   try {
     // Plain URL columns.
     const plainColumns = [

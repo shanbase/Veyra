@@ -1,6 +1,6 @@
 # Database replication & backup strategy
 
-Veyra runs on **either** MariaDB or PostgreSQL — `server/db.mjs` creates exactly
+Veyra runs on **either** MariaDB or PostgreSQL — `server/core/db.mjs` creates exactly
 one connection pool, selected by `USE_MARIADB`. There is no live replication,
 dual-write, or CDC between the two dialects, and the schemas are not identical
 (`database/schema.sql` vs `database/schema.postgres.sql`), so symmetric
@@ -12,7 +12,7 @@ The actual requirement is **disaster recovery**, not a queryable live replica.
 For 1.2.8 we adopt:
 
 - **Option A — independent environments + planned cutover tooling**
-  (`server/migrate-to-postgres.mjs`, `npm run db:migrate:postgres`) for
+  (`server/scripts/migrate-to-postgres.mjs`, `npm run db:migrate:postgres`) for
   MariaDB ↔ PostgreSQL migrations.
 - **Option D — managed backups / point-in-time recovery** for DR.
 
@@ -48,10 +48,10 @@ which is justified by the current scale targets.
 ## If a live replica is ever required
 
 Do **not** scatter second-pool calls through `server/*.mjs`. The only viable
-shape is a write fan-out inside the `pool` abstraction in `server/db.mjs`:
+shape is a write fan-out inside the `pool` abstraction in `server/core/db.mjs`:
 
 - Route every write to both pools; read from primary.
-- Encrypt once in `server/data.mjs`/`server/encryption.mjs` before fan-out so
+- Encrypt once in `server/api/data.mjs`/`server/services/encryption.mjs` before fan-out so
   both sides store identical AES-256-GCM ciphertext (ciphertext is portable
   across dialects — it is just bytes in a column).
 - Message IDs are client-generated UUIDs, so no sequence/ID synchronization is
@@ -66,11 +66,11 @@ store, not a replica.
 ## Live read replica (PostgreSQL, optional)
 
 
-When `POSTGRES_READ_URL` points at a streaming replica of the primary, `server/db.mjs` creates a second pool (`poolRead`) and `server/data.mjs` + `server/rpc.mjs` route user-facing SELECTs and read-only RPCs (DM/group lists, admin stats) to it. Writes, auth, membership checks, and receipt updates always use the primary pool. Replica lag is typically sub-second; clients still receive new rows instantly via Supabase Realtime broadcast, so brief replica lag does not lose messages.
+When `POSTGRES_READ_URL` points at a streaming replica of the primary, `server/core/db.mjs` creates a second pool (`poolRead`) and `server/api/data.mjs` + `server/api/rpc.mjs` route user-facing SELECTs and read-only RPCs (DM/group lists, admin stats) to it. Writes, auth, membership checks, and receipt updates always use the primary pool. Replica lag is typically sub-second; clients still receive new rows instantly via Supabase Realtime broadcast, so brief replica lag does not lose messages.
 
 The replica itself is provisioned with `shanbase/postgresql` in replica mode (`PG_REPLICA_HOST` etc.) � see that repo for `pg_basebackup` bootstrap.
 
 ## Regional read replicas
 
-`POSTGRES_READ_URL_US` and `POSTGRES_READ_URL_EU` create additional read pools. `server/app.mjs` maps the request's `x-vercel-ip-country` header (injected by Vercel) to `us` (Americas) or `eu` (everywhere else); `readPool()` then serves user-facing SELECTs from the nearest replica. Fallback order: region pool ? `POSTGRES_READ_URL` ? primary. Requests without a geo hint (Altare API, direct) use the default pool. Writes, auth, and consistency-sensitive reads always use the primary.
+`POSTGRES_READ_URL_US` and `POSTGRES_READ_URL_EU` create additional read pools. `server/core/app.mjs` maps the request's `x-vercel-ip-country` header (injected by Vercel) to `us` (Americas) or `eu` (everywhere else); `readPool()` then serves user-facing SELECTs from the nearest replica. Fallback order: region pool ? `POSTGRES_READ_URL` ? primary. Requests without a geo hint (Altare API, direct) use the default pool. Writes, auth, and consistency-sensitive reads always use the primary.
 

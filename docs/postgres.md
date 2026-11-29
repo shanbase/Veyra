@@ -48,7 +48,7 @@ columns, foreign keys, and unique constraints. Differences worth knowing:
 
 ## How it works
 
-`server/db.mjs` exports a single `pool` object. When `USE_MARIADB=false` it
+`server/core/db.mjs` exports a single `pool` object. When `USE_MARIADB=false` it
 wraps a `pg` Pool and translates the small set of MySQL syntax used across
 `server/` (`?` placeholders, `INSERT IGNORE`, `ON DUPLICATE KEY UPDATE`,
 `DATE_ADD`/`DATE_SUB`/`INTERVAL`, `UTC_TIMESTAMP()`, `SHOW COLUMNS`,

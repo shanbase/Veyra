@@ -9,7 +9,7 @@ export function exceedsMaxUploadSize(file: Pick<File, "size"> | Blob): boolean {
 }
 
 // Chat media buckets have their own Supabase limits, mirrored by
-// CHAT_UPLOAD_LIMITS in server/app.mjs — keep both sides in sync.
+// CHAT_UPLOAD_LIMITS in server/core/app.mjs — keep both sides in sync.
 export type ChatUploadBucket = "chat-images" | "chat-videos" | "chat-voice";
 
 export const CHAT_UPLOAD_LIMITS: Record<ChatUploadBucket, number> = {

@@ -15,7 +15,7 @@ function deviceId(): string {
 
 // The user the push listeners are currently bound to. FCM delivers to the
 // token, not the account, so the API reassigns a token to the newest account
-// that registers it (see native_push_tokens handling in server/data.mjs).
+// that registers it (see native_push_tokens handling in server/api/data.mjs).
 let boundUserId: string | null = null;
 let listenersRegistered = false;
 

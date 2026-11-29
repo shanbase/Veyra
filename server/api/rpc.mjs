@@ -1,8 +1,8 @@
 import { randomUUID, randomBytes } from 'node:crypto';
-import { pool, readPool, isPostgres } from './db.mjs';
-import { encryptField } from './encryption.mjs';
-import { notifyNewMessage } from './notifications.mjs';
-import { cachedUserRoles } from './redis.mjs';
+import { pool, readPool, isPostgres } from '../core/db.mjs';
+import { encryptField } from '../services/encryption.mjs';
+import { notifyNewMessage } from '../services/notifications.mjs';
+import { cachedUserRoles } from '../services/redis.mjs';
 
 // Boolean columns are BOOLEAN in PostgreSQL but tinyint(1) in MariaDB; pass
 // the right JS type per dialect (mysql2 wants 0/1, node-postgres wants bool).

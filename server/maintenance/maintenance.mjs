@@ -1,5 +1,5 @@
-import { pool } from './db.mjs';
-import { getSupabaseAdmin } from './supabase-admin.mjs';
+import { pool } from '../core/db.mjs';
+import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
 
 const tables = ['messages', 'global_messages', 'announcement_messages'];
 const buckets = new Set(['chat-images', 'chat-videos', 'chat-voice']);

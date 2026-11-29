@@ -1,5 +1,5 @@
 import pg from 'pg';
-import { pool, isPostgres } from './db.mjs';
+import { pool, isPostgres } from '../core/db.mjs';
 
 const { Pool } = pg;
 const sourceUrl = process.env.LEGACY_POSTGRES_URL;

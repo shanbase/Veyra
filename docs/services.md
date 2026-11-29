@@ -29,8 +29,8 @@ Everything Veyra depends on, what each service is used for, and where it runs.
 
 ## Resilience behavior
 
-- **Redis:** after 3 consecutive connection failures it is disabled for 5 minutes; all helpers fall back to the database path, then a fresh probe retries automatically (`server/redis.mjs`).
-- **Primary database:** `server/db.mjs` runs a circuit breaker — 3 consecutive connectivity failures (traffic or the 60 s health probe) mark the pool down so queries fail fast instead of stacking 30 s connect timeouts. While down, a probe retries every 2 minutes and restores access on the first success. With `USE_MARIADB=false` (PostgreSQL primary) the outage also raises **automatic maintenance mode** — `/api/maintenance` returns `{ maintenance: true, reason }` and the web app shows the reason on the maintenance screen, overriding `MAINTENANCE_MODE=false`. A MariaDB-primary outage only trips the breaker (no maintenance screen).
+- **Redis:** after 3 consecutive connection failures it is disabled for 5 minutes; all helpers fall back to the database path, then a fresh probe retries automatically (`server/services/redis.mjs`).
+- **Primary database:** `server/core/db.mjs` runs a circuit breaker — 3 consecutive connectivity failures (traffic or the 60 s health probe) mark the pool down so queries fail fast instead of stacking 30 s connect timeouts. While down, a probe retries every 2 minutes and restores access on the first success. With `USE_MARIADB=false` (PostgreSQL primary) the outage also raises **automatic maintenance mode** — `/api/maintenance` returns `{ maintenance: true, reason }` and the web app shows the reason on the maintenance screen, overriding `MAINTENANCE_MODE=false`. A MariaDB-primary outage only trips the breaker (no maintenance screen).
 
 ## Data flow cheat-sheet
 

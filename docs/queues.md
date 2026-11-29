@@ -31,7 +31,7 @@ forwards jobs to the Veyra API.
 | `ALTARE_QUEUE_TIMEOUT_MS` | No | `5000` | Publish timeout in milliseconds (clamped 500–30000). |
 | `QUEUES_WORKER_SECRET` | For workers | — | Shared secret a worker sends as `x-queue-worker-secret` to `POST /api/queues/deliver`. Without it the endpoint rejects every request. |
 
-Implementation: `server/queues.mjs`.
+Implementation: `server/services/queues.mjs`.
 
 ## Configuration (worker)
 

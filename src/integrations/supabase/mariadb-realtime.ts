@@ -1,9 +1,10 @@
 import { authClient } from './client-core';
 import { apiFetch } from '@/lib/nativeSession';
+import { VeyraWebSocketClient } from '@/lib/websocket-realtime';
 
 const PUBLIC_TOPIC = 'veyra-public-mariadb';
 const PUBLIC_TABLES = new Set(['global_messages', 'announcement_messages']);
-// Mirrors CONVERSATION_TABLES in server/realtime.mjs — these tables are
+// Mirrors CONVERSATION_TABLES in server/realtime/realtime.mjs — these tables are
 // broadcast on per-conversation topics instead of per-user topics.
 const CONVERSATION_TABLES = new Set(['messages', 'message_reactions', 'polls', 'poll_options', 'poll_votes']);
 
@@ -42,6 +43,12 @@ const convChannels = new Map<string, RealtimeChannel>();
 const convTopicRequests = new Map<string, Promise<void>>();
 let releaseTimer: ReturnType<typeof setTimeout> | undefined;
 let identityRevision = 0;
+
+// WebSocket transport
+let wsClient: VeyraWebSocketClient | null = null;
+let wsConnected = false;
+const wsTopicMap = new Map<string, Set<RealtimeChannel>>(); // topic -> channels using WebSocket
+let wsFallbackToSupabase = false;
 
 function filterMatches(filter: string | undefined, keys: Record<string, string | number>) {
   if (!filter) return true;
@@ -90,6 +97,126 @@ function notifyRealtimeReconnect() {
   }
 }
 
+// WebSocket message handler
+function handleWebSocketMessage(message: any) {
+  if (message.type === 'db-change' && message.payload) {
+    const change = message.payload;
+    // Determine if this is a public or private change
+    const isPublic = PUBLIC_TABLES.has(change.table)
+      || change.table === 'polls' && !change.keys?.conversation_id;
+    
+    // Dispatch to subscribers
+    dispatch({ payload: change }, !isPublic);
+  }
+}
+
+// Initialize WebSocket connection
+function initWebSocket() {
+  if (wsClient || wsFallbackToSupabase) return;
+
+  const wsUrl = import.meta.env.VITE_REALTIME_WS_URL || 
+                (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + 
+                window.location.host + '/ws';
+
+  const token = import.meta.env.VITE_REALTIME_TOKEN || '';
+
+  try {
+    wsClient = new VeyraWebSocketClient({
+      url: wsUrl,
+      token,
+      userId: userId || undefined,
+      onMessage: handleWebSocketMessage,
+      onConnect: () => {
+        console.log('WebSocket realtime connected');
+        wsConnected = true;
+        // Resubscribe to all topics
+        resubscribeWebSocketTopics();
+      },
+      onDisconnect: () => {
+        console.log('WebSocket realtime disconnected');
+        wsConnected = false;
+        // Fallback to Supabase if WebSocket fails
+        if (!wsFallbackToSupabase) {
+          wsFallbackToSupabase = true;
+          console.warn('Falling back to Supabase Realtime');
+          fallbackToSupabase();
+        }
+      },
+      onError: (error) => {
+        console.error('WebSocket realtime error:', error);
+      },
+      reconnectInterval: 5000,
+      maxReconnectAttempts: 5,
+    });
+
+    wsClient.connect();
+  } catch (error) {
+    console.error('Failed to initialize WebSocket client:', error);
+    wsFallbackToSupabase = true;
+    fallbackToSupabase();
+  }
+}
+
+// Resubscribe to all WebSocket topics
+function resubscribeWebSocketTopics() {
+  if (!wsClient || !wsConnected) return;
+
+  for (const [topic, channels] of wsTopicMap) {
+    wsClient.subscribe(topic);
+  }
+}
+
+// Subscribe to a topic via WebSocket
+function subscribeWebSocketTopic(topic: string, channel: RealtimeChannel) {
+  if (!wsClient || wsFallbackToSupabase) return false;
+
+  if (!wsTopicMap.has(topic)) {
+    wsTopicMap.set(topic, new Set());
+  }
+  wsTopicMap.get(topic)!.add(channel);
+
+  if (wsConnected) {
+    wsClient.subscribe(topic);
+  }
+
+  return true;
+}
+
+// Unsubscribe from a topic via WebSocket
+function unsubscribeWebSocketTopic(topic: string, channel: RealtimeChannel) {
+  const channels = wsTopicMap.get(topic);
+  if (!channels) return;
+
+  channels.delete(channel);
+  if (channels.size === 0) {
+    wsTopicMap.delete(topic);
+    if (wsClient && wsConnected) {
+      wsClient.unsubscribe(topic);
+    }
+  }
+}
+
+// Fallback to Supabase Realtime
+function fallbackToSupabase() {
+  // Close WebSocket connection
+  if (wsClient) {
+    wsClient.disconnect();
+    wsClient = null;
+  }
+  wsConnected = false;
+
+  // Reopen all channels via Supabase
+  for (const [topic, channels] of wsTopicMap) {
+    for (const channel of channels) {
+      // Channels will be recreated by the normal flow
+    }
+  }
+  wsTopicMap.clear();
+
+  // Trigger reconnection of all subscribers
+  notifyRealtimeReconnect();
+}
+
 // Fires when a shared realtime channel recovers to SUBSCRIBED after dropping.
 // Broadcasts missed while the channel was down are not replayed, so callers
 // should resync the data they were subscribed to.
@@ -99,6 +226,25 @@ export function onMariaDbRealtimeReconnect(listener: () => void) {
 }
 
 function openChannel(topic: string, publicOnly: boolean) {
+  // Try WebSocket first
+  if (!wsFallbackToSupabase) {
+    initWebSocket();
+    const wsChannel = { topic, publicOnly } as RealtimeChannel;
+    if (subscribeWebSocketTopic(topic, wsChannel)) {
+      // Return a mock channel object that works with the existing code
+      return {
+        topic,
+        publicOnly,
+        on: () => ({ subscribe: () => {} }),
+        subscribe: (callback?: any) => {
+          if (callback) callback('SUBSCRIBED');
+          return { unsubscribe: () => {} };
+        },
+      } as any;
+    }
+  }
+
+  // Fallback to Supabase Realtime
   const channel = authClient.channel(topic);
   let subscribedOnce = false;
   let degraded = false;
@@ -149,6 +295,12 @@ function releaseConversationChannel(conversationId: string) {
   const channel = convChannels.get(conversationId);
   if (!channel) return;
   convChannels.delete(conversationId);
+  
+  // Clean up WebSocket subscription if using WebSocket
+  if (!wsFallbackToSupabase && wsTopicMap.has(channel.topic)) {
+    unsubscribeWebSocketTopic(channel.topic, channel);
+  }
+  
   void authClient.removeChannel(channel);
 }
 
@@ -187,6 +339,18 @@ export function setMariaDbRealtimeUserId(nextUserId: string | null) {
   userId = nextUserId;
   userTopic = null;
   identityRevision++;
+  
+  // Update WebSocket user ID
+  if (wsClient) {
+    wsClient.disconnect();
+    wsClient = null;
+    wsConnected = false;
+    wsTopicMap.clear();
+    if (userId && subscribers.size) {
+      initWebSocket();
+    }
+  }
+  
   // Conversation topics are membership-scoped, not user-scoped — drop them so
   // a different account cannot keep listening to the previous user's chats.
   for (const conversationId of [...convChannels.keys()]) releaseConversationChannel(conversationId);
@@ -210,6 +374,17 @@ function scheduleChannelRelease() {
     userTopic = null;
     convChannels.clear();
     convTopicRequests.clear();
+    
+    // Clean up WebSocket subscriptions
+    if (!wsFallbackToSupabase && wsClient) {
+      for (const [topic, channels] of wsTopicMap) {
+        for (const channel of channels) {
+          unsubscribeWebSocketTopic(topic, channel);
+        }
+      }
+      wsTopicMap.clear();
+    }
+    
     channels.forEach((channel) => void authClient.removeChannel(channel));
   }, 20_000);
 }
@@ -219,6 +394,12 @@ export function subscribeMariaDbChanges(filter: ChangeFilter, callback: Subscrib
   releaseTimer = undefined;
   const subscriber = { filter, callback };
   subscribers.add(subscriber);
+  
+  // Initialize WebSocket if not already done
+  if (!wsFallbackToSupabase) {
+    initWebSocket();
+  }
+  
   ensurePublicChannel();
   const conversationId = subscriberConversationId(subscriber);
   if (conversationId) void ensureConversationChannel(conversationId);

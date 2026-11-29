@@ -6,10 +6,10 @@ Implementation strategy for [plans/Plan-1.2.0.md](plans/Plan-1.2.0.md).
 
 | Area | Files | Change |
 | --- | --- | --- |
-| Message encryption | `server/encryption.mjs` (new), `server/data.mjs`, `server/app.mjs`, `server/encryption.test.mjs` (new) | AES-256-GCM encrypt on insert/upsert/update, decrypt after the Redis read cache on every select/returning path. Legacy plaintext stays readable. |
-| Rate limiting | `server/redis.mjs`, `server/auth.mjs`, `server/app.mjs` | `consumeRateLimit()` fixed-window counters in Redis; auth endpoints fall back to in-memory buckets; `/api/data` gets a generous per-user ceiling when Redis is available. |
-| Sessions | `server/auth.mjs`, `server/maintenance.mjs`, `server/app.mjs` | `GET /api/auth/sessions`, `POST /api/auth/sessions/revoke`; password change revokes all sessions; purge endpoint also deletes expired sessions, pairing codes, and email tokens. |
-| Optional queues | `server/queues.mjs` (new), `server/notifications.mjs`, `server/app.mjs` | Env-gated Altare Queues producer with inline fallback; `POST /api/queues/deliver` worker endpoint guarded by `QUEUES_WORKER_SECRET`. |
+| Message encryption | `server/services/encryption.mjs` (new), `server/api/data.mjs`, `server/core/app.mjs`, `server/**/*.test.mjs` (new) | AES-256-GCM encrypt on insert/upsert/update, decrypt after the Redis read cache on every select/returning path. Legacy plaintext stays readable. |
+| Rate limiting | `server/services/redis.mjs`, `server/api/auth.mjs`, `server/core/app.mjs` | `consumeRateLimit()` fixed-window counters in Redis; auth endpoints fall back to in-memory buckets; `/api/data` gets a generous per-user ceiling when Redis is available. |
+| Sessions | `server/api/auth.mjs`, `server/maintenance/maintenance.mjs`, `server/core/app.mjs` | `GET /api/auth/sessions`, `POST /api/auth/sessions/revoke`; password change revokes all sessions; purge endpoint also deletes expired sessions, pairing codes, and email tokens. |
+| Optional queues | `server/services/queues.mjs` (new), `server/services/notifications.mjs`, `server/core/app.mjs` | Env-gated Altare Queues producer with inline fallback; `POST /api/queues/deliver` worker endpoint guarded by `QUEUES_WORKER_SECRET`. |
 | Realtime/presence | `src/integrations/supabase/mariadb-realtime.ts`, `src/components/chat/ChatView.tsx`, `src/hooks/usePresence.ts` | Reconnect detection + `onMariaDbRealtimeReconnect`; ChatView resyncs on recovery; presence heartbeats and global-presence teardown. |
 | Desktop updater | `desktop/main.cjs`, `desktop/update.html` (new), `desktop/update-preload.cjs` (new) | Non-blocking check, dedicated progress window, verified download, explicit install action, retry/later on failure. |
 | Android updater | `src/components/AndroidUpdateCheck.tsx` | AlertDialog with version/notes, toast on check or open failure. |

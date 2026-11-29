@@ -1,1 +1,1 @@
-export { default } from '../server/vercel-handler.mjs';
+export { default } from '../server/core/vercel-handler.mjs';

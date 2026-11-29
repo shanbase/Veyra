@@ -83,7 +83,7 @@ Notes:
 3. Deploy `shanbase/postgresql` with the `.env` above (new slot name).
 4. Verify `pg_stat_replication` shows a second streaming client.
 
-## Application read routing (`server/db.mjs`)
+## Application read routing (`server/core/db.mjs`)
 
 The API creates up to three read pools alongside the primary write pool:
 
@@ -93,15 +93,15 @@ The API creates up to three read pools alongside the primary write pool:
 | `POSTGRES_READ_URL_US` | Americas (US, CA, MX, Central America, Caribbean, South America) |
 | `POSTGRES_READ_URL_EU` | Everywhere else (Europe, Asia, Africa, Oceania, Middle East) |
 
-`server/app.mjs` middleware reads Vercel's `x-vercel-ip-country` header and
+`server/core/app.mjs` middleware reads Vercel's `x-vercel-ip-country` header and
 stores the mapped region in an `AsyncLocalStorage` (`regionStore`).
-`readPool()` in `server/db.mjs` resolves per query: region pool → default
+`readPool()` in `server/core/db.mjs` resolves per query: region pool → default
 replica → primary.
 
 What routes where:
 
-- **Replica-eligible**: user-facing SELECTs in `server/data.mjs` (table
-  reads, counts) and read-only RPCs in `server/rpc.mjs` (DM/group lists,
+- **Replica-eligible**: user-facing SELECTs in `server/api/data.mjs` (table
+  reads, counts) and read-only RPCs in `server/api/rpc.mjs` (DM/group lists,
   admin stats).
 - **Always primary**: all writes, auth/session checks, membership checks,
   receipt updates, transactions, and anything consistency-sensitive.

@@ -1,6 +1,7 @@
 import { createHmac } from 'node:crypto';
-import { pool } from './db.mjs';
-import { acknowledgeRealtimeBatch, enqueueRealtimeBatch, pendingRealtimeBatches, redisGetJson, redisSetJson } from './redis.mjs';
+import { pool } from '../core/db.mjs';
+import { acknowledgeRealtimeBatch, enqueueRealtimeBatch, pendingRealtimeBatches, redisGetJson, redisSetJson } from '../services/redis.mjs';
+import { publishRealtimeEvents } from './websocket-relay.mjs';
 
 const PUBLIC_TOPIC = 'veyra-public-mariadb';
 const SAFE_KEYS = new Set([
@@ -254,6 +255,20 @@ export async function publishMariaDbChanges(changes, actorId) {
 }
 
 async function deliverBroadcasts(messages) {
+  // First, try to publish to WebSocket server via Redis pub/sub
+  const wsEvents = messages.map((msg) => ({
+    topic: msg.topic,
+    payload: msg.payload,
+    recipients: msg.payload?.actor_id ? [msg.payload.actor_id] : undefined,
+  }));
+  
+  try {
+    await publishRealtimeEvents(wsEvents);
+  } catch (error) {
+    console.warn('Failed to publish to WebSocket server:', error instanceof Error ? error.message : 'unknown error');
+  }
+
+  // Also publish to Supabase Realtime as fallback
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = serviceKey();
   if (!url || !key) {

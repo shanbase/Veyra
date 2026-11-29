@@ -13,8 +13,8 @@
 // from direct database access like this script. Afterwards, super admins can
 // manage roles from the Admin Dashboard → Role Management tab.
 import { randomUUID } from 'node:crypto';
-import { pool } from './db.mjs';
-import { invalidateUserRole, closeRedis } from './redis.mjs';
+import { pool } from '../core/db.mjs';
+import { invalidateUserRole, closeRedis } from '../services/redis.mjs';
 
 const VALID_ROLES = new Set(['user', 'admin', 'super_admin']);
 const [identifier, roleArg] = process.argv.slice(2);

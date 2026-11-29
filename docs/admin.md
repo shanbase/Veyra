@@ -18,10 +18,10 @@ one role per user — the grant script replaces all rows with a single role.
   and exposes `isAdmin` / `isSuperAdmin`. `/admin` (`AdminDashboard`) redirects
   non-admins and only renders the Role Management and Admin Logs tabs for
   `super_admin`. UI gating is cosmetic only.
-- **Backend (authoritative):** `server/data.mjs` checks `isAdmin()` /
+- **Backend (authoritative):** `server/api/data.mjs` checks `isAdmin()` /
   `isSuperAdmin()` inside the row-level policy for every `/api/data` request —
   admins bypass membership scoping on messages, conversations, reactions,
-  polls, and announcements. `server/rpc.mjs` `adminCheck()` guards admin RPCs
+  polls, and announcements. `server/api/rpc.mjs` `adminCheck()` guards admin RPCs
   (`get_admin_analytics_counts`, `get_admin_daily_stats`,
   `get_admin_top_users`, `get_user_role_for_admin`). Only `super_admin` can
   insert/update/delete `user_roles` rows through the API; everyone can read
@@ -41,7 +41,7 @@ npm run db:grant-role -- alice@example.com admin
 npm run db:grant-role -- alice none      # revoke all roles
 ```
 
-The script (`server/grant-role.mjs`) resolves the user via `profiles.username`
+The script (`server/scripts/grant-role.mjs`) resolves the user via `profiles.username`
 or `auth_users.email`, then replaces their `user_roles` rows with the single
 requested role inside a transaction. Equivalent raw SQL:
 

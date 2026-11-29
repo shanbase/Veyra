@@ -95,6 +95,6 @@ Batch size can be tuned with `ENCRYPT_BATCH_SIZE` (default 500, max 5000).
 - A user who literally types the `veyra:v1:` prefix is unaffected: writes
   always encrypt the full value, so the stored form is still ciphertext.
 
-Implementation: `server/encryption.mjs`, hooked into `server/data.mjs` for
+Implementation: `server/services/encryption.mjs`, hooked into `server/api/data.mjs` for
 all insert, upsert, update, select, and returning paths. Tests:
-`server/encryption.test.mjs` (`npm test`).
+`server/**/*.test.mjs` (`npm test`).

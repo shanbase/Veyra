@@ -1,6 +1,6 @@
 import type { Json } from "@/integrations/supabase/types";
 
-// Client-side mirrors of the server-side validation in server/data.mjs
+// Client-side mirrors of the server-side validation in server/api/data.mjs
 // (sanitizeProfileFields). The API remains the trust boundary — these helpers
 // only shape what the editors send and how stored JSON is read back. MariaDB
 // JSON columns can arrive as either parsed objects or raw strings depending on

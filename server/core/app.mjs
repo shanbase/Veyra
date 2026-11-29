@@ -1,17 +1,17 @@
 import express from 'express';
 import { createHash } from 'node:crypto';
 import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
-import { queryData } from './data.mjs';
-import { callRpc } from './rpc.mjs';
-import { sendTestNotification, deliverPushNotification } from './notifications.mjs';
-import { purgeExpiredAttachments, cleanupExpiredAuthArtifacts } from './maintenance.mjs';
-import { authenticateRequest, registerAuthRoutes } from './auth.mjs';
-import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbConversationTopic, publishMariaDbChanges } from './realtime.mjs';
-import { getSupabaseAdmin } from './supabase-admin.mjs';
-import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from './redis.mjs';
-import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from './encryption.mjs';
-import { u3StorageEnabled, u3Config, u3ObjectUrl, u3PresignUpload, u3PresignDownload } from './storage.mjs';
-import { assertQueuesConfig } from './queues.mjs';
+import { queryData } from '../api/data.mjs';
+import { callRpc } from '../api/rpc.mjs';
+import { sendTestNotification, deliverPushNotification } from '../services/notifications.mjs';
+import { purgeExpiredAttachments, cleanupExpiredAuthArtifacts } from '../maintenance/maintenance.mjs';
+import { authenticateRequest, registerAuthRoutes } from '../api/auth.mjs';
+import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbConversationTopic, publishMariaDbChanges } from '../realtime/realtime.mjs';
+import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
+import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from '../services/redis.mjs';
+import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
+import { u3StorageEnabled, u3Config, u3ObjectUrl, u3PresignUpload, u3PresignDownload } from '../services/storage.mjs';
+import { assertQueuesConfig } from '../services/queues.mjs';
 
 const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
 

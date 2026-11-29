@@ -2,7 +2,7 @@
 //
 // Usage:
 //   npm run db:encrypt:messages          # encrypt all plaintext rows
-//   node server/encrypt-messages.mjs --dry-run   # count rows only, no writes
+//   node server/scripts/encrypt-messages.mjs --dry-run   # count rows only, no writes
 //
 // Requires MESSAGE_ENCRYPTION_KEY (and optionally MESSAGE_ENCRYPTION_KEY_-
 // PREVIOUS for verification only) in .env.local / the environment. The script
@@ -10,13 +10,13 @@
 // so it is safe to re-run. Each row is updated with an optimistic
 // `AND field = <old value>` guard so a message edited while the migration runs
 // is left untouched and picked up on the next run.
-import { pool } from './db.mjs';
+import { pool } from '../core/db.mjs';
 import {
   ENCRYPTED_VALUE_PREFIX,
   assertEncryptionConfig,
   encryptField,
   encryptionEnabled,
-} from './encryption.mjs';
+} from '../services/encryption.mjs';
 
 const TARGETS = [
   { table: 'messages', field: 'content' },

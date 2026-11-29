@@ -14,7 +14,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { pool, isPostgres, dialect } from '../server/db.mjs';
+import { pool, isPostgres, dialect } from '../server/core/db.mjs';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const approx = process.argv.includes('--approx');
@@ -73,7 +73,7 @@ function codeRefs(table) {
 const qi = (name) => (isPostgres ? `"${name.replace(/"/g, '""')}"` : `\`${name.replace(/`/g, '')}\``);
 
 async function listTables() {
-  // pool.query returns [rows, fields] on both dialects (see server/db.mjs).
+  // pool.query returns [rows, fields] on both dialects (see server/core/db.mjs).
   if (isPostgres) {
     const [rows] = await pool.query(
       `SELECT table_name AS name, pg_total_relation_size(quote_ident(table_name)::regclass) AS bytes

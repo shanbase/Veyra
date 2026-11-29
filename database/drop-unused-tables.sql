@@ -8,7 +8,7 @@
 --
 -- notification_trigger_events: legacy dedupe table from the retired Supabase
 -- edge-function notification path (DB trigger -> send-ntfy function). The
--- current notification fan-out (server/notifications.mjs) never reads or
+-- current notification fan-out (server/services/notifications.mjs) never reads or
 -- writes it, and the generic data API explicitly blocked all access to it.
 -- ---------------------------------------------------------------------------
 
