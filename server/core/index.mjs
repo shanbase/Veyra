@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { pool } from './db.mjs';
 import { createApp } from './app.mjs';
 import { closeRedis } from '../services/redis.mjs';
-import { WebSocketServer } from 'ws';
+import { attachRealtimeWebSocket, closeRealtimeHub } from '../realtime/ws-hub.mjs';
 
 const isProduction = process.env.NODE_ENV === 'production';
 // Altare/other PaaS inject PORT automatically; 3001 is the local default.
@@ -58,58 +58,17 @@ let server;
 function listen() {
   server = app.listen(port, '0.0.0.0');
 
-  // WebSocket server for realtime fallback on /ws path
-  const wss = new WebSocketServer({ noServer: true });
-  
-  server.on('upgrade', (req, socket, head) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    if (url.pathname === '/ws') {
-      wss.handleUpgrade(req, socket, head, (ws) => {
-        wss.emit('connection', ws, req);
-      });
-    } else {
-      socket.destroy();
-    }
-  });
-
-  // Handle WebSocket connections on /ws path
-  wss.on('connection', (ws, req) => {
-    const url = new URL(req.url, `http://${req.headers.host}`);
-    const token = url.searchParams.get('token');
-    const userId = url.searchParams.get('user_id');
-
-    console.log(`WebSocket client connected on /ws: user ${userId || 'anonymous'}`);
-
-    ws.on('message', (data) => {
-      try {
-        const message = JSON.parse(data.toString());
-        // Handle subscribe/unsubscribe/ping messages
-        if (message.type === 'ping') {
-          ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
-        }
-      } catch (error) {
-        console.error('Error parsing WebSocket message:', error);
-      }
-    });
-
-    ws.on('close', () => {
-      console.log(`WebSocket client disconnected: user ${userId || 'anonymous'}`);
-    });
-
-    ws.on('error', (error) => {
-      console.error('WebSocket error:', error);
-    });
-
-    // Send welcome message
-    ws.send(JSON.stringify({
-      type: 'connected',
-      timestamp: Date.now(),
-    }));
-  });
+  // WebSocket realtime endpoint on /ws: fans out Redis realtime events to
+  // subscribed clients (shared hub also used by realtime/websocket-server.mjs).
+  // REALTIME_WS_ENABLED=false disables it — clients then fall back to
+  // Supabase Realtime automatically.
+  if (!/^(0|false|no)$/i.test(String(process.env.REALTIME_WS_ENABLED ?? 'true').trim())) {
+    attachRealtimeWebSocket(server);
+  }
 
   server.once('listening', () => {
     console.log(`Veyra API listening on 0.0.0.0:${port}.`);
-    console.log(`WebSocket fallback available on ws://0.0.0.0:${port}/ws`);
+    console.log(`WebSocket realtime available on ws://0.0.0.0:${port}/ws`);
   });
 
   server.on('error', (error) => {
@@ -129,7 +88,7 @@ listen();
 for (const signal of ['SIGINT', 'SIGTERM']) {
   process.on(signal, async () => {
     if (server?.listening) server.close();
-    await Promise.allSettled([pool.end(), closeRedis()]);
+    await Promise.allSettled([pool.end(), closeRedis(), closeRealtimeHub()]);
     process.exit(0);
   });
 }

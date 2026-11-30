@@ -93,6 +93,11 @@ The API creates up to three read pools alongside the primary write pool:
 | `POSTGRES_READ_URL_US` | Americas (US, CA, MX, Central America, Caribbean, South America) |
 | `POSTGRES_READ_URL_EU` | Everywhere else (Europe, Asia, Africa, Oceania, Middle East) |
 
+Setting `DISABLE_REGIONAL_DB=true` bypasses **all** read replicas — every
+query, including geo-hinted ones, uses the primary pool. Use it as a kill
+switch when a replica tier is unhealthy; unset the `POSTGRES_READ_URL*`
+variables instead if you only want to drop one region.
+
 `server/core/app.mjs` middleware reads Vercel's `x-vercel-ip-country` header and
 stores the mapped region in an `AsyncLocalStorage` (`regionStore`).
 `readPool()` in `server/core/db.mjs` resolves per query: region pool → default

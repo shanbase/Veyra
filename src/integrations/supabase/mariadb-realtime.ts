@@ -101,22 +101,39 @@ function notifyRealtimeReconnect() {
 function handleWebSocketMessage(message: any) {
   if (message.type === 'db-change' && message.payload) {
     const change = message.payload;
-    // Determine if this is a public or private change
+    // Determine if this is a public or private change. The WebSocket carries
+    // both kinds on one connection, so pass the change's own visibility —
+    // dispatch() drops messages whose publicOnly flag doesn't match.
     const isPublic = PUBLIC_TABLES.has(change.table)
       || change.table === 'polls' && !change.keys?.conversation_id;
-    
+
     // Dispatch to subscribers
-    dispatch({ payload: change }, !isPublic);
+    dispatch({ payload: change }, isPublic);
   }
+}
+
+// WebSocket is only worth attempting when there is a real endpoint: an
+// explicit VITE_REALTIME_WS_URL (e.g. the standalone Altare realtime server),
+// or the same-origin /ws endpoint served by the Node API. Vercel serverless
+// functions cannot terminate WebSockets, so *.vercel.app hosts skip straight
+// to Supabase Realtime unless an explicit URL is configured.
+function websocketUrl(): string | null {
+  const explicit = import.meta.env.VITE_REALTIME_WS_URL;
+  if (explicit) return explicit;
+  if (typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) return null;
+  if (typeof window === 'undefined') return null;
+  return (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/ws';
 }
 
 // Initialize WebSocket connection
 function initWebSocket() {
   if (wsClient || wsFallbackToSupabase) return;
 
-  const wsUrl = import.meta.env.VITE_REALTIME_WS_URL || 
-                (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + 
-                window.location.host + '/ws';
+  const wsUrl = websocketUrl();
+  if (!wsUrl) {
+    wsFallbackToSupabase = true;
+    return;
+  }
 
   const token = import.meta.env.VITE_REALTIME_TOKEN || '';
 
@@ -198,22 +215,31 @@ function unsubscribeWebSocketTopic(topic: string, channel: RealtimeChannel) {
 
 // Fallback to Supabase Realtime
 function fallbackToSupabase() {
+  wsFallbackToSupabase = true;
+
   // Close WebSocket connection
   if (wsClient) {
     wsClient.disconnect();
     wsClient = null;
   }
   wsConnected = false;
-
-  // Reopen all channels via Supabase
-  for (const [topic, channels] of wsTopicMap) {
-    for (const channel of channels) {
-      // Channels will be recreated by the normal flow
-    }
-  }
   wsTopicMap.clear();
 
-  // Trigger reconnection of all subscribers
+  // Channels opened while WebSocket was preferred are mock objects that never
+  // subscribed anywhere — drop them so the ensure* helpers reopen genuine
+  // Supabase channels for the subscribers that are still registered.
+  userChannel = null;
+  publicChannel = null;
+  userTopic = null;
+  convChannels.clear();
+
+  ensurePublicChannel();
+  const neededConversations = new Set(
+    [...subscribers].map(subscriberConversationId).filter(Boolean) as string[],
+  );
+  for (const conversationId of neededConversations) void ensureConversationChannel(conversationId);
+  if (userId && subscribers.size) void ensureUserTopic();
+
   notifyRealtimeReconnect();
 }
 

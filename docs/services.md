@@ -20,7 +20,8 @@ Everything Veyra depends on, what each service is used for, and where it runs.
 
 | Service | Used for | Env vars |
 | --- | --- | --- |
-| **Supabase** | **Realtime transport + presence** (always required) — scoped database change notices, typing indicators, online status. **Storage** only when `USE_SUPABASESTORAGE` is not `false`. | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
+| **Supabase** | **Realtime transport + presence** (always required) — scoped database change notices, typing indicators, online status. Also the only realtime transport on Vercel (serverless cannot host WebSockets). **Storage** only when `USE_SUPABASESTORAGE` is not `false`. | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` |
+| **Custom realtime relay** (optional) | WebSocket fan-out of the same `db-change` events via Redis pub/sub (`veyra:realtime:events`). Runs embedded at `/ws` on the Node API and standalone via `realtime/websocket-server.mjs` (`REALTIME_PORT`, default 25397) for Altare Processes. Clients use it when `VITE_REALTIME_WS_URL` is set or same-origin `/ws` exists, and fall back to Supabase Realtime on failure. Requires `REDIS_URL` on both API and relay. | `REDIS_URL`, `REALTIME_SECRET` (+ `VITE_REALTIME_TOKEN`), `REALTIME_PORT`, `VITE_REALTIME_WS_URL` |
 | **Sequenzy** | Transactional email — verification and password reset (`transactional:send`). | `SEQUENZY_API_KEY` |
 | **Google OAuth** | "Sign in with Google" — Web application client, redirect `APP_URL/api/auth/google/callback`. Identities stored in MariaDB/PG by Google `sub`. | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` |
 | **Firebase Cloud Messaging** | Native Android push (`FCM_SERVICE_ACCOUNT_JSON` + `google-services.json` in CI). | `FCM_SERVICE_ACCOUNT_JSON` |

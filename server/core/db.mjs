@@ -474,7 +474,13 @@ export const pool = {
 // app.mjs sets the request region from the Vercel geo header; user-facing
 // SELECTs go to the matching replica while writes/auth/consistency-sensitive
 // reads stay on the primary pool. Unset URLs degrade to the primary pool.
+// DISABLE_REGIONAL_DB=true bypasses every read replica — all queries use the
+// primary — for when the replica tier is down or unwanted.
 export const regionStore = new AsyncLocalStorage();
+const readReplicasDisabled = /^(1|true|yes)$/i.test(String(process.env.DISABLE_REGIONAL_DB || '').trim());
+if (readReplicasDisabled && (process.env.POSTGRES_READ_URL || process.env.POSTGRES_READ_URL_US || process.env.POSTGRES_READ_URL_EU)) {
+  console.warn('DISABLE_REGIONAL_DB is set — ignoring POSTGRES_READ_URL* and serving all reads from the primary.');
+}
 
 const US_REGIONS = new Set(
   'US CA MX BZ GT SV HN NI CR PA CU DO HT JM PR TT BB BS AG DM GD KN LC VC AI MS TC VG KY BM GF FK BR AR CL CO PE VE EC BO PY UY GY SR'.split(' ')
@@ -489,7 +495,7 @@ export function currentRegion() {
 }
 
 function makeReadPool(envVar) {
-  if (!isPostgres) return null;
+  if (!isPostgres || readReplicasDisabled) return null;
   const url = String(process.env[envVar] || '').trim();
   if (!url) return null;
   try {

@@ -439,7 +439,7 @@ export async function cachedUserRoles(userId) {
   }
   // Lazy import: pulling db.mjs in at module load would keep scripts/tests
   // that only need Redis helpers alive on an open DB pool.
-  const { pool } = await import('./db.mjs');
+  const { pool } = await import('../core/db.mjs');
   const [rows] = await pool.execute('SELECT role FROM user_roles WHERE user_id = ?', [userId]);
   const roles = normalizeUserRoles(rows);
   await redisSetJson(key, roles, ROLE_TTL_SECONDS);

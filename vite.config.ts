@@ -12,6 +12,10 @@ export default defineConfig(({ mode }) => ({
         target: "http://127.0.0.1:3001",
         ws: true,
       },
+      "/ws": {
+        target: "http://127.0.0.1:3001",
+        ws: true,
+      },
     },
   },
   plugins: [react()],
