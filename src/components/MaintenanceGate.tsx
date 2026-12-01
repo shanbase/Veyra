@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { ServerOff, ArrowRight } from "lucide-react";
+import { BootScreen } from "@/components/BootScreen";
 
 const STATUS_PAGE_URL = "https://uptime-kuma.go.altare.global/status/veyra";
 
@@ -38,11 +39,7 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
   }, []);
 
   if (state === "loading") {
-    return (
-      <div className="grid min-h-svh place-items-center bg-background" role="status" aria-label="Loading">
-        <span className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-primary" />
-      </div>
-    );
+    return <BootScreen />;
   }
 
   if (state === "down") {

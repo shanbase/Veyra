@@ -80,3 +80,27 @@ export function SettingsCardSkeleton() {
     </div>
   );
 }
+
+// Mirrors UserProfileDialog's layout: banner strip, overlapping avatar,
+// name/handle lines, then a couple of content blocks.
+export function ProfileDialogSkeleton() {
+  return (
+    <div aria-hidden="true">
+      <Skeleton className="h-[7.5rem] w-full rounded-none sm:h-36" />
+      <div className="px-4 sm:px-5 pb-5 -mt-10 space-y-3">
+        <Skeleton className="h-20 w-20 rounded-full border-4 border-background sm:h-24 sm:w-24" />
+        <div className="space-y-2 pt-1">
+          <Skeleton className="h-6 w-44" />
+          <Skeleton className="h-4 w-28" />
+          <Skeleton className="h-4 w-24" />
+        </div>
+        <div className="space-y-2 pt-3">
+          <Skeleton className="h-4 w-full" />
+          <Skeleton className="h-4 w-3/4" />
+          <Skeleton className="h-4 w-1/2" />
+        </div>
+        <Skeleton className="h-10 w-full rounded-lg" />
+      </div>
+    </div>
+  );
+}

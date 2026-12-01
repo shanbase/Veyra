@@ -7,7 +7,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AndroidUpdateCheck } from "@/components/AndroidUpdateCheck";
 import { MaintenanceGate } from "@/components/MaintenanceGate";
-import { BootGate } from "@/components/BootScreen";
+import { BootGate, BootScreen } from "@/components/BootScreen";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 
@@ -24,11 +24,7 @@ const ChatLayout = lazy(() => import("./components/chat/ChatLayout"));
 const queryClient = new QueryClient();
 
 function RouteLoading() {
-  return (
-    <div className="grid min-h-svh place-items-center bg-background" role="status" aria-label="Loading page">
-      <span className="h-8 w-8 animate-spin rounded-full border-2 border-muted border-t-primary" />
-    </div>
-  );
+  return <BootScreen />;
 }
 
 const App = () => (

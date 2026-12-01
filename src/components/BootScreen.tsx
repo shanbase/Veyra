@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { cn } from "@/lib/utils";
 
-// Branded splash shown while critical assets (fonts, first paint) initialize.
+// Minimal splash shown while critical assets (fonts, first paint) initialize.
 // Keeps a minimum visible time so it never flashes for fast loads.
-const MIN_VISIBLE_MS = 450;
+const MIN_VISIBLE_MS = 350;
 
 export function BootScreen() {
   return (
@@ -12,17 +12,9 @@ export function BootScreen() {
       role="status"
       aria-label="Loading Veyra"
     >
-      <div className="flex flex-col items-center gap-4">
-        <div className="relative">
-          <div className="h-14 w-14 rounded-2xl bg-primary/15 ring-1 ring-primary/30 grid place-items-center">
-            <span className="text-2xl font-bold text-primary">V</span>
-          </div>
-          <span className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full bg-primary animate-ping" />
-        </div>
-        <p className="text-sm font-medium text-muted-foreground tracking-wide">
-          Veyra
-        </p>
-        <div className="h-1 w-24 overflow-hidden rounded-full bg-muted">
+      <div className="flex flex-col items-center gap-3">
+        <span className="text-lg font-semibold tracking-tight">Veyra</span>
+        <div className="h-0.5 w-28 overflow-hidden rounded-full bg-muted">
           <div className="h-full w-1/3 animate-[boot-bar_1.1s_ease-in-out_infinite] rounded-full bg-primary" />
         </div>
       </div>
@@ -50,7 +42,7 @@ export function BootGate({ children }: { children: React.ReactNode }) {
       finish();
     }
     // Safety net: never hold the app hostage on a stalled font load.
-    const failsafe = window.setTimeout(finish, 2500);
+    const failsafe = window.setTimeout(finish, 2000);
     return () => {
       cancelled = true;
       window.clearTimeout(failsafe);

@@ -24,6 +24,7 @@ import {
 } from "@/lib/chat/profileFields";
 import type { Json } from "@/integrations/supabase/types";
 import { ProfileSongDisc } from "@/components/profile/ProfileSongDisc";
+import { ProfileDialogSkeleton } from "@/components/Skeletons";
 
 interface UserProfileDialogProps {
   userId: string | null;
@@ -673,6 +674,10 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
         <DialogTitle className="sr-only">{displayName}</DialogTitle>
         <DialogDescription className="sr-only">User profile</DialogDescription>
 
+        {loading ? (
+          <ProfileDialogSkeleton />
+        ) : (
+          <>
         {/* Banner */}
         <div className="relative h-[7.5rem] sm:h-36 w-full overflow-hidden bg-muted">
           {song && (
@@ -797,6 +802,8 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
             </p>
           )}
         </div>
+          </>
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -6,11 +6,10 @@ import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
-import { ArrowLeft, User, Bell, Palette, Shield, Settings2 } from "lucide-react";
-import NotificationSettings from "@/components/settings/NotificationSettings";
+import { cn } from "@/lib/utils";
+import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2 } from "lucide-react";
 import PasswordSettings from "@/components/settings/PasswordSettings";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
@@ -131,6 +130,7 @@ export default function Settings() {
   const [bannerMediaKind, setBannerMediaKind] = useState<"image" | "video">("image");
   const [shellVersion, setShellVersion] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
+  const [activeSection, setActiveSection] = useState("profile");
 
   // Native shells only: show the installed binary version in the updates card.
   useEffect(() => {
@@ -513,9 +513,133 @@ export default function Settings() {
     </div>
   );
 
+  const SECTIONS = [
+    {
+      id: "profile",
+      label: "Profile",
+      icon: User,
+      content: profileLoading ? (
+        profileSkeleton
+      ) : (
+        <div className="space-y-6">
+          <AvatarCard
+            avatarUrl={avatarUrl}
+            username={currentUsername}
+            uploading={uploadingAvatar}
+            cooldownLabel={avatarRemaining > 0 ? formatRemaining(avatarRemaining) : null}
+            cooldownHint="Can be changed once every 5 minutes"
+            inputRef={fileInputRef}
+            onFileChange={handleAvatarSelect}
+            onPick={() => fileInputRef.current?.click()}
+          />
+
+          <BannerCard
+            bannerUrl={bannerUrl}
+            mediaKind={bannerMediaKind}
+            uploading={uploadingBanner}
+            cooldownLabel={bannerRemaining > 0 ? formatRemaining(bannerRemaining) : null}
+            cooldownHint="Can be changed once every 5 minutes"
+            inputRef={bannerInputRef}
+            onFileChange={handleBannerSelect}
+            onPick={() => bannerInputRef.current?.click()}
+          />
+
+          <ProfileDetailsEditor />
+
+          <FriendCodeCard />
+
+          <GradientCard
+            gradient={gradient}
+            savedGradient={savedGradient}
+            saving={savingGradient}
+            onChange={setGradient}
+            onSave={handleGradientSave}
+            onReset={() => setGradient(savedGradient)}
+          />
+        </div>
+      ),
+    },
+    {
+      id: "username",
+      label: "Username",
+      icon: AtSign,
+      content: (
+        <div className="space-y-6">
+          <UsernameCard
+            username={username}
+            currentUsername={currentUsername}
+            saving={loading}
+            cooldownLabel={usernameRemaining > 0 ? formatRemaining(usernameRemaining) : null}
+            cooldownHint="Can be changed once every 5 minutes."
+            onUsernameChange={setUsername}
+            onSave={handleUsernameChange}
+          />
+        </div>
+      ),
+    },
+    {
+      id: "about",
+      label: "About",
+      icon: PenLine,
+      content: (
+        <div className="space-y-6">
+          <AboutCard
+            bio={bio}
+            pronouns={pronouns}
+            currentBio={currentBio}
+            currentPronouns={currentPronouns}
+            saving={savingAbout}
+            showPreview={showBioPreview}
+            onBioChange={setBio}
+            onPronounsChange={setPronouns}
+            onTogglePreview={() => setShowBioPreview((v) => !v)}
+            onSave={handleAboutSave}
+          />
+        </div>
+      ),
+    },
+    {
+      id: "appearance",
+      label: "Appearance",
+      icon: Palette,
+      content: (
+        <div className="space-y-6">
+          <AppearanceCard />
+        </div>
+      ),
+    },
+    {
+      id: "privacy",
+      label: "Privacy & Security",
+      icon: Shield,
+      content: (
+        <div className="space-y-6">
+          <PasswordSettings />
+          <PrivacySettings />
+        </div>
+      ),
+    },
+    {
+      id: "session",
+      label: "Session",
+      icon: MonitorSmartphone,
+      content: (
+        <div className="space-y-6">
+          <SessionCard
+            showUpdates={isNativeVeyraApp()}
+            shellVersion={shellVersion}
+            checkingUpdates={checkingUpdates}
+            onCheckUpdates={handleCheckUpdates}
+            onSignOut={handleSignOut}
+          />
+        </div>
+      ),
+    },
+  ];
+
   return (
     <div className="min-h-screen bg-background settings-page">
-      <div className="max-w-2xl mx-auto p-3 sm:p-6">
+      <div className="max-w-4xl mx-auto p-3 sm:p-6">
         <div className="flex items-center gap-3 mb-4 sm:mb-6">
           <Button
             variant="ghost"
@@ -536,116 +660,32 @@ export default function Settings() {
         </div>
         <h2 className="sr-only">Account preferences</h2>
 
-        <Tabs defaultValue="profile" className="w-full">
-          <TabsList className="grid w-full grid-cols-4 h-auto">
-            <TabsTrigger value="profile" className="gap-2">
-              <User className="h-4 w-4" />
-              <span className="hidden sm:inline">Profile</span>
-            </TabsTrigger>
-            <TabsTrigger value="appearance" className="gap-2">
-              <Palette className="h-4 w-4" />
-              <span className="hidden sm:inline">Appearance</span>
-            </TabsTrigger>
-            <TabsTrigger value="notifications" className="gap-2">
-              <Bell className="h-4 w-4" />
-              <span className="hidden sm:inline">Notifications</span>
-            </TabsTrigger>
-            <TabsTrigger value="account" className="gap-2">
-              <Shield className="h-4 w-4" />
-              <span className="hidden sm:inline">Account</span>
-            </TabsTrigger>
-          </TabsList>
+        <div className="flex flex-col gap-6 sm:flex-row sm:gap-8">
+          <nav aria-label="Settings sections" className="sm:w-48 lg:w-56 sm:flex-shrink-0">
+            <div className="flex gap-1 overflow-x-auto sm:flex-col sm:overflow-visible sm:sticky sm:top-6">
+              {SECTIONS.map((section) => (
+                <button
+                  key={section.id}
+                  type="button"
+                  onClick={() => setActiveSection(section.id)}
+                  className={cn(
+                    "flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    activeSection === section.id
+                      ? "bg-primary/10 text-primary"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
+                  )}
+                >
+                  <section.icon className="h-4 w-4 flex-shrink-0" />
+                  {section.label}
+                </button>
+              ))}
+            </div>
+          </nav>
 
-          {/* Profile Tab */}
-          <TabsContent value="profile" className="space-y-6 mt-6">
-            {profileLoading ? (
-              profileSkeleton
-            ) : (
-              <>
-                <AvatarCard
-                  avatarUrl={avatarUrl}
-                  username={currentUsername}
-                  uploading={uploadingAvatar}
-                  cooldownLabel={avatarRemaining > 0 ? formatRemaining(avatarRemaining) : null}
-                  cooldownHint="Can be changed once every 5 minutes"
-                  inputRef={fileInputRef}
-                  onFileChange={handleAvatarSelect}
-                  onPick={() => fileInputRef.current?.click()}
-                />
-
-                <BannerCard
-                  bannerUrl={bannerUrl}
-                  mediaKind={bannerMediaKind}
-                  uploading={uploadingBanner}
-                  cooldownLabel={bannerRemaining > 0 ? formatRemaining(bannerRemaining) : null}
-                  cooldownHint="Can be changed once every 5 minutes"
-                  inputRef={bannerInputRef}
-                  onFileChange={handleBannerSelect}
-                  onPick={() => bannerInputRef.current?.click()}
-                />
-
-                <ProfileDetailsEditor />
-
-                <FriendCodeCard />
-
-                <GradientCard
-                  gradient={gradient}
-                  savedGradient={savedGradient}
-                  saving={savingGradient}
-                  onChange={setGradient}
-                  onSave={handleGradientSave}
-                  onReset={() => setGradient(savedGradient)}
-                />
-
-                <UsernameCard
-                  username={username}
-                  currentUsername={currentUsername}
-                  saving={loading}
-                  cooldownLabel={usernameRemaining > 0 ? formatRemaining(usernameRemaining) : null}
-                  cooldownHint="Can be changed once every 5 minutes."
-                  onUsernameChange={setUsername}
-                  onSave={handleUsernameChange}
-                />
-
-                <AboutCard
-                  bio={bio}
-                  pronouns={pronouns}
-                  currentBio={currentBio}
-                  currentPronouns={currentPronouns}
-                  saving={savingAbout}
-                  showPreview={showBioPreview}
-                  onBioChange={setBio}
-                  onPronounsChange={setPronouns}
-                  onTogglePreview={() => setShowBioPreview((v) => !v)}
-                  onSave={handleAboutSave}
-                />
-              </>
-            )}
-          </TabsContent>
-
-          {/* Appearance Tab */}
-          <TabsContent value="appearance" className="space-y-6 mt-6">
-            <AppearanceCard />
-          </TabsContent>
-
-          {/* Notifications Tab */}
-          <TabsContent value="notifications" className="mt-6">
-            <NotificationSettings />
-          </TabsContent>
-
-          {/* Account Tab */}
-          <TabsContent value="account" className="space-y-6 mt-6">
-            <PasswordSettings />
-            <PrivacySettings />
-            <SessionCard
-              showUpdates={isNativeVeyraApp()}
-              shellVersion={shellVersion}
-              checkingUpdates={checkingUpdates}
-              onCheckUpdates={handleCheckUpdates}
-              onSignOut={handleSignOut}
-            />
-          </TabsContent>
-        </Tabs>
+          <div className="min-w-0 flex-1">
+            {SECTIONS.find((section) => section.id === activeSection)?.content}
+          </div>
+        </div>
       </div>
 
       <AvatarCropDialog
