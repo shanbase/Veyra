@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { ArrowDown, ArrowUp, Link2, ListMusic, Loader2, Music, Plus, Tags, Trash2, Users, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Link2, ListMusic, Loader2, Music, Plus, Search, Tags, Trash2, Users, X } from "lucide-react";
 import {
   PROFILE_LAYOUT_SECTIONS,
   STATUS_MODES,
@@ -213,22 +213,30 @@ export function ProfileDetailsEditor() {
 
   // Free catalog search via the iTunes Search API — no key required. Returns
   // ~30s preview MP3s plus artwork, which is what profile_song stores.
-  const searchSongs = async () => {
+  // Debounced: results appear as you type, no Search button needed.
+  useEffect(() => {
     const term = songQuery.trim();
-    if (!term) return;
-    setSongSearching(true);
-    try {
-      const response = await fetch(
-        `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=10`,
-      );
-      const data = await response.json();
-      setSongResults(((data?.results || []) as SongResult[]).filter((entry) => entry.previewUrl));
-    } catch {
-      toast.error("Song search failed — check your connection.");
-      setSongResults([]);
+    if (!term) {
+      setSongResults(null);
+      setSongSearching(false);
+      return;
     }
-    setSongSearching(false);
-  };
+    setSongSearching(true);
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch(
+          `https://itunes.apple.com/search?term=${encodeURIComponent(term)}&media=music&entity=song&limit=8`,
+        );
+        const data = await response.json();
+        setSongResults(((data?.results || []) as SongResult[]).filter((entry) => entry.previewUrl));
+      } catch {
+        toast.error("Song search failed — check your connection.");
+        setSongResults([]);
+      }
+      setSongSearching(false);
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [songQuery]);
 
   const pickSong = (result: SongResult) => {
     setSongDraft({
@@ -437,24 +445,26 @@ export function ProfileDetailsEditor() {
       <Card>
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Music className="h-5 w-5" />Profile song</CardTitle>
-          <CardDescription>Search for a song — others hear a ~30s preview on your profile. You can also paste any HTTPS audio URL manually.</CardDescription>
+          <CardDescription>Search for a song — others hear a ~30s preview on your profile.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="flex gap-2">
+          <div className="relative">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
               value={songQuery}
               onChange={(e) => setSongQuery(e.target.value)}
-              onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); void searchSongs(); } }}
-              placeholder="Search songs or artists (e.g. Nirvana)"
+              placeholder="Search songs or artists…"
+              className="pl-9 pr-9"
             />
-            <Button variant="outline" onClick={searchSongs} disabled={songSearching || !songQuery.trim()}>
-              {songSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : "Search"}
-            </Button>
+            {songSearching && (
+              <Loader2 className="absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 animate-spin text-muted-foreground" />
+            )}
           </div>
+
           {songResults && (
-            <div className="max-h-56 space-y-1 overflow-y-auto rounded-lg border border-border">
-              {songResults.length === 0 && (
-                <p className="px-3 py-2 text-sm text-muted-foreground">No songs with previews found.</p>
+            <div className="max-h-64 space-y-1 overflow-y-auto rounded-lg border border-border">
+              {songResults.length === 0 && !songSearching && (
+                <p className="px-3 py-3 text-center text-sm text-muted-foreground">No songs with previews found.</p>
               )}
               {songResults.map((result) => (
                 <button
@@ -463,10 +473,14 @@ export function ProfileDetailsEditor() {
                   onClick={() => pickSong(result)}
                   className="flex w-full items-center gap-3 px-3 py-2 text-left hover:bg-muted/60"
                 >
-                  {result.artworkUrl100 && (
-                    <img src={result.artworkUrl100} alt="" className="h-9 w-9 rounded object-cover" />
+                  {result.artworkUrl100 ? (
+                    <img src={result.artworkUrl100} alt="" className="h-10 w-10 rounded object-cover" />
+                  ) : (
+                    <span className="grid h-10 w-10 place-items-center rounded bg-muted">
+                      <Music className="h-4 w-4 text-muted-foreground" />
+                    </span>
                   )}
-                  <span className="min-w-0">
+                  <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{result.trackName}</span>
                     <span className="block truncate text-xs text-muted-foreground">{result.artistName}</span>
                   </span>
@@ -474,6 +488,39 @@ export function ProfileDetailsEditor() {
               ))}
             </div>
           )}
+
+          {songDraft.url ? (
+            <div className="flex items-center gap-3 rounded-lg border border-border p-3">
+              {songDraft.artwork_url ? (
+                <img src={songDraft.artwork_url} alt="" className="h-12 w-12 flex-shrink-0 rounded-lg object-cover" />
+              ) : (
+                <span className="grid h-12 w-12 flex-shrink-0 place-items-center rounded-lg bg-muted">
+                  <Music className="h-5 w-5 text-muted-foreground" />
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium">{songDraft.title || "Untitled"}</p>
+                <p className="truncate text-xs text-muted-foreground">{songDraft.artist || "Custom audio"}</p>
+              </div>
+            </div>
+          ) : null}
+
+          {songDraft.url && (
+            <audio controls preload="none" src={songDraft.url} className="w-full" />
+          )}
+
+          <details className="rounded-lg border border-border px-3 py-2">
+            <summary className="cursor-pointer select-none text-sm text-muted-foreground">
+              Custom audio URL
+            </summary>
+            <div className="mt-3 grid gap-2 sm:grid-cols-2">
+              <Input value={songDraft.title} onChange={(e) => setSongDraft((prev) => ({ ...prev, title: e.target.value }))} placeholder="Title" maxLength={200} />
+              <Input value={songDraft.artist} onChange={(e) => setSongDraft((prev) => ({ ...prev, artist: e.target.value }))} placeholder="Artist" maxLength={200} />
+              <Input value={songDraft.url} onChange={(e) => setSongDraft((prev) => ({ ...prev, url: e.target.value }))} placeholder="Audio URL (https)" className="sm:col-span-2" maxLength={2048} />
+              <Input value={songDraft.artwork_url} onChange={(e) => setSongDraft((prev) => ({ ...prev, artwork_url: e.target.value }))} placeholder="Artwork URL (optional, https)" className="sm:col-span-2" maxLength={2048} />
+            </div>
+          </details>
+
           <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
             <div>
               <p className="text-sm font-medium">Autoplay profile songs</p>
@@ -487,23 +534,11 @@ export function ProfileDetailsEditor() {
               }}
             />
           </div>
-          {song && (
-            <div className="rounded-lg border border-border p-3">
-              <p className="text-sm font-medium">{song.title}{song.artist ? ` — ${song.artist}` : ""}</p>
-              <audio controls preload="none" src={song.url} className="mt-2 w-full" />
-            </div>
-          )}
-          <div className="grid gap-2 sm:grid-cols-2">
-            <Input value={songDraft.title} onChange={(e) => setSongDraft((prev) => ({ ...prev, title: e.target.value }))} placeholder="Title" maxLength={200} />
-            <Input value={songDraft.artist} onChange={(e) => setSongDraft((prev) => ({ ...prev, artist: e.target.value }))} placeholder="Artist" maxLength={200} />
-            <Input value={songDraft.url} onChange={(e) => setSongDraft((prev) => ({ ...prev, url: e.target.value }))} placeholder="Audio URL (https)" className="sm:col-span-2" maxLength={2048} />
-            <Input value={songDraft.artwork_url} onChange={(e) => setSongDraft((prev) => ({ ...prev, artwork_url: e.target.value }))} placeholder="Artwork URL (optional, https)" className="sm:col-span-2" maxLength={2048} />
-          </div>
           <div className="flex justify-end gap-2">
             {song && (
               <Button variant="ghost" onClick={clearSong} disabled={savingSong}>Remove</Button>
             )}
-            <Button onClick={saveSong} disabled={savingSong}>
+            <Button onClick={saveSong} disabled={savingSong || !songDraft.url.trim()}>
               {savingSong ? "Saving…" : song ? "Update" : "Save"}
             </Button>
           </div>
