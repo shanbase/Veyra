@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { authRequest } from "@/lib/authApi";
+import { authRequest } from "@/lib/api/authApi";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -7,7 +7,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { toast } from "@/hooks/use-toast";
 import { KeyRound, Eye, EyeOff, Mail } from "lucide-react";
-import { useCooldown, formatCooldown } from "@/lib/cooldown";
+import { useCooldown, formatCooldown } from "@/lib/chat/cooldown";
 import HCaptcha from "@hcaptcha/react-hcaptcha";
 
 const RESET_EMAIL_COOLDOWN_MS = 60 * 1000; // 1 minute between reset emails

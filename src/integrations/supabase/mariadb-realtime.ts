@@ -1,6 +1,6 @@
 import { authClient } from './client-core';
-import { apiFetch } from '@/lib/nativeSession';
-import { VeyraWebSocketClient } from '@/lib/websocket-realtime';
+import { apiFetch } from '@/lib/api/nativeSession';
+import { VeyraWebSocketClient } from '@/lib/realtime/websocket-realtime';
 
 const PUBLIC_TOPIC = 'veyra-public-mariadb';
 const PUBLIC_TABLES = new Set(['global_messages', 'announcement_messages']);

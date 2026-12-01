@@ -6,7 +6,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { CustomStatusEditor } from "@/components/chat/CustomStatusEditor";
-import { CustomStatusData, isStatusActive } from "@/lib/customStatus";
+import { CustomStatusData, isStatusActive } from "@/lib/chat/customStatus";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { cn } from "@/lib/utils";
 

@@ -6,7 +6,7 @@ import "@fontsource/inter/600.css";
 import "@fontsource/inter/700.css";
 import App from "./App.tsx";
 import "./index.css";
-import { initializeNativePairCallbacks } from "@/lib/nativePairing";
+import { initializeNativePairCallbacks } from "@/lib/api/nativePairing";
 
 void initializeNativePairCallbacks();
 

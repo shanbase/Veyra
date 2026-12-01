@@ -1,4 +1,4 @@
-import { serverDateMs } from "@/lib/dates";
+import { serverDateMs } from "@/lib/chat/dates";
 
 export interface CustomStatusData {
   custom_status_text: string | null;

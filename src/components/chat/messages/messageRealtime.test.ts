@@ -1,20 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/mediaUrl", () => ({
+vi.mock("@/lib/media/mediaUrl", () => ({
   signMessageMedia: vi.fn(async (value: string | null) => value),
 }));
-vi.mock("@/lib/announcements", () => ({
+vi.mock("@/lib/chat/announcements", () => ({
   markAnnouncementsRead: vi.fn(async () => {}),
 }));
 
-import { signMessageMedia } from "@/lib/mediaUrl";
+import { signMessageMedia } from "@/lib/media/mediaUrl";
 import {
   handleMessageRealtimePayload,
   handleReactionRealtimePayload,
   type MessageRealtimeDeps,
   type ReactionRealtimeDeps,
 } from "./messageRealtime";
-import type { Message, Reaction } from "./ChatView";
+import type { Message, Reaction } from "../ChatView";
 
 const mockedSign = vi.mocked(signMessageMedia);
 

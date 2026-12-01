@@ -28,8 +28,8 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { Search, Shield, ShieldAlert, User, UserCog, Trash2 } from "lucide-react";
 import type { Database } from "@/integrations/supabase/types";
-import { getRoleLabel } from "@/lib/roleUtils";
-import { logAdminAction } from "@/lib/adminLogger";
+import { getRoleLabel } from "@/lib/admin/roleUtils";
+import { logAdminAction } from "@/lib/admin/adminLogger";
 
 type AppRole = Database["public"]["Enums"]["app_role"];
 

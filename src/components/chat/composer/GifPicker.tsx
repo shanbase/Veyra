@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Search, Loader2, Star, TrendingUp, Heart } from "lucide-react";
 import { Input } from "@/components/ui/input";
-import { fetchTrendingGifs, searchGifs, type GifItem } from "@/lib/giphy";
+import { fetchTrendingGifs, searchGifs, type GifItem } from "@/lib/media/giphy";
 import {
   getFavoriteGifs,
   hydrateGifFavorites,
   subscribeGifFavorites,
   toggleFavoriteGif,
-} from "@/lib/gifFavorites";
+} from "@/lib/media/gifFavorites";
 import { cn } from "@/lib/utils";
 
 interface GifPickerProps {

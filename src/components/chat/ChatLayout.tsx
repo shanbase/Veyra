@@ -4,7 +4,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { FriendsList } from "@/components/chat/FriendsList";
 import { ChatView } from "@/components/chat/ChatView";
-import { registerNativePush } from "@/lib/pushNotifications";
+import { registerNativePush } from "@/lib/api/pushNotifications";
+import { BootScreen } from "@/components/BootScreen";
 
 type ActivePane = "global" | "announcements" | "dm" | "list";
 
@@ -85,11 +86,7 @@ export default function ChatLayout() {
   };
 
   if (loading || !user) {
-    return (
-      <div className="flex items-center justify-center h-screen">
-        <p className="text-muted-foreground">Loading...</p>
-      </div>
-    );
+    return <BootScreen />;
   }
 
   const channelPanes = (

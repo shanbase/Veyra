@@ -1,6 +1,6 @@
 import { useEffect, useState, type RefObject } from "react";
 import { Music, Pause, Play, Square, Volume2, VolumeX } from "lucide-react";
-import type { ProfileSong } from "@/lib/profileFields";
+import type { ProfileSong } from "@/lib/chat/profileFields";
 
 interface ProfileSongDiscProps {
   song: ProfileSong;

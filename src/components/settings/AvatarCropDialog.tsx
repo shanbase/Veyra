@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from "
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { ZoomIn, ZoomOut } from "lucide-react";
-import { cropAnimatedGif } from "@/lib/gif-crop";
+import { cropAnimatedGif } from "@/lib/media/gif-crop";
 
 interface AvatarCropDialogProps {
   open: boolean;

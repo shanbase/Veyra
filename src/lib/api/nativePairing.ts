@@ -1,6 +1,6 @@
 import { Capacitor } from '@capacitor/core';
-import { authRequest, refreshAuthUser } from '@/lib/authApi';
-import { setNativeSessionToken } from '@/lib/nativeSession';
+import { authRequest, refreshAuthUser } from '@/lib/api/authApi';
+import { setNativeSessionToken } from '@/lib/api/nativeSession';
 
 const pendingPairCodes = new Set<string>();
 const completedPairCodes = new Set<string>();

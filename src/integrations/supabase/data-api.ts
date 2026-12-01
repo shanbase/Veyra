@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/nativeSession';
+import { apiFetch } from '@/lib/api/nativeSession';
 
 type Filter = { column: string; op: string; value: unknown };
 type QueryResult = { data: unknown; error: { message: string } | null; count: number | null };

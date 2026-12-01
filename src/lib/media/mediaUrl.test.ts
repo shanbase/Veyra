@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/integrations/supabase/client", () => ({ supabase: {} }));
-vi.mock("@/lib/nativeSession", () => ({ apiFetch: vi.fn() }));
+vi.mock("@/lib/api/nativeSession", () => ({ apiFetch: vi.fn() }));
 
-import { apiFetch } from "@/lib/nativeSession";
+import { apiFetch } from "@/lib/api/nativeSession";
 import {
   collectMediaUrls,
   decodeFile,

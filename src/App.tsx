@@ -7,6 +7,7 @@ import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AndroidUpdateCheck } from "@/components/AndroidUpdateCheck";
 import { MaintenanceGate } from "@/components/MaintenanceGate";
+import { BootGate } from "@/components/BootScreen";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 
@@ -38,6 +39,7 @@ const App = () => (
         <Toaster />
         <Sonner />
         <BrowserRouter>
+          <BootGate>
           <MaintenanceGate>
           <Suspense fallback={<RouteLoading />}>
             <Routes>
@@ -55,6 +57,7 @@ const App = () => (
             </Routes>
           </Suspense>
           </MaintenanceGate>
+          </BootGate>
         </BrowserRouter>
       </TooltipProvider>
     </ThemeProvider>

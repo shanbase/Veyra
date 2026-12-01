@@ -1,5 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
-import { apiFetch } from "@/lib/nativeSession";
+import { apiFetch } from "@/lib/api/nativeSession";
 
 export type AdminAction = 
   | "role_change"

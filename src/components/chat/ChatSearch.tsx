@@ -11,7 +11,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
+import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import {
   Command,
   CommandInput,

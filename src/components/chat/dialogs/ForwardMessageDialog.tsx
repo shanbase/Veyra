@@ -12,7 +12,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Loader2, Users, User } from "lucide-react";
-import type { ActionMenuMessage } from "./MessageActionMenu";
+import type { ActionMenuMessage } from "../messages/MessageActionMenu";
 
 interface ForwardTarget {
   id: string;

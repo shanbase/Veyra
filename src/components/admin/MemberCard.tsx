@@ -18,7 +18,7 @@ import {
   User,
 } from "lucide-react";
 import { MemberProfile, MemberStats } from "./MembersList";
-import { getRoleLabel } from "@/lib/roleUtils";
+import { getRoleLabel } from "@/lib/admin/roleUtils";
 
 interface MemberCardProps {
   member: MemberProfile;

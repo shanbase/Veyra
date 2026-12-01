@@ -15,7 +15,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Smile, Loader2, Trash2 } from "lucide-react";
-import { LazyFullEmojiPicker } from "@/components/chat/LazyFullEmojiPicker";
+import { LazyFullEmojiPicker } from "@/components/chat/composer/LazyFullEmojiPicker";
 import { supabase } from "@/integrations/supabase/client";
 import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
@@ -25,9 +25,9 @@ import {
   DurationPreset,
   formatClearAt,
   isStatusActive,
-} from "@/lib/customStatus";
+} from "@/lib/chat/customStatus";
 import { cn } from "@/lib/utils";
-import { parseServerDate } from "@/lib/dates";
+import { parseServerDate } from "@/lib/chat/dates";
 
 interface Props {
   initial: CustomStatusData | null;
