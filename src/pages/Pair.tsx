@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { authRequest } from '@/lib/authApi';
+import { authRequest } from '@/lib/api/authApi';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { useAuth } from '@/hooks/useAuth';

@@ -1,5 +1,12 @@
 # Regional database & read replicas
 
+> **Deprecated (2026-12):** the read-replica tier and the PostgreSQL
+> deployment were decommissioned. Veyra runs on a single MariaDB primary;
+> `readPool()` always resolves to the primary pool and the `POSTGRES_READ_URL*`
+> variables are ignored. The routing code remains in `server/core/db.mjs` in
+> case replicas are ever reintroduced — the sections below are kept for
+> reference only.
+
 Veyra's primary datastore is a single PostgreSQL 18 primary in Ulaanbaatar,
 Mongolia (`mn-uln01.altare.global:25204`, database `veyra`). Two **physical
 streaming read replicas** serve user-facing SELECTs from regions closer to

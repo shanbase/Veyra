@@ -74,7 +74,7 @@ Reliability and profile-customization release on top of 1.2.7.
 
 ### Reliability
 
-- **Per-bucket upload limits:** chat media now enforces the real Supabase bucket caps instead of one flat 25 MB — `chat-images`/`chat-videos` 50 MB, `chat-voice` 45 MB — mirrored client-side in `src/lib/uploadLimits.ts`. Profile images/banners keep the 25 MB cap.
+- **Per-bucket upload limits:** chat media now enforces the real Supabase bucket caps instead of one flat 25 MB — `chat-images`/`chat-videos` 50 MB, `chat-voice` 45 MB — mirrored client-side in `src/lib/media/uploadLimits.ts`. Profile images/banners keep the 25 MB cap.
 - **EZMSG write-behind hardened (`REDIS_EZMSG=true`):** the Redis queue is now FIFO (was LIFO), inserts are idempotent on the client-generated message ID (duplicate keys ack without re-publishing realtime or re-sending notifications), transient failures retry with exponential backoff, and permanent failures dead-letter immediately. Queue depth/retry/dead-letter stats are exposed to admins at `GET /api/admin/ezmsg-stats`.
 - **Animated profile banners:** banners accept MP4/WebM videos up to 5 seconds (muted, looping) in addition to images and GIFs; `banner_media_kind`/`banner_media_duration_ms` track which renderer to use.
 

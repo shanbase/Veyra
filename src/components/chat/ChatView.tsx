@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/mariadb-realtime";
-import { apiFetch } from "@/lib/nativeSession";
+import { apiFetch } from "@/lib/api/nativeSession";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
 import { usePresence } from "@/hooks/usePresence";
@@ -35,48 +35,49 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { toast } from "@/hooks/use-toast";
-import { VoiceMessagePlayer } from "@/components/chat/VoiceMessagePlayer";
-import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
+import { VoiceMessagePlayer } from "@/components/chat/messages/VoiceMessagePlayer";
+import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import { Textarea } from "@/components/ui/textarea";
-import { AutoResizeTextarea } from "./AutoResizeTextarea";
-import { VoiceRecordingIndicator } from "@/components/chat/VoiceRecordingIndicator";
+import { AutoResizeTextarea } from "./composer/AutoResizeTextarea";
+import { VoiceRecordingIndicator } from "@/components/chat/composer/VoiceRecordingIndicator";
 import {
   Send, Check, CheckCheck, Clock, MoreHorizontal, Pencil, X,
   Trash2, Smile, ArrowLeft, ImagePlus, ArrowDown, Reply,
   ChevronLeft, ChevronRight, Play, Mic, Pin, Copy, Bell, BellOff, Forward, Hash, Flag
 } from "lucide-react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
-import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/mediaUrl";
-import { compressImageForUpload } from "@/lib/imageCompress";
-import { getCachedMessages, setCachedMessages } from "@/lib/chatCache";
-import { parseServerDate, serverDateMs } from "@/lib/dates";
-import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } from "@/lib/uploadLimits";
-import { MessageFileCard } from "@/components/chat/MessageFileCard";
-import { ChatImage } from "@/components/chat/ChatImage";
-import { MessageMusicPlayer } from "@/components/chat/MessageMusicPlayer";
+import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/media/mediaUrl";
+import { compressImageForUpload } from "@/lib/media/imageCompress";
+import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
+import { MessageListSkeleton } from "@/components/Skeletons";
+import { parseServerDate, serverDateMs } from "@/lib/chat/dates";
+import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } from "@/lib/media/uploadLimits";
+import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
+import { ChatImage } from "@/components/chat/media/ChatImage";
+import { MessageMusicPlayer } from "@/components/chat/messages/MessageMusicPlayer";
 import { FileText, Music, Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
-import { markAnnouncementsRead } from "@/lib/announcements";
+import { markAnnouncementsRead } from "@/lib/chat/announcements";
 import { SmilePlus } from "lucide-react";
 import { ChatSearch } from "@/components/chat/ChatSearch";
-import { messageMentionsMe } from "@/lib/mentions";
-import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/LazyFullEmojiPicker";
-import { MentionAutocomplete, type MentionCandidate } from "@/components/chat/MentionAutocomplete";
-import { GifPicker } from "@/components/chat/GifPicker";
-import type { GifItem } from "@/lib/giphy";
-import { sendGifMessage } from "@/lib/gifSend";
+import { messageMentionsMe } from "@/lib/chat/mentions";
+import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
+import { MentionAutocomplete, type MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
+import { GifPicker } from "@/components/chat/composer/GifPicker";
+import type { GifItem } from "@/lib/media/giphy";
+import { sendGifMessage } from "@/lib/media/gifSend";
 import { PollCard, PollResultCard } from "@/components/chat/PollCard";
-import { CreatePollDialog } from "@/components/chat/CreatePollDialog";
+import { CreatePollDialog } from "@/components/chat/dialogs/CreatePollDialog";
 import { BarChart3, Users as UsersIcon, Settings as SettingsIcon } from "lucide-react";
-import { isStatusActive } from "@/lib/customStatus";
+import { isStatusActive } from "@/lib/chat/customStatus";
 import { GroupAvatar } from "@/components/chat/GroupAvatar";
-import { GroupSettingsDialog } from "@/components/chat/GroupSettingsDialog";
-import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messageRealtime";
-import { fetchConversationMessages } from "./messageFetch";
-import { reconcileLiveMessage as reconcileLiveMessageState } from "./reconcileMessage";
-import { MessageActionMenu, type MessageActionMenuState } from "./MessageActionMenu";
-import { ForwardMessageDialog } from "./ForwardMessageDialog";
-import { ReportMessageDialog } from "./ReportMessageDialog";
+import { GroupSettingsDialog } from "@/components/chat/dialogs/GroupSettingsDialog";
+import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messages/messageRealtime";
+import { fetchConversationMessages } from "./messages/messageFetch";
+import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/reconcileMessage";
+import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
+import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
+import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
 
 
 
@@ -371,6 +372,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   }, []);
 
   const [loading, setLoading] = useState(false);
+  const [messagesLoading, setMessagesLoading] = useState(false);
   const [showQuickPresets, setShowQuickPresets] = useState(false);
   const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
   const [editContent, setEditContent] = useState("");
@@ -1251,7 +1253,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
 
   const fetchMessages = async (loadMore = false) => {
-    await fetchConversationMessages(loadMore, {
+    const showSkeleton = !loadMore && messagesRef.current.length === 0;
+    if (showSkeleton) setMessagesLoading(true);
+    try {
+      await fetchConversationMessages(loadMore, {
       conversationId,
       conversationEpochRef,
       activeConversationRef,
@@ -1273,7 +1278,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       scrollAreaRef,
       fetchReactions,
       supabase,
-    });
+      });
+    } finally {
+      if (showSkeleton) setMessagesLoading(false);
+    }
   };
 
 
@@ -2267,6 +2275,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                 : "Beginning of conversation"}
             </div>
           )}
+          {messagesLoading && messages.length === 0 && <MessageListSkeleton />}
           {(() => messages.map((message, index) => {
             const isOwn = message.sender_id === user?.id;
             const nextMessage = messages[index + 1];
@@ -2997,7 +3006,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                 ))}
               </div>
             )}
-            {messages.length === 0 && !loading && showQuickPresets && (
+            {messages.length === 0 && !loading && !messagesLoading && showQuickPresets && (
               <div className="flex flex-wrap gap-2 pb-1">
                 {[
                   ...(isDM && otherUser

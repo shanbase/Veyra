@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@/lib/mediaUrl", () => ({
+vi.mock("@/lib/media/mediaUrl", () => ({
   signMessageMedia: vi.fn(async (value: string | null) => value),
   collectMediaUrls: vi.fn(() => []),
   prefetchChatUrls: vi.fn(async () => {}),
 }));
 
 import { fetchConversationMessages, type MessageFetchDeps } from "./messageFetch";
-import type { Message } from "./ChatView";
+import type { Message } from "../ChatView";
 
 function makeRow(id: string, created_at: string, over: Record<string, unknown> = {}) {
   return {

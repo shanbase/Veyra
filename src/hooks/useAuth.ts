@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { authRequest, getAuthChangeVersion, notifyAuthChanged, type VeyraUser } from "@/lib/authApi";
+import { authRequest, getAuthChangeVersion, notifyAuthChanged, type VeyraUser } from "@/lib/api/authApi";
 import { setMariaDbRealtimeUserId } from "@/integrations/supabase/mariadb-realtime";
-import { clearNativeSessionToken } from "@/lib/nativeSession";
-import { clearPasswordRecoveryFlag } from "@/lib/passwordRecoveryFlag";
+import { clearNativeSessionToken } from "@/lib/api/nativeSession";
+import { clearPasswordRecoveryFlag } from "@/lib/api/passwordRecoveryFlag";
 
 let currentUser: VeyraUser | null | undefined;
 let loadedAuthVersion = -1;

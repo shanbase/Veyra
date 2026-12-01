@@ -3,7 +3,7 @@
 // truth so favorites follow the account across devices. hydrateGifFavorites()
 // merges the two once per session — local-only entries are pushed up, server
 // entries fill the cache.
-import { apiFetch } from "@/lib/nativeSession";
+import { apiFetch } from "@/lib/api/nativeSession";
 import type { GifItem } from "./giphy";
 
 const STORAGE_KEY = "veyra:gif-favorites:v1";

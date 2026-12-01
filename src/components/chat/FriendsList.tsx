@@ -28,11 +28,12 @@ import { Separator } from "@/components/ui/separator";
 import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
-import { markAnnouncementsRead } from "@/lib/announcements";
-import { getCachedDmList, setCachedDmList } from "@/lib/chatCache";
-import { isStatusActive } from "@/lib/customStatus";
-import { CreateGroupDialog } from "@/components/chat/CreateGroupDialog";
+import { markAnnouncementsRead } from "@/lib/chat/announcements";
+import { getCachedDmList, setCachedDmList } from "@/lib/chat/chatCache";
+import { isStatusActive } from "@/lib/chat/customStatus";
+import { CreateGroupDialog } from "@/components/chat/dialogs/CreateGroupDialog";
 import { GroupAvatar, type GroupAvatarMember } from "@/components/chat/GroupAvatar";
+import { ConversationListSkeleton, GroupListSkeleton } from "@/components/Skeletons";
 
 interface Profile {
   id: string;
@@ -100,6 +101,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
   const [myProfile, setMyProfile] = useState<Profile | null>(null);
   const [profileOpenUserId, setProfileOpenUserId] = useState<string | null>(null);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
+  const [listLoaded, setListLoaded] = useState(false);
 
   useEffect(() => {
     if (!user) return;
@@ -185,10 +187,15 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       // on the network, then refresh in the background.
       const cached = getCachedDmList<Conversation>(user.id);
       if (cached && cached.length > 0) setConversations(cached);
-      fetchFriendRequests();
-      fetchConversations();
-      fetchGroups();
-      fetchUnreadAnnouncements();
+      void (async () => {
+        await Promise.allSettled([
+          fetchFriendRequests(),
+          fetchConversations(),
+          fetchGroups(),
+          fetchUnreadAnnouncements(),
+        ]);
+        setListLoaded(true);
+      })();
     }
   }, [user]);
 
@@ -363,11 +370,23 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
   const unfriend = async () => {
     if (!showUnfriendDialog || !user) return;
+    // Optimistic: remove the conversation immediately, reconcile on failure.
+    const removed = showUnfriendDialog;
+    const otherId = removed.other_user?.id;
     setUnfriending(true);
+    setConversations((prev) =>
+      prev.filter(
+        (conv) => conv.id !== removed.id && conv.other_user?.id !== otherId,
+      ),
+    );
+    setShowUnfriendDialog(null);
+    window.dispatchEvent(
+      new CustomEvent("friend-removed", {
+        detail: { otherUserId: otherId, conversationId: removed.id },
+      }),
+    );
 
     try {
-      // Find and delete the friend request
-      const otherId = showUnfriendDialog.other_user?.id;
       if (otherId) {
         const { error } = await supabase
           .from("friend_requests")
@@ -377,30 +396,17 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         if (error) throw error;
       }
 
-      // Remove from conversations
-      await supabase
+      const { error } = await supabase
         .from("conversation_members")
         .delete()
-        .eq("conversation_id", showUnfriendDialog.id)
+        .eq("conversation_id", removed.id)
         .eq("user_id", user.id);
+      if (error) throw error;
 
       toast({ title: "Unfriended successfully" });
-      setConversations((prev) =>
-        prev.filter(
-          (conv) => conv.id !== showUnfriendDialog.id && conv.other_user?.id !== otherId,
-        ),
-      );
-      window.dispatchEvent(
-        new CustomEvent("friend-removed", {
-          detail: {
-            otherUserId: showUnfriendDialog.other_user?.id,
-            conversationId: showUnfriendDialog.id,
-          },
-        }),
-      );
-      setShowUnfriendDialog(null);
     } catch (error: any) {
       toast({ title: "Error", description: error.message, variant: "destructive" });
+      fetchConversations();
     } finally {
       setUnfriending(false);
     }
@@ -577,19 +583,23 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
   };
 
   const handleFriendRequest = async (requestId: string, accept: boolean) => {
+    // Optimistic: drop the request from the list immediately, restore on failure.
+    const previous = friendRequests;
+    setFriendRequests((prev) => prev.filter((r) => r.id !== requestId));
     const { error } = await supabase
       .from("friend_requests")
       .update({ status: accept ? "accepted" : "rejected" })
       .eq("id", requestId);
 
     if (error) {
+      setFriendRequests(previous);
       toast({ title: "Error", description: error.message, variant: "destructive" });
       return;
     }
 
     toast({ title: accept ? "Friend added!" : "Request declined" });
-    fetchFriendRequests();
     if (accept) {
+      // Conversation row appears once the server-side friend link lands.
       setTimeout(fetchConversations, 500);
     }
   };
@@ -734,7 +744,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
               </Button>
             </div>
 
-            {groups.length === 0 ? (
+            {!listLoaded && groups.length === 0 ? (
+              <GroupListSkeleton />
+            ) : groups.length === 0 ? (
               <p className="text-xs text-muted-foreground text-center py-2 px-3">
                 No groups yet.
               </p>
@@ -789,6 +801,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
             <h3 className="text-sm font-medium text-sidebar-foreground px-2 pt-4 pb-1">
               Direct Messages
             </h3>
+            {!listLoaded && conversations.length === 0 && <ConversationListSkeleton />}
             {conversations.map((conv) => {
               const isOnline = conv.other_user && isUserOnline(conv.other_user.id);
               return (
@@ -910,7 +923,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                 </div>
               );
             })}
-            {conversations.length === 0 && (
+            {listLoaded && conversations.length === 0 && (
               <p className="text-sm text-muted-foreground text-center py-8 px-3">
                 No friends yet. Add someone above!
               </p>

@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 
-import { apiFetch } from '@/lib/nativeSession';
+import { apiFetch } from '@/lib/api/nativeSession';
 
 const CHAT_BUCKETS = ["chat-images", "chat-videos", "chat-voice"];
 // U3 (Altare) bucket names -> logical bucket names used by /api/storage/*.

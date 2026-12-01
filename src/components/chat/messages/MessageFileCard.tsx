@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { FileText, Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { FileMeta } from "@/lib/mediaUrl";
+import type { FileMeta } from "@/lib/media/mediaUrl";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

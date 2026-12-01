@@ -1,6 +1,6 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { serverDateMs } from "@/lib/dates";
-import type { Message } from "./ChatView";
+import { serverDateMs } from "@/lib/chat/dates";
+import type { Message } from "../ChatView";
 
 export interface PendingOutgoingMessage {
   content: string;

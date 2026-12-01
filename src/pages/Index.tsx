@@ -3,6 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import Chat from "./Chat";
 import UsernameSetupGate from "@/components/UsernameSetupGate";
+import { BootScreen } from "@/components/BootScreen";
 
 export default function Index() {
   const { user, loading } = useAuth();
@@ -15,11 +16,7 @@ export default function Index() {
   }, [user, loading, navigate]);
 
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-background">
-        <div className="text-muted-foreground">Loading...</div>
-      </div>
-    );
+    return <BootScreen />;
   }
 
   if (!user) {

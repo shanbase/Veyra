@@ -1,7 +1,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
-import { signMessageMedia } from "@/lib/mediaUrl";
-import { markAnnouncementsRead } from "@/lib/announcements";
-import type { Message, Reaction } from "./ChatView";
+import { signMessageMedia } from "@/lib/media/mediaUrl";
+import { markAnnouncementsRead } from "@/lib/chat/announcements";
+import type { Message, Reaction } from "../ChatView";
 
 export type MariaDbRefreshPayload = {
   refresh?: boolean;

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Music, Download, Play, Pause, Volume2, VolumeX } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
-import type { MusicMeta } from "@/lib/mediaUrl";
+import type { MusicMeta } from "@/lib/media/mediaUrl";
 import { cn } from "@/lib/utils";
 
 function formatBytes(bytes: number): string {

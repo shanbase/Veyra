@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { PROFILE_SONG_AUTOPLAY_KEY, profileSongAutoplayEnabled } from "@/lib/profileFields";
+import { PROFILE_SONG_AUTOPLAY_KEY, profileSongAutoplayEnabled } from "@/lib/chat/profileFields";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +18,7 @@ import {
   type ProfileLayoutSection,
   type ProfileSong,
   type StatusMode,
-} from "@/lib/profileFields";
+} from "@/lib/chat/profileFields";
 
 const MAX_INTERESTS = 10;
 const MAX_INTEREST_LENGTH = 32;

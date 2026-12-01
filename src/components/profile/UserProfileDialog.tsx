@@ -8,9 +8,9 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { MessageMarkdown } from "@/components/chat/MessageMarkdown";
+import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import { CustomStatusBubble } from "@/components/chat/CustomStatusBubble";
-import { stripBioHeadings } from "@/lib/bio";
+import { stripBioHeadings } from "@/lib/chat/bio";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
 import { Loader2, MessageSquare, UserPlus, UserCheck, UserX, Clock, Check, Ban, ShieldOff, Link2, Music } from "lucide-react";
@@ -21,7 +21,7 @@ import {
   parseStringArray,
   profileSongAutoplayEnabled,
   type ProfileLayoutSection,
-} from "@/lib/profileFields";
+} from "@/lib/chat/profileFields";
 import type { Json } from "@/integrations/supabase/types";
 import { ProfileSongDisc } from "@/components/profile/ProfileSongDisc";
 

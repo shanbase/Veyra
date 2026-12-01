@@ -1,4 +1,4 @@
-import { apiFetch } from '@/lib/nativeSession';
+import { apiFetch } from '@/lib/api/nativeSession';
 
 export type VeyraUser = {
   id: string;

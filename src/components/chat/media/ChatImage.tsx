@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { signChatUrl } from "@/lib/mediaUrl";
+import { signChatUrl } from "@/lib/media/mediaUrl";
 
 interface ChatImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;

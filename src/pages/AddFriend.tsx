@@ -8,7 +8,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { ArrowLeft, Camera, Loader2, QrCode, UserPlus } from "lucide-react";
 import { toast } from "sonner";
 
-import { extractFriendCode } from "@/lib/friendCode";
+import { extractFriendCode } from "@/lib/chat/friendCode";
 
 interface RedeemResult {
   friend_request_id: string | null;
