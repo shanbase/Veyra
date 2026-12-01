@@ -65,7 +65,6 @@ import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/compo
 import { MentionAutocomplete, type MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
 import { GifPicker } from "@/components/chat/composer/GifPicker";
 import type { GifItem } from "@/lib/media/giphy";
-import { sendGifMessage } from "@/lib/media/gifSend";
 import { PollCard, PollResultCard } from "@/components/chat/PollCard";
 import { CreatePollDialog } from "@/components/chat/dialogs/CreatePollDialog";
 import { BarChart3, Users as UsersIcon, Settings as SettingsIcon } from "lucide-react";
@@ -229,7 +228,10 @@ interface Profile {
 type AttachmentKind = 'image' | 'video' | 'music' | 'file';
 
 interface MediaPreview {
-  file: File;
+  /** Present for local files; absent while `pendingFile` is still resolving (e.g. GIF download). */
+  file?: File;
+  /** Resolves to the File to upload — lets previews render before the asset finishes downloading. */
+  pendingFile?: Promise<File>;
   url: string;
   type: AttachmentKind;
 }
@@ -380,7 +382,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaPreviews, setMediaPreviews] = useState<MediaPreview[]>([]);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
-  
   // Load the current channel's mute state: conversation_members.muted for
   // DMs/groups, profiles.global_muted for Global Chat.
   useEffect(() => {
@@ -525,7 +526,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       />
     );
   };
-  const [uploadingVoice, setUploadingVoice] = useState(false);
   const [isDraggingFiles, setIsDraggingFiles] = useState(false);
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [mobileActionMessage, setMobileActionMessage] = useState<Message | null>(null);
@@ -623,7 +623,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const togglePin = async (message: Message) => {
     if (!supportsPinning) return;
     const newPinned = !message.is_pinned;
-    
     const { error } = await (supabase as any)
       .from(messagesTable)
       .update({
@@ -699,7 +698,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       URL.revokeObjectURL(localBlobUrl);
     };
 
-    setUploadingVoice(true);
     try {
       const extension = blob.type.includes('webm') ? 'webm' : 'm4a';
       const folder = isDM ? conversationIdProp : channel;
@@ -769,8 +767,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     } catch (error: any) {
       toast({ title: "Error sending voice message", description: error.message, variant: "destructive" });
       removeOptimistic();
-    } finally {
-      setUploadingVoice(false);
     }
   }, [user, conversationId, conversationIdProp, isDM, channel, messagesTable, canPost, ownSenderProfile]);
 
@@ -786,12 +782,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
   const fetchReactions = useCallback(async (messageIds: string[]) => {
     if (messageIds.length === 0) return {};
-    
     const { data } = await supabase
       .from("message_reactions")
       .select("*")
       .in("message_id", messageIds);
-    
     const reactionsMap: { [messageId: string]: Reaction[] } = {};
     (data || []).forEach((r) => {
       if (!reactionsMap[r.message_id]) {
@@ -1101,7 +1095,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     const handleVisibilityChange = () => {
       setIsTabVisible(!document.hidden);
     };
-    
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
   }, []);
@@ -1364,7 +1357,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     }
     sendTimestampsRef.current.push(now);
 
-    setLoading(true);
     setTyping(false);
     if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
 
@@ -1385,14 +1377,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     const localUrls: string[] = previewsToSend.map((preview) => {
       if (preview.type === "video") return `video:${preview.url}`;
       if (preview.type === "music") {
-        return encodeMusic({ url: preview.url, name: preview.file.name, size: preview.file.size });
+        return encodeMusic({ url: preview.url, name: preview.file?.name ?? "audio", size: preview.file?.size ?? 0 });
       }
       if (preview.type === "file") {
         return encodeFile({
           url: preview.url,
-          name: preview.file.name,
-          size: preview.file.size,
-          mime: preview.file.type || "application/octet-stream",
+          name: preview.file?.name ?? "file",
+          size: preview.file?.size ?? 0,
+          mime: preview.file?.type || "application/octet-stream",
         });
       }
       return preview.url;
@@ -1455,11 +1447,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         // sends take N× as long. Promise.all preserves order.
         const folder = isDM ? conversationIdProp : channel;
         const urls: string[] = await Promise.all(previewsToSend.map(async (preview) => {
+          // Resolve lazily-downloaded attachments (GIFs) before compress/upload.
+          const sourceFile = preview.pendingFile ? await preview.pendingFile : preview.file;
+          if (!sourceFile) throw new Error("Attachment failed to load.");
           // Compress images to WebP/AVIF before upload to slash egress.
           const fileToUpload =
             preview.type === "image"
-              ? await compressImageForUpload(preview.file)
-              : preview.file;
+              ? await compressImageForUpload(sourceFile)
+              : sourceFile;
 
           const fileExt =
             fileToUpload.name.split(".").pop() ||
@@ -1473,13 +1468,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
           } else if (preview.type === "image") {
             return publicUrl;
           } else if (preview.type === "music") {
-            return encodeMusic({ url: publicUrl, name: preview.file.name, size: preview.file.size });
+            return encodeMusic({ url: publicUrl, name: sourceFile.name, size: sourceFile.size });
           }
           return encodeFile({
             url: publicUrl,
-            name: preview.file.name,
-            size: preview.file.size,
-            mime: preview.file.type || "application/octet-stream",
+            name: sourceFile.name,
+            size: sourceFile.size,
+            mime: sourceFile.type || "application/octet-stream",
           });
         }));
         imageUrlJson = JSON.stringify(urls);
@@ -1514,6 +1509,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     };
     if (imageUrlJson) insertPayload.image_url = imageUrlJson;
     if (isDM) insertPayload.conversation_id = conversationIdProp;
+    setLoading(true);
     const { data, error } = await (supabase as any)
       .from(messagesTable)
       .insert(insertPayload)
@@ -1567,7 +1563,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
   const sendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (uploadingMedia) return;
     const hasText = newMessage.trim().length > 0;
     const hasMedia = mediaPreviews.length > 0;
     if (!hasText && !hasMedia) return;
@@ -1578,31 +1573,32 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     setGifPickerOpen(false);
     setMentionState(null);
     if (!conversationId || !user || !canPost) return;
-    void sendGifMessage(gif, {
-      state: {
-        content: newMessage.trim(),
-        previews: mediaPreviews,
-        reply: replyingTo,
-      },
-      isBusy: () => uploadingMedia,
-      setBusy: setUploadingMedia,
-      dispatch: dispatchMessage,
-      onError: (error) =>
-        toast({
-          title: "Could not send GIF",
-          description: error instanceof Error ? error.message : "Try again.",
-          variant: "destructive",
-        }),
-      createPreview: (file) => ({
-        file,
-        url: URL.createObjectURL(file),
-        type: "image",
-      }),
-    });
+    // Appear-first: the optimistic message renders the remote GIF URL
+    // immediately while the asset downloads + uploads in the background.
+    const pendingFile = (async () => {
+      const response = await fetch(gif.sendUrl);
+      if (!response.ok) throw new Error(`Download failed (${response.status}).`);
+      const blob = await response.blob();
+      return new File([blob], `${gif.id}.gif`, {
+        type: blob.type.startsWith("image/") ? blob.type : "image/gif",
+      });
+    })();
+    // Rejection is surfaced through dispatchMessage's upload error path;
+    // this noop keeps it handled if dispatch bails before awaiting it.
+    void pendingFile.catch(() => {});
+    const gifPreview: MediaPreview = {
+      pendingFile,
+      url: gif.sendUrl,
+      type: "image",
+    };
+    void dispatchMessage(
+      newMessage.trim(),
+      [...mediaPreviews, gifPreview],
+      replyingTo,
+    );
   };
 
   const addFilesToPreview = (files: File[]) => {
-    if (uploadingMedia) return;
     const validFiles: MediaPreview[] = [];
     for (const file of files) {
       // Reject folders: zero-size with no type, or names ending in /
@@ -1687,7 +1683,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
 
   const removePreview = (index: number) => {
-    if (uploadingMedia) return;
     setMediaPreviews((prev) => {
       const target = prev[index];
       if (target) URL.revokeObjectURL(target.url);
@@ -1946,9 +1941,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const renderMessageContent = (content: string, isOwn: boolean) => {
     // URL regex pattern
     const urlPattern = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
-    
     const parts = content.split(urlPattern);
-    
     return parts.map((part, index) => {
       if (urlPattern.test(part)) {
         // Reset the regex lastIndex
@@ -2827,7 +2820,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                           variant="ghost"
                           className="h-7 w-7"
                           onClick={() => setReplyingTo(message)}
-                          disabled={uploadingMedia}
                           title="Reply"
                         >
                           <Reply className="h-4 w-4" />
@@ -2943,20 +2935,18 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
               variant="ghost"
               className="h-6 w-6 flex-shrink-0"
               onClick={() => setReplyingTo(null)}
-              disabled={uploadingMedia}
             >
               <X className="h-4 w-4" />
             </Button>
           </div>
         )}
-        {!canPost ? null : voiceRecorder.isRecording || uploadingVoice ? (
+        {!canPost ? null : voiceRecorder.isRecording ? (
           <VoiceRecordingIndicator
             isRecording={voiceRecorder.isRecording}
             duration={voiceRecorder.formattedDuration}
             audioLevel={voiceRecorder.audioLevel}
             onCancel={voiceRecorder.cancelRecording}
             onStop={voiceRecorder.stopRecording}
-            isUploading={uploadingVoice}
           />
         ) : (
           <div className="flex flex-col gap-1">
@@ -2998,7 +2988,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                       variant="destructive"
                       className="absolute -top-1 -right-1 h-5 w-5 rounded-full"
                       onClick={() => removePreview(index)}
-                      disabled={uploadingMedia}
                     >
                       <X className="h-3 w-3" />
                     </Button>
@@ -3019,7 +3008,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                     key={preset}
                     type="button"
                     onClick={() => setNewMessage(preset)}
-                    disabled={uploadingMedia}
                     className="text-xs px-3 py-1.5 rounded-full bg-muted hover:bg-muted/70 border border-border transition-colors disabled:opacity-50 disabled:pointer-events-none"
                   >
                     {preset}
@@ -3041,13 +3029,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
               size="icon"
               variant="ghost"
               onClick={() => fileInputRef.current?.click()}
-              disabled={uploadingMedia || uploadingVoice}
             >
-              {uploadingMedia ? (
-                <div className="h-4 w-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-              ) : (
-                <Paperclip className="h-4 w-4" />
-              )}
+              <Paperclip className="h-4 w-4" />
             </Button>
             {canPost && (isMobile ? (
               <Sheet open={gifPickerOpen} onOpenChange={setGifPickerOpen}>
@@ -3057,7 +3040,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                     size="icon"
                     variant="ghost"
                     title="Send a GIF"
-                    disabled={uploadingMedia || uploadingVoice}
                     className="px-2"
                   >
                     <span className="text-[10px] font-bold tracking-wide">GIF</span>
@@ -3078,7 +3060,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                     size="icon"
                     variant="ghost"
                     title="Send a GIF"
-                    disabled={uploadingMedia || uploadingVoice}
                     className="px-2"
                   >
                     <span className="text-[10px] font-bold tracking-wide">GIF</span>
@@ -3143,7 +3124,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                 }
               }}
               onPaste={handlePaste}
-              disabled={uploadingMedia}
               onKeyDown={(e) => {
                 // Forward keys to mention popover when open
                 if (mentionState && mentionKeyHandlerRef.current) {
@@ -3174,7 +3154,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                 }}
                 onDismiss={() => setMentionState(null)}
                 onSelect={(value) => {
-                  if (uploadingMedia || !mentionState) return;
+                  if (!mentionState) return;
                   const start = mentionState.start;
                   const queryLen = mentionState.query.length;
                   const before = newMessage.slice(0, start);
@@ -3196,7 +3176,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
             )}
 
             {newMessage.trim() || mediaPreviews.length > 0 ? (
-              <Button type="submit" size="icon" disabled={loading || uploadingMedia}>
+              <Button type="submit" size="icon" disabled={loading}>
                 <Send className="h-4 w-4" />
               </Button>
             ) : (
@@ -3205,14 +3185,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                 size="icon"
                 variant="ghost"
                 onClick={voiceRecorder.startRecording}
-                disabled={uploadingVoice}
                 className="text-primary hover:text-primary hover:bg-primary/10"
               >
-                {uploadingVoice ? (
-                  <div className="h-4 w-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
-                ) : (
-                  <Mic className="h-4 w-4" />
-                )}
+                <Mic className="h-4 w-4" />
               </Button>
             )}
             </div>
@@ -3456,8 +3431,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                   {canPost && (
                     <button
                       type="button"
-                      onClick={() => { if (!uploadingMedia) { setReplyingTo(m); close(); } }}
-                      disabled={uploadingMedia}
+                      onClick={() => { setReplyingTo(m); close(); }}
                       className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
                     >
                       <Reply className="h-5 w-5 text-muted-foreground" />
