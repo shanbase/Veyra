@@ -25,6 +25,8 @@ import {
 import type { Json } from "@/integrations/supabase/types";
 import { ProfileSongDisc } from "@/components/profile/ProfileSongDisc";
 import { ProfileDialogSkeleton } from "@/components/Skeletons";
+import { resolveProfileBadges } from "@/lib/chat/badges";
+import { cn } from "@/lib/utils";
 
 interface UserProfileDialogProps {
   userId: string | null;
@@ -52,6 +54,7 @@ interface ProfileData {
   profile_song: Json | null;
   profile_layout: Json | null;
   banner_media_kind: string | null;
+  badges: Json | null;
 }
 
 interface ProfileLinkItem {
@@ -197,7 +200,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
     supabase
       .from("profiles")
       .select(
-        "id, username, display_name, avatar_url, banner_url, banner_gradient, created_at, bio, pronouns, status, allow_friend_requests, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout, banner_media_kind",
+        "id, username, display_name, avatar_url, banner_url, banner_gradient, created_at, bio, pronouns, status, allow_friend_requests, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout, banner_media_kind, badges",
       )
       .eq("id", userId)
       .maybeSingle()
@@ -754,6 +757,22 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
               >
                 {statusModeLabel}
               </p>
+            )}
+            {profile && !loading && (
+              <div className="flex items-center gap-1.5 mt-2">
+                {resolveProfileBadges(profile.badges, profile.created_at).map((badge) => {
+                  const Icon = badge.icon;
+                  return (
+                    <span
+                      key={badge.id}
+                      className={cn("inline-flex items-center justify-center", badge.className)}
+                      title={badge.description}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </span>
+                  );
+                })}
+              </div>
             )}
           </div>
 

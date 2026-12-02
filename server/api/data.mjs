@@ -834,6 +834,9 @@ function sanitizeProfileFields(row) {
       row.profile_layout = JSON.stringify(sections);
     }
   }
+  // Badges are admin-managed only (via admin_set_profile_badges RPC).
+  // Strip from generic profile writes to prevent self-granting.
+  delete row.badges;
 }
 
 function isValidProfileLink(row) {

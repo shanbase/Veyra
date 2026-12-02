@@ -4,7 +4,7 @@ import { dialect, pool } from '../core/db.mjs';
 import { redisDeletePattern, closeRedis } from '../services/redis.mjs';
 
 const schemaFile = dialect === 'postgres' ? 'schema.postgres.sql' : 'schema.sql';
-const schemaPath = new URL(`../database/${schemaFile}`, import.meta.url);
+const schemaPath = new URL(`../../database/${schemaFile}`, import.meta.url);
 const schema = await readFile(fileURLToPath(schemaPath), 'utf8');
 
 try {

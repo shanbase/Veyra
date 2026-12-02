@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { MemberProfile, MemberStats } from "./MembersList";
 import { getRoleLabel } from "@/lib/admin/roleUtils";
+import { BADGES } from "@/lib/chat/badges";
 
 interface MemberCardProps {
   member: MemberProfile;
@@ -37,7 +38,36 @@ export function MemberCard({
   onToggle,
   isSuperAdmin,
 }: MemberCardProps) {
-  
+  const [selectedBadges, setSelectedBadges] = useState<string[]>(() => {
+    if (!member.badges) return [];
+    try {
+      return JSON.parse(member.badges as string) as string[];
+    } catch {
+      return [];
+    }
+  });
+  const [savingBadges, setSavingBadges] = useState(false);
+
+  const toggleBadge = (badgeId: string) => {
+    setSelectedBadges((prev) =>
+      prev.includes(badgeId) ? prev.filter((id) => id !== badgeId) : [...prev, badgeId],
+    );
+  };
+
+  const saveBadges = async () => {
+    setSavingBadges(true);
+    try {
+      const { error } = await supabase.rpc("admin_set_profile_badges", {
+        _target_user_id: member.id,
+        _badges: selectedBadges,
+      });
+      if (error) throw error;
+    } catch (error) {
+      console.error("Failed to save badges:", error);
+    } finally {
+      setSavingBadges(false);
+    }
+  };
 
   const getRoleBadge = (role: string) => {
     const label = getRoleLabel(role);
@@ -149,6 +179,42 @@ export function MemberCard({
                         </div>
                       ))}
                     </div>
+                  </div>
+                )}
+
+                {/* Badges */}
+                {isSuperAdmin && (
+                  <div className="space-y-2">
+                    <p className="text-sm font-medium text-foreground">Badges</p>
+                    <div className="flex flex-wrap gap-2">
+                      {BADGES.map((badge) => {
+                        const Icon = badge.icon;
+                        const isSelected = selectedBadges.includes(badge.id);
+                        return (
+                          <button
+                            key={badge.id}
+                            onClick={() => toggleBadge(badge.id)}
+                            className={`flex items-center gap-2 px-3 py-1.5 rounded-full border transition-colors ${
+                              isSelected
+                                ? "bg-primary text-primary-foreground border-primary"
+                                : "bg-muted text-muted-foreground border-border hover:bg-muted/80"
+                            }`}
+                            title={badge.description}
+                          >
+                            <Icon className="h-4 w-4" />
+                            <span className="text-sm">{badge.id}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <Button
+                      onClick={saveBadges}
+                      disabled={savingBadges}
+                      size="sm"
+                      className="mt-2"
+                    >
+                      {savingBadges ? "Saving…" : "Save Badges"}
+                    </Button>
                   </div>
                 )}
               </>

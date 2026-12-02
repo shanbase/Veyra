@@ -159,6 +159,18 @@ export async function callRpc(userId, name, args = {}) {
     case 'set_friend_code_auto_accept': return setFriendCodeAutoAccept(userId, args._enabled);
     case 'revoke_friend_code': return revokeFriendCode(userId);
     case 'redeem_friend_code': return redeemFriendCode(userId, args._code);
+    case 'admin_set_profile_badges': {
+      if (!await adminCheck(userId)) throw new Error('Admin access required.');
+      const targetUserId = String(args._target_user_id || '');
+      const badges = Array.isArray(args._badges) ? args._badges : [];
+      if (!targetUserId) throw new Error('Target user is required.');
+      const [result] = await pool.execute(
+        'UPDATE profiles SET badges = ? WHERE id = ?',
+        [JSON.stringify(badges), targetUserId],
+      );
+      if (!result.affectedRows) throw new Error('Profile not found.');
+      return { badges };
+    }
     case 'get_user_sessions':
     case 'revoke_user_session':
       throw new Error('Session management is not available through the data RPC API.');

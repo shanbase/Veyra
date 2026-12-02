@@ -23,6 +23,7 @@ export interface MemberProfile {
   display_name: string | null;
   avatar_url: string | null;
   status: string | null;
+  badges: string | null;
   created_at: string;
 }
 

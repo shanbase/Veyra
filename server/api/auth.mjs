@@ -141,6 +141,11 @@ async function availableGoogleUsername(connection, email) {
   throw new Error('Could not generate a unique username for the Google account.');
 }
 
+async function foundingMemberBadgeValue(connection) {
+  const [rows] = await connection.execute('SELECT COUNT(*) AS total FROM profiles');
+  return Number(rows[0]?.total || 0) < 100 ? '["founding_member"]' : null;
+}
+
 async function createOrVerifyGoogleUser(profile) {
   const email = normalizeEmail(profile.email);
   const connection = await pool.getConnection();
@@ -161,11 +166,15 @@ async function createOrVerifyGoogleUser(profile) {
         userId = randomUUID();
         const username = await availableGoogleUsername(connection, email);
         const displayName = String(profile.name || email.split('@')[0]).trim().slice(0, 80);
+        const badges = await foundingMemberBadgeValue(connection);
         await connection.execute(
           'INSERT INTO auth_users (id, email, password_hash, email_verified_at) VALUES (?, ?, ?, UTC_TIMESTAMP(3))',
           [userId, email, await passwordHash(randomToken())],
         );
-        await connection.execute('INSERT INTO profiles (id, username, display_name, username_set) VALUES (?, ?, ?, TRUE)', [userId, username, displayName]);
+        await connection.execute(
+          'INSERT INTO profiles (id, username, display_name, username_set, badges) VALUES (?, ?, ?, TRUE, ?)',
+          [userId, username, displayName, badges],
+        );
         await connection.execute("INSERT INTO user_roles (id, user_id, role) VALUES (?, ?, 'user')", [randomUUID(), userId]);
       }
       await connection.execute(
@@ -178,8 +187,12 @@ async function createOrVerifyGoogleUser(profile) {
     if (!profiles.length) {
       const username = await availableGoogleUsername(connection, email);
       const displayName = String(profile.name || email.split('@')[0]).trim().slice(0, 80);
+      const badges = await foundingMemberBadgeValue(connection);
       try {
-        await connection.execute('INSERT INTO profiles (id, username, display_name, username_set) VALUES (?, ?, ?, TRUE)', [userId, username, displayName]);
+        await connection.execute(
+          'INSERT INTO profiles (id, username, display_name, username_set, badges) VALUES (?, ?, ?, TRUE, ?)',
+          [userId, username, displayName, badges],
+        );
       } catch (error) {
         // A concurrent first-login for the same account can win the profile
         // insert; only swallow genuine duplicate-key races.
@@ -410,7 +423,11 @@ export function registerAuthRoutes(app) {
     try {
       await connection.beginTransaction();
       await connection.execute('INSERT INTO auth_users (id, email, password_hash) VALUES (?, ?, ?)', [userId, email, await passwordHash(password)]);
-      await connection.execute('INSERT INTO profiles (id, username, display_name, username_set) VALUES (?, ?, ?, TRUE)', [userId, username, displayName]);
+      const badges = await foundingMemberBadgeValue(connection);
+      await connection.execute(
+        'INSERT INTO profiles (id, username, display_name, username_set, badges) VALUES (?, ?, ?, TRUE, ?)',
+        [userId, username, displayName, badges],
+      );
       await connection.execute("INSERT INTO user_roles (id, user_id, role) VALUES (?, ?, 'user')", [randomUUID(), userId]);
       await connection.commit();
     } catch (error) {

@@ -76,6 +76,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   custom_status_emoji VARCHAR(32) NULL,
   custom_status_set_at DATETIME(3) NULL,
   custom_status_expires_at DATETIME(3) NULL,
+  badges JSON NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -418,3 +419,14 @@ CREATE TABLE IF NOT EXISTS gif_favorites (
   PRIMARY KEY (user_id, gif_id),
   CONSTRAINT fk_gif_favorites_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Backfill founding_member badge for the first ~100 profiles by created_at.
+-- Idempotent: only updates profiles that don't already have badges set.
+UPDATE profiles
+SET badges = JSON_ARRAY('founding_member')
+WHERE badges IS NULL
+  AND id IN (
+    SELECT id FROM (
+      SELECT id FROM profiles ORDER BY created_at ASC LIMIT 100
+    ) AS sub
+  );

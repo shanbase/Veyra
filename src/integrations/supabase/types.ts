@@ -694,6 +694,7 @@ export type Database = {
           allow_friend_requests: boolean
           announcements_last_read_at: string
           avatar_url: string | null
+          badges: Json | null
           banner_gradient: string | null
           banner_media_duration_ms: number | null
           banner_media_kind: string
@@ -723,6 +724,7 @@ export type Database = {
           allow_friend_requests?: boolean
           announcements_last_read_at?: string
           avatar_url?: string | null
+          badges?: Json | null
           banner_gradient?: string | null
           banner_media_duration_ms?: number | null
           banner_media_kind?: string
@@ -752,6 +754,7 @@ export type Database = {
           allow_friend_requests?: boolean
           announcements_last_read_at?: string
           avatar_url?: string | null
+          badges?: Json | null
           banner_gradient?: string | null
           banner_media_duration_ms?: number | null
           banner_media_kind?: string
@@ -809,6 +812,10 @@ export type Database = {
       add_group_members: {
         Args: { _conv: string; _user_ids: string[] }
         Returns: undefined
+      }
+      admin_set_profile_badges: {
+        Args: { _target_user_id: string; _badges: string[] }
+        Returns: { badges: string[] }
       }
       create_group_chat: {
         Args: { _member_ids: string[]; _name: string }
