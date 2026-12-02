@@ -18,9 +18,10 @@ export function BadgeBar({ badges, className, maxVisible = 6 }: BadgeBarProps) {
 
   return (
     <div className={cn("flex items-center gap-1.5", className)}>
-      {visibleBadges.map((badge) => {
+      {visibleBadges.map((badge, index) => {
         const Icon = badge.icon;
         const isHovered = hoveredBadge === badge.id;
+        const isNearEnd = index >= visibleBadges.length - 2;
         return (
           <div key={badge.id} className="relative">
             <button
@@ -39,10 +40,20 @@ export function BadgeBar({ badges, className, maxVisible = 6 }: BadgeBarProps) {
               <Icon className="h-5 w-5" />
             </button>
             {isHovered && (
-              <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 pointer-events-none">
+              <div
+                className={cn(
+                  "absolute bottom-full mb-2 z-50 pointer-events-none",
+                  isNearEnd ? "right-0" : "left-1/2 -translate-x-1/2",
+                )}
+              >
                 <div className="bg-popover text-popover-foreground text-xs font-medium px-2.5 py-1.5 rounded-md shadow-md border whitespace-nowrap">
                   {badge.description}
-                  <div className="absolute top-full left-1/2 -translate-x-1/2 border-4 border-transparent border-t-popover" />
+                  <div
+                    className={cn(
+                      "absolute top-full border-4 border-transparent border-t-popover",
+                      isNearEnd ? "right-2" : "left-1/2 -translate-x-1/2",
+                    )}
+                  />
                 </div>
               </div>
             )}
