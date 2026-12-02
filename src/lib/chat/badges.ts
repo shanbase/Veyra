@@ -1,6 +1,14 @@
-import { Sparkles, Heart, Shield, Bug, Star, BadgeCheck, Gem } from "lucide-react";
+import type { ComponentType, SVGProps } from "react";
+import {
+  FoundingMemberIcon,
+  EarlySupporterIcon,
+  CommunityHelperIcon,
+  BugHunterIcon,
+  TopContributorIcon,
+  VerifiedCreatorIcon,
+} from "@/components/profile/BadgeIcons";
 
-export type BadgeIcon = typeof Sparkles;
+export type BadgeIcon = ComponentType<SVGProps<SVGSVGElement>>;
 
 export interface BadgeDef {
   id: string;
@@ -14,40 +22,40 @@ export interface BadgeDef {
 export const BADGES: BadgeDef[] = [
   {
     id: "founding_member",
-    icon: Gem,
-    description: "Founding Member — one of the first 100 users to join Veyra",
+    icon: FoundingMemberIcon,
+    description: "Founding Member",
     className: "text-amber-500",
     auto: true,
   },
   {
     id: "early_supporter",
-    icon: Star,
-    description: "Early Supporter — signed up before December 1, 2026",
+    icon: EarlySupporterIcon,
+    description: "Early Supporter",
     className: "text-sky-500",
     auto: true,
   },
   {
     id: "community_helper",
-    icon: Heart,
-    description: "Community Helper — helps others in the community",
+    icon: CommunityHelperIcon,
+    description: "Community Helper",
     className: "text-rose-500",
   },
   {
     id: "bug_hunter",
-    icon: Bug,
-    description: "Bug Hunter — reports and helps fix bugs",
+    icon: BugHunterIcon,
+    description: "Bug Hunter",
     className: "text-orange-500",
   },
   {
     id: "top_contributor",
-    icon: Sparkles,
-    description: "Top Contributor — consistently contributes to the app",
+    icon: TopContributorIcon,
+    description: "Top Contributor",
     className: "text-violet-500",
   },
   {
     id: "verified_creator",
-    icon: BadgeCheck,
-    description: "Verified Creator — official content creator",
+    icon: VerifiedCreatorIcon,
+    description: "Verified Creator",
     className: "text-emerald-500",
   },
 ];

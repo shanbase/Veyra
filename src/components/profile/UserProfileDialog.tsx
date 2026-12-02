@@ -26,7 +26,7 @@ import type { Json } from "@/integrations/supabase/types";
 import { ProfileSongDisc } from "@/components/profile/ProfileSongDisc";
 import { ProfileDialogSkeleton } from "@/components/Skeletons";
 import { resolveProfileBadges } from "@/lib/chat/badges";
-import { cn } from "@/lib/utils";
+import { BadgeBar } from "@/components/profile/BadgeBar";
 
 interface UserProfileDialogProps {
   userId: string | null;
@@ -759,20 +759,11 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
               </p>
             )}
             {profile && !loading && (
-              <div className="flex items-center gap-1.5 mt-2">
-                {resolveProfileBadges(profile.badges, profile.created_at).map((badge) => {
-                  const Icon = badge.icon;
-                  return (
-                    <span
-                      key={badge.id}
-                      className={cn("inline-flex items-center justify-center", badge.className)}
-                      title={badge.description}
-                    >
-                      <Icon className="h-4 w-4" />
-                    </span>
-                  );
-                })}
-              </div>
+              <BadgeBar
+                badges={resolveProfileBadges(profile.badges, profile.created_at)}
+                className="mt-2"
+                maxVisible={8}
+              />
             )}
           </div>
 
