@@ -13,11 +13,6 @@ export function BadgeBar({ badges, className, maxVisible = 6 }: BadgeBarProps) {
   const [hoveredBadge, setHoveredBadge] = useState<{ badge: BadgeDef; rect: DOMRect } | null>(null);
   const buttonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
-  if (badges.length === 0) return null;
-
-  const visibleBadges = badges.slice(0, maxVisible);
-  const remainingCount = badges.length - maxVisible;
-
   const getTooltipPosition = (rect: DOMRect) => {
     const tooltipWidth = 200;
     const viewportWidth = window.innerWidth;
@@ -59,6 +54,11 @@ export function BadgeBar({ badges, className, maxVisible = 6 }: BadgeBarProps) {
       window.removeEventListener("resize", handleResize);
     };
   }, [hoveredBadge]);
+
+  if (badges.length === 0) return null;
+
+  const visibleBadges = badges.slice(0, maxVisible);
+  const remainingCount = badges.length - maxVisible;
 
   return (
     <div className={cn("flex items-center gap-1.5", className)}>

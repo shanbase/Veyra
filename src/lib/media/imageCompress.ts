@@ -1,6 +1,7 @@
 // Client-side image compression for chat uploads.
 // Goal: never upload raw multi-MB originals. Re-encode to WebP (with AVIF
 // attempt where supported) and downscale oversized images.
+// Uses Web Worker when available for non-blocking compression.
 
 const MAX_DIMENSION = 1920; // px on the longest edge
 const TARGET_QUALITY = 0.82;
@@ -79,7 +80,51 @@ function canvasToBlob(
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
-export async function compressImageForUpload(file: File): Promise<File> {
+// Web Worker compression (off main thread)
+let compressionWorker: Worker | null = null;
+let workerId = 0;
+const workerCallbacks = new Map<number, { resolve: (result: { file: File; compressed: boolean }) => void; reject: (error: Error) => void }>();
+
+function getWorker(): Worker | null {
+  if (typeof Worker === "undefined") return null;
+  if (!compressionWorker) {
+    try {
+      compressionWorker = new Worker(new URL("./imageCompress.worker.ts", import.meta.url), { type: "module" });
+      compressionWorker.onmessage = (e) => {
+        const { id, file, compressed } = e.data;
+        const callback = workerCallbacks.get(id);
+        if (callback) {
+          workerCallbacks.delete(id);
+          callback.resolve({ file, compressed });
+        }
+      };
+      compressionWorker.onerror = (error) => {
+        console.error("Compression worker error:", error);
+        // Reject all pending callbacks
+        workerCallbacks.forEach((cb) => cb.reject(new Error("Worker error")));
+        workerCallbacks.clear();
+      };
+    } catch (error) {
+      console.error("Failed to create compression worker:", error);
+      return null;
+    }
+  }
+  return compressionWorker;
+}
+
+async function compressWithWorker(file: File): Promise<{ file: File; compressed: boolean }> {
+  const worker = getWorker();
+  if (!worker) throw new Error("Worker not available");
+
+  return new Promise((resolve, reject) => {
+    const id = ++workerId;
+    workerCallbacks.set(id, { resolve, reject });
+    worker.postMessage({ file, id });
+  });
+}
+
+// Fallback: main thread compression
+async function compressOnMainThread(file: File): Promise<File> {
   if (!file.type.startsWith("image/")) return file;
   if (SKIP_MIME.has(file.type)) return file;
   if (file.size < SKIP_COMPRESS_UNDER_BYTES) return file;
@@ -98,8 +143,6 @@ export async function compressImageForUpload(file: File): Promise<File> {
       if (!ctx) return file;
       bmp.draw(ctx, w, h);
 
-      // Try AVIF first when the browser can actually encode it AND the file is
-      // large enough to justify the slow encode; then WebP.
       const candidates: Array<{ type: string; ext: string }> = [];
       if (file.size >= AVIF_MIN_BYTES && (await supportsAvifEncode())) {
         candidates.push({ type: "image/avif", ext: "avif" });
@@ -113,7 +156,6 @@ export async function compressImageForUpload(file: File): Promise<File> {
           if (!best || blob.size < best.blob.size) {
             best = { blob, ext: c.ext };
           }
-          // AVIF is the smallest target; stop after first success.
           if (c.type === "image/avif") break;
         }
       }
@@ -132,4 +174,26 @@ export async function compressImageForUpload(file: File): Promise<File> {
   } catch {
     return file;
   }
+}
+
+// Main export: uses worker if available, falls back to main thread
+export async function compressImageForUpload(file: File): Promise<File> {
+  // Skip non-images and small files quickly
+  if (!file.type.startsWith("image/")) return file;
+  if (SKIP_MIME.has(file.type)) return file;
+  if (file.size < SKIP_COMPRESS_UNDER_BYTES) return file;
+
+  // Try worker first
+  try {
+    const result = await compressWithWorker(file);
+    return result.file;
+  } catch {
+    // Fallback to main thread
+    return compressOnMainThread(file);
+  }
+}
+
+// Pre-compression: start compression in background when file is selected
+export function preCompressImage(file: File): Promise<File> {
+  return compressImageForUpload(file);
 }

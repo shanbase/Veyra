@@ -47,7 +47,7 @@ import {
 } from "lucide-react";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/media/mediaUrl";
-import { compressImageForUpload } from "@/lib/media/imageCompress";
+import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
 import { MessageListSkeleton } from "@/components/Skeletons";
 import { parseServerDate, serverDateMs } from "@/lib/chat/dates";
@@ -232,6 +232,8 @@ interface MediaPreview {
   file?: File;
   /** Resolves to the File to upload — lets previews render before the asset finishes downloading. */
   pendingFile?: Promise<File>;
+  /** Pre-compressed file (if compression completed during selection). */
+  compressedFile?: File;
   url: string;
   type: AttachmentKind;
 }
@@ -1450,10 +1452,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
           // Resolve lazily-downloaded attachments (GIFs) before compress/upload.
           const sourceFile = preview.pendingFile ? await preview.pendingFile : preview.file;
           if (!sourceFile) throw new Error("Attachment failed to load.");
-          // Compress images to WebP/AVIF before upload to slash egress.
+          // Use pre-compressed file if available, otherwise compress now
           const fileToUpload =
             preview.type === "image"
-              ? await compressImageForUpload(sourceFile)
+              ? (preview.compressedFile || await compressImageForUpload(sourceFile))
               : sourceFile;
 
           const fileExt =
@@ -1623,11 +1625,24 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         });
         continue;
       }
-      validFiles.push({
+      const preview: MediaPreview = {
         file,
         url: URL.createObjectURL(file),
         type: kind,
-      });
+      };
+      // Start pre-compression for images in background
+      if (kind === "image") {
+        preCompressImage(file).then((compressedFile) => {
+          if (compressedFile !== file) {
+            setMediaPreviews((prev) => prev.map((p) =>
+              p.file === file ? { ...p, compressedFile } : p
+            ));
+          }
+        }).catch(() => {
+          // Pre-compression failed, will compress at send time
+        });
+      }
+      validFiles.push(preview);
     }
     if (validFiles.length === 0) return;
     setMediaPreviews((prev) => {
