@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, lazy, Suspense, memo } from "react";
+import { useState, useRef, useEffect, memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { apiFetch, isNativeVeyraApp } from "@/lib/api/nativeSession";
@@ -10,6 +10,8 @@ import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2 } from "lucide-react";
+import PasswordSettings from "@/components/settings/PasswordSettings";
+import PrivacySettings from "@/components/settings/PrivacySettings";
 import { ProfileDetailsEditor } from "@/components/settings/ProfileDetailsEditor";
 import { FriendCodeCard } from "@/components/settings/FriendCodeCard";
 import { AvatarCard } from "@/components/settings/AvatarCard";
@@ -20,6 +22,7 @@ import { GradientCard, type ProfileGradient } from "@/components/settings/Gradie
 import { AppearanceCard } from "@/components/settings/AppearanceCard";
 import { SessionCard } from "@/components/settings/SessionCard";
 import { SettingsCardSkeleton } from "@/components/Skeletons";
+import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -30,11 +33,6 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-
-// Lazy load heavy components
-const AvatarCropDialog = lazy(() => import("@/components/settings/AvatarCropDialog"));
-const PasswordSettingsLazy = lazy(() => import("@/components/settings/PasswordSettings"));
-const PrivacySettingsLazy = lazy(() => import("@/components/settings/PrivacySettings"));
 
 
 const PRONOUNS_MAX = 30;
@@ -695,15 +693,13 @@ const SettingsComponent = memo(function Settings() {
       </div>
 
       {cropFile && (
-        <Suspense fallback={null}>
-          <AvatarCropDialog
-            open={!!cropFile}
-            file={cropFile}
-            onCancel={() => setCropFile(null)}
-            onCropped={handleCroppedUpload}
-            title="Crop your profile picture"
-          />
-        </Suspense>
+        <AvatarCropDialog
+          open={!!cropFile}
+          file={cropFile}
+          onCancel={() => setCropFile(null)}
+          onCropped={handleCroppedUpload}
+          title="Crop your profile picture"
+        />
       )}
 
       <AlertDialog open={!!bannerVideo} onOpenChange={(open) => { if (!open) setBannerVideo(null); }}>
@@ -724,18 +720,16 @@ const SettingsComponent = memo(function Settings() {
       </AlertDialog>
 
       {cropBannerFile && (
-        <Suspense fallback={null}>
-          <AvatarCropDialog
-            open={!!cropBannerFile}
-            file={cropBannerFile}
-            onCancel={() => setCropBannerFile(null)}
-            onCropped={handleCroppedBannerUpload}
-            aspect={BANNER_ASPECT}
-            shape="rect"
-            title="Crop your banner"
-            outputWidth={1500}
-          />
-        </Suspense>
+        <AvatarCropDialog
+          open={!!cropBannerFile}
+          file={cropBannerFile}
+          onCancel={() => setCropBannerFile(null)}
+          onCropped={handleCroppedBannerUpload}
+          aspect={BANNER_ASPECT}
+          shape="rect"
+          title="Crop your banner"
+          outputWidth={1500}
+        />
       )}
 
     </div>
