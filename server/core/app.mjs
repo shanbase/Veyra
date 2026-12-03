@@ -7,6 +7,7 @@ import { callRpc } from '../api/rpc.mjs';
 import { sendTestNotification, deliverPushNotification } from '../services/notifications.mjs';
 import { purgeExpiredAttachments, cleanupExpiredAuthArtifacts } from '../maintenance/maintenance.mjs';
 import { authenticateRequest, registerAuthRoutes } from '../api/auth.mjs';
+import { requestSessionToken, hashToken } from '../api/auth/shared.mjs';
 import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbConversationTopic, publishMariaDbChanges } from '../realtime/realtime.mjs';
 import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
 import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from '../services/redis.mjs';
@@ -161,6 +162,36 @@ export function createApp() {
   app.get('/api/health', async (_req, res) => {
     try { await pool.query('SELECT 1'); res.json({ ok: true, database: 'connected' }); }
     catch { res.status(503).json({ ok: false, database: 'unavailable' }); }
+  });
+  // Visit beacon: the SPA shell is served as static files, so page loads never
+  // reach this function — the client pings here once per session instead.
+  // Always answers 204 (even on failure) since logging must never break the app.
+  app.get('/api/visit', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`visit:${req.ip}`, 60, 60_000);
+      if (limited && !limited.allowed) return res.status(429).end();
+      // Attribute the visit when the browser carries a session token; anonymous
+      // visitors still log by IP/UA.
+      let userId = null;
+      const token = requestSessionToken(req);
+      if (token) {
+        const [rows] = await pool.execute(
+          'SELECT u.id FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP(3) LIMIT 1',
+          [hashToken(token)],
+        );
+        userId = rows[0]?.id ?? null;
+      }
+      console.log(JSON.stringify({
+        event: 'site_visit',
+        userId,
+        ip: req.ip,
+        country: req.headers['x-vercel-ip-country'] || null,
+        path: String(req.query.path || '/').slice(0, 200),
+        referrer: String(req.headers.referer || req.headers.referrer || '').slice(0, 300),
+        userAgent: String(req.headers['user-agent'] || '').slice(0, 200),
+      }));
+    } catch { /* logging is best-effort */ }
+    res.status(204).end();
   });
   // Public release-metadata proxy. Clients (Android WebView, desktop, web)
   // cannot always fetch GitHub release downloads directly — redirects to asset
