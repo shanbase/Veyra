@@ -4,6 +4,25 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.2.10 HF (native 1.2.11)
+
+Hotfix release that moves the native apps' primary host from Altare to Vercel and repairs the in-app update channel.
+
+### Native apps
+
+- **Vercel is now the primary host** for the Windows desktop and Android shells (`veyra-pink-mu.vercel.app`); `veyra.go.altare.global` remains as the automatic failover origin. Altare app hosting is degraded, so new installs and shells now land on Vercel directly instead of eating a failed-load retry first.
+- Internal version is `1.2.11` (the `HF` suffix can't be expressed in semver, and the update checkers compare numeric components only) — this bumps `minAppVersion` so existing 1.2.10 installs are prompted to update.
+
+### Update channel fix
+
+- **Release artifacts moved to a public repo.** `shanbase/Veyra` is private, so `releases/latest/download/latest.json` and asset URLs 404'd for the unauthenticated server-side fetch — `/api/app-version` returned `no_release` and in-app updates could not work at all. Artifacts now publish to `shanbase/veyra-releases` (public, binaries only), and `/api/app-version` falls back to it when the canonical repo URL fails.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.2.10_HF.exe` (shell reports 1.2.11)
+- Android: unchanged — no new APK in this hotfix (keystore/signing pending); the Capacitor config and failover plugin are already switched for the next build.
+- Update metadata: `latest.json`
+
 ## Veyra 1.2.10
 
 Calls get dramatically better audio and Messenger-style history, plus the biggest infrastructure upgrade yet: geographically distributed read replicas serving Vercel traffic.

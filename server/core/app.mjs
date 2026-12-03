@@ -198,8 +198,15 @@ export function createApp() {
   // hosts break CORS — so the API fetches latest.json server-side and caches it.
   // Configurable so forks/renames don't need a code change; falls back to the
   // canonical repo's latest.json.
+  // Release artifacts live in a dedicated PUBLIC repo — this one is private,
+  // so its release download URLs 404 for unauthenticated clients. Try the
+  // configured/canonical URL first, then the public releases mirror.
   const RELEASE_METADATA_URL = process.env.RELEASE_METADATA_URL
-    || `https://github.com/${process.env.GITHUB_REPOSITORY || 'ShanLim655/Veyra'}/releases/latest/download/latest.json`;
+    || `https://github.com/${process.env.GITHUB_REPOSITORY || 'shanbase/Veyra'}/releases/latest/download/latest.json`;
+  const RELEASE_METADATA_URLS = [...new Set([
+    RELEASE_METADATA_URL,
+    'https://github.com/shanbase/veyra-releases/releases/latest/download/latest.json',
+  ])];
   let releaseCache = { at: 0, body: null };
   app.get('/api/maintenance', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
@@ -232,17 +239,27 @@ export function createApp() {
       if (releaseCache.body && Date.now() - releaseCache.at < 5 * 60_000) {
         return res.json(releaseCache.body);
       }
-      const response = await fetch(RELEASE_METADATA_URL, {
-        signal: AbortSignal.timeout(6000),
-        headers: { accept: 'application/json' },
-      });
-      if (!response.ok) {
+      let body = null;
+      for (const url of RELEASE_METADATA_URLS) {
+        try {
+          const response = await fetch(url, {
+            signal: AbortSignal.timeout(6000),
+            headers: { accept: 'application/json' },
+          });
+          if (response.ok) {
+            body = await response.json();
+            break;
+          }
+        } catch {
+          // Try the next metadata source.
+        }
+      }
+      if (!body) {
         // Keep serving a stale copy rather than flapping between "no release"
         // and an error when GitHub hiccups.
         if (releaseCache.body) return res.json(releaseCache.body);
         return res.status(404).json({ error: 'no_release' });
       }
-      const body = await response.json();
       releaseCache = { at: Date.now(), body };
       res.json(body);
     } catch {
