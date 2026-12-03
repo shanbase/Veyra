@@ -1,4 +1,4 @@
-import { useState, useEffect, memo } from "react";
+import { useState, useEffect } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -91,7 +91,7 @@ interface TopUserRow {
   message_count: number;
 }
 
-export const AdminUtilities = memo(function AdminUtilities() {
+export const AdminUtilities = function AdminUtilities() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [dailyStats, setDailyStats] = useState<DailyStats[]>([]);
   const [topUsers, setTopUsers] = useState<TopUser[]>([]);
@@ -650,4 +650,4 @@ export const AdminUtilities = memo(function AdminUtilities() {
       </Tabs>
     </div>
   );
-});
+};

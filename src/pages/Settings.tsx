@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, memo } from "react";
+import { useState, useRef, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { apiFetch, isNativeVeyraApp } from "@/lib/api/nativeSession";
@@ -101,7 +101,7 @@ const formatRemaining = (ms: number) => {
   return m > 0 ? `${m}m ${r}s` : `${r}s`;
 };
 
-const SettingsComponent = memo(function Settings() {
+const SettingsComponent = function Settings() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -734,6 +734,6 @@ const SettingsComponent = memo(function Settings() {
 
     </div>
   );
-});
+};
 
 export default SettingsComponent;

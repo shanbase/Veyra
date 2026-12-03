@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, memo } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/useUserRole";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,7 +37,7 @@ export interface MemberStats {
 type SortField = "username" | "created_at" | "messages";
 type SortOrder = "asc" | "desc";
 
-export const MembersList = memo(function MembersList() {
+export const MembersList = function MembersList() {
   const { isSuperAdmin } = useUserRole();
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -383,4 +383,4 @@ export const MembersList = memo(function MembersList() {
       </CardContent>
     </Card>
   );
-});
+};
