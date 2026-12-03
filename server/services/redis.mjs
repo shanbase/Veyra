@@ -109,7 +109,7 @@ export async function cachedRead(userId, table, payload, operation) {
     const value = await operation();
     const serialized = JSON.stringify(value);
     if (Buffer.byteLength(serialized) <= 256 * 1024) {
-      try { await redis.set(valueKey, serialized, { EX: 2 }); }
+      try { await redis.set(valueKey, serialized, { EX: 5 }); }
       catch (error) {
         console.warn('Redis cache write failed; returning MariaDB result:', error.message);
         redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);

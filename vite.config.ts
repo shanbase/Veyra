@@ -28,10 +28,26 @@ export default defineConfig(({ mode }) => ({
     rollupOptions: {
       output: {
         manualChunks: {
-          // Stable vendor bundle: changes rarely, so repeat visits get a
-          // long-cache hit instead of re-downloading React on every deploy.
+          // Stable vendor bundles: change rarely, so repeat visits get
+          // long-cache hits instead of re-downloading on every deploy.
           "react-vendor": ["react", "react-dom", "react-router-dom"],
           "query-vendor": ["@tanstack/react-query"],
+          "radix-vendor": [
+            "@radix-ui/react-avatar",
+            "@radix-ui/react-dialog",
+            "@radix-ui/react-dropdown-menu",
+            "@radix-ui/react-label",
+            "@radix-ui/react-popover",
+            "@radix-ui/react-scroll-area",
+            "@radix-ui/react-select",
+            "@radix-ui/react-separator",
+            "@radix-ui/react-slot",
+            "@radix-ui/react-tabs",
+            "@radix-ui/react-tooltip",
+          ],
+          "recharts-vendor": ["recharts"],
+          "emoji-vendor": ["emoji-picker-react"],
+          "date-vendor": ["date-fns"],
         },
       },
     },
