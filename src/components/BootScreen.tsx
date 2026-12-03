@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { cn } from "@/lib/utils";
 
 // Minimal splash shown while critical assets (fonts, first paint) initialize.
 // Keeps a minimum visible time so it never flashes for fast loads.
@@ -49,10 +48,12 @@ export function BootGate({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  // Children render immediately and paint under the opaque overlay, so real
+  // content counts toward FCP/LCP instead of waiting on font readiness.
   return (
     <>
       {!ready && <BootScreen />}
-      <div className={cn(ready ? "contents" : "hidden")}>{children}</div>
+      {children}
     </>
   );
 }

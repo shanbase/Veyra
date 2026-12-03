@@ -34,6 +34,12 @@ function loadCurrentUser(force = false) {
   return currentUserRequest;
 }
 
+// Kick off the session check during initial script evaluation so it overlaps
+// with route-chunk downloads instead of serializing after first render.
+export function preloadAuth() {
+  void loadCurrentUser();
+}
+
 export function useAuth() {
   const [user, setUser] = useState<VeyraUser | null>(currentUser ?? null);
   const [loading, setLoading] = useState(currentUser === undefined);

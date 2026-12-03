@@ -9,6 +9,10 @@ import "./index.css";
 import { initializeNativePairCallbacks } from "@/lib/api/nativePairing";
 
 void initializeNativePairCallbacks();
+// Warm the session check without pulling the auth/supabase stack into the
+// entry chunk — the dynamic import starts downloading immediately and the
+// /api/auth/me request fires as soon as it resolves, overlapping route chunks.
+void import("@/hooks/useAuth").then((m) => m.preloadAuth());
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

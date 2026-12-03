@@ -46,10 +46,28 @@ export function encodeFile(meta: FileMeta): string {
   return `file:${b64urlEncode(JSON.stringify(meta))}`;
 }
 
+// Stored media URLs are attacker-controlled (any user can write image_url).
+// Only web-safe schemes may reach href/src attributes — javascript:/data:/
+// file:/vbscript: would execute or exfiltrate in the app origin.
+export function isSafeMediaUrl(url: unknown): url is string {
+  if (typeof url !== "string" || !url) return false;
+  try {
+    const protocol = new URL(url, "https://invalid.local").protocol;
+    return protocol === "https:" || protocol === "http:" || protocol === "blob:";
+  } catch {
+    return false;
+  }
+}
+
+function sanitizeMetaUrl<T extends { url: string }>(meta: T | null): T | null {
+  if (!meta || !isSafeMediaUrl(meta.url)) return null;
+  return meta;
+}
+
 export function decodeFile(item: string): FileMeta | null {
   if (!item.startsWith("file:")) return null;
   try {
-    return JSON.parse(b64urlDecode(item.slice(5))) as FileMeta;
+    return sanitizeMetaUrl(JSON.parse(b64urlDecode(item.slice(5))) as FileMeta);
   } catch {
     return null;
   }
@@ -62,7 +80,7 @@ export function encodeMusic(meta: MusicMeta): string {
 export function decodeMusic(item: string): MusicMeta | null {
   if (!item.startsWith("music:")) return null;
   try {
-    return JSON.parse(b64urlDecode(item.slice(6))) as MusicMeta;
+    return sanitizeMetaUrl(JSON.parse(b64urlDecode(item.slice(6))) as MusicMeta);
   } catch {
     return null;
   }
@@ -104,6 +122,7 @@ export async function signChatUrl(
   url: string,
   expiresIn: number = DEFAULT_EXPIRES_IN_SECONDS
 ): Promise<string> {
+  if (!isSafeMediaUrl(url)) return "";
   const parsed = parseStorageUrl(url) || parseU3StorageUrl(url);
   if (!parsed) return url;
   const cached = signedUrlCache.get(url);

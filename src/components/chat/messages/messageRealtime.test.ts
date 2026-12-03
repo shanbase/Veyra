@@ -14,7 +14,7 @@ import {
   type MessageRealtimeDeps,
   type ReactionRealtimeDeps,
 } from "./messageRealtime";
-import type { Message, Reaction } from "../ChatView";
+import type { Message, Reaction } from "./types";
 
 const mockedSign = vi.mocked(signMessageMedia);
 

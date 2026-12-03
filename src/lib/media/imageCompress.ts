@@ -112,13 +112,23 @@ function getWorker(): Worker | null {
   return compressionWorker;
 }
 
+const WORKER_JOB_TIMEOUT_MS = 30_000;
+
 async function compressWithWorker(file: File): Promise<{ file: File; compressed: boolean }> {
   const worker = getWorker();
   if (!worker) throw new Error("Worker not available");
 
   return new Promise((resolve, reject) => {
     const id = ++workerId;
-    workerCallbacks.set(id, { resolve, reject });
+    // A stalled decode/canvas job must not hang the send forever — time out
+    // and let the caller fall back to main-thread compression.
+    const timer = setTimeout(() => {
+      if (workerCallbacks.delete(id)) reject(new Error("Compression timed out"));
+    }, WORKER_JOB_TIMEOUT_MS);
+    workerCallbacks.set(id, {
+      resolve: (result) => { clearTimeout(timer); resolve(result); },
+      reject: (error) => { clearTimeout(timer); reject(error); },
+    });
     worker.postMessage({ file, id });
   });
 }

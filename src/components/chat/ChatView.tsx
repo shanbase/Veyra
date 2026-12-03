@@ -9,7 +9,6 @@ import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   AlertDialog,
@@ -22,14 +21,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import {
-  Dialog,
-  DialogContent,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -37,15 +28,16 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { VoiceMessagePlayer } from "@/components/chat/messages/VoiceMessagePlayer";
 import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
-import { Textarea } from "@/components/ui/textarea";
 import { AutoResizeTextarea } from "./composer/AutoResizeTextarea";
-import { VoiceRecordingIndicator } from "@/components/chat/composer/VoiceRecordingIndicator";
+import { ChatComposer } from "./composer/ChatComposer";
+import { ChatHeader } from "./ChatHeader";
+import { MediaLightboxes } from "./MediaLightboxes";
+import { MobileActionSheet } from "./MobileActionSheet";
 import {
-  Send, Check, CheckCheck, Clock, MoreHorizontal, Pencil, X,
-  Trash2, Smile, ArrowLeft, ImagePlus, ArrowDown, Reply,
-  ChevronLeft, ChevronRight, Play, Mic, Pin, Copy, Bell, BellOff, Forward, Hash, Flag
+  Check, CheckCheck, Clock, MoreHorizontal, X,
+  Smile, ArrowDown, Reply,
+  Play, Forward,
 } from "lucide-react";
-import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/media/mediaUrl";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
@@ -55,21 +47,15 @@ import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } fr
 import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
 import { ChatImage } from "@/components/chat/media/ChatImage";
 import { MessageMusicPlayer } from "@/components/chat/messages/MessageMusicPlayer";
-import { FileText, Music, Paperclip } from "lucide-react";
+import { Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
 import { SmilePlus } from "lucide-react";
-import { ChatSearch } from "@/components/chat/ChatSearch";
 import { messageMentionsMe } from "@/lib/chat/mentions";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
-import { MentionAutocomplete, type MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
-import { GifPicker } from "@/components/chat/composer/GifPicker";
+import type { MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
 import type { GifItem } from "@/lib/media/giphy";
 import { PollCard, PollResultCard } from "@/components/chat/PollCard";
-import { CreatePollDialog } from "@/components/chat/dialogs/CreatePollDialog";
-import { BarChart3, Users as UsersIcon, Settings as SettingsIcon } from "lucide-react";
-import { isStatusActive } from "@/lib/chat/customStatus";
-import { GroupAvatar } from "@/components/chat/GroupAvatar";
 import { GroupSettingsDialog } from "@/components/chat/dialogs/GroupSettingsDialog";
 import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messages/messageRealtime";
 import { fetchConversationMessages } from "./messages/messageFetch";
@@ -84,7 +70,10 @@ const EXPIRED_ATTACHMENT_IMG = "/expired-attachment.png";
 async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voice", path: string, file: Blob) {
   const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType: file.type || "application/octet-stream", size: file.size }) });
   const signed = await response.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
-  if (!response.ok || !signed.publicUrl) throw new Error(signed.error || "Could not prepare the media upload.");
+  if (!response.ok || !signed.publicUrl) {
+    console.error("Chat upload prep failed:", { status: response.status, signed });
+    throw new Error(signed.error || `Upload prep failed (${response.status})`);
+  }
   if (signed.mode === "u3") {
     // Altare U3: plain presigned PUT to S3 — no SDK needed.
     if (!signed.uploadUrl) throw new Error("Could not prepare the media upload.");
@@ -93,12 +82,19 @@ async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voi
       body: file,
       headers: { "Content-Type": file.type || "application/octet-stream" },
     });
-    if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
+    if (!put.ok) {
+      const errorText = await put.text().catch(() => "");
+      console.error("U3 upload failed:", { status: put.status, errorText });
+      throw new Error(`Upload failed (${put.status})`);
+    }
     return signed.publicUrl;
   }
   if (!signed.path || !signed.token) throw new Error("Could not prepare the media upload.");
   const { error } = await supabase.storage.from(bucket).uploadToSignedUrl(signed.path, signed.token, file, { contentType: file.type || "application/octet-stream", cacheControl: "31536000, immutable" });
-  if (error) throw error;
+  if (error) {
+    console.error("Supabase upload failed:", error);
+    throw error;
+  }
   return signed.publicUrl;
 }
 
@@ -176,75 +172,11 @@ function preloadChatMedia(imageUrlJson: string | null): Promise<void> {
   }
   return Promise.all(urls.map((url) => preloadOneMedia(String(url)))).then(() => undefined);
 }
-export interface Reaction {
-  id: string;
-  emoji: string;
-  user_id: string;
-  message_id: string;
-}
-
-export interface Message {
-  id: string;
-  content: string;
-  sender_id: string | null;
-  created_at: string;
-  read_at: string | null;
-  delivered_at?: string | null;
-  edited_at: string | null;
-  image_url: string | null;
-  reply_to_id: string | null;
-  is_pinned?: boolean;
-  is_forwarded?: boolean;
-  pinned_at?: string | null;
-  pinned_by?: string | null;
-  sender?: {
-    username: string;
-    display_name: string | null;
-    avatar_url: string | null;
-  };
-  reactions?: Reaction[];
-  replied_message?: {
-    id: string;
-    content: string;
-    sender_id: string | null;
-    sender?: {
-      username: string;
-      display_name: string | null;
-    };
-  };
-  _status?: "sending" | "sent" | "delivered" | "read";
-}
-
-interface Profile {
-  id: string;
-  username: string;
-  display_name: string | null;
-  avatar_url: string | null;
-  custom_status_text?: string | null;
-  custom_status_emoji?: string | null;
-  custom_status_expires_at?: string | null;
-}
-
-type AttachmentKind = 'image' | 'video' | 'music' | 'file';
-
-interface MediaPreview {
-  /** Present for local files; absent while `pendingFile` is still resolving (e.g. GIF download). */
-  file?: File;
-  /** Resolves to the File to upload — lets previews render before the asset finishes downloading. */
-  pendingFile?: Promise<File>;
-  /** Pre-compressed file (if compression completed during selection). */
-  compressedFile?: File;
-  url: string;
-  type: AttachmentKind;
-}
-
-function classifyFile(file: File): AttachmentKind {
-  if (file.type.startsWith('image/')) return 'image';
-  if (file.type.startsWith('video/')) return 'video';
-  if (file.type.startsWith('audio/')) return 'music';
-  return 'file';
-}
-
+// Re-exported for existing importers (messages/* helpers and tests).
+export type { Message, Reaction, Profile } from "./messages/types";
+import type { Message, Reaction, Profile } from "./messages/types";
+import type { MediaPreview } from "./composer/attachments";
+import { classifyFile } from "./composer/attachments";
 
 interface ChatViewProps {
   conversationId?: string | null;
@@ -253,8 +185,6 @@ interface ChatViewProps {
   channel?: "dm" | "global" | "announcements";
   isActive?: boolean;
 }
-
-const EMOJI_OPTIONS = ["👍", "❤️", "😂", "😮", "😢", "🔥"];
 
 // Spam brake: this many sends inside the window triggers the blocking notice.
 const SPAM_WINDOW_MS = 10_000;
@@ -428,8 +358,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     const mode = notifPrefs
       ? String(notifPrefs[`${notifyChannel}_mode`] || "off")
       : notifyChannel === "global" ? "off" : "every";
-    const mentioned = messageMentionsMe(String(incoming.content || ""), myUsername);
-    if (mode === "off" && !mentioned) return;
+    const mentioned = notifyChannel !== "dm" && messageMentionsMe(String(incoming.content || ""), myUsername);
+    // Mirrors notifyNewMessage: mode "off" skips everyone — mentions only
+    // upgrade digest to immediate, they never override an explicit opt-out.
+    if (mode === "off") return;
     if (mode === "digest" && !mentioned) {
       const cooldownMs = Number(notifPrefs?.digest_cooldown_minutes || 15) * 60_000;
       const last = desktopDigestRef.current[notifyChannel] || 0;
@@ -538,9 +470,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const [notifPrefs, setNotifPrefs] = useState<Record<string, unknown> | null>(null);
   const desktopDigestRef = useRef<Record<string, number>>({});
   const [dmMembers, setDmMembers] = useState<MentionCandidate[]>([]);
-  const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
-  const mentionKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressFiredRef = useRef(false);
   const dragCounterRef = useRef(0);
@@ -558,7 +487,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   // incoming messages then snap the view down. Scrolling up releases the
   // stick; returning to the bottom re-engages it.
   const stickToBottomRef = useRef(true);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const pendingOutgoingMessagesRef = useRef(new Map<string, {
     content: string;
     reply_to_id: string | null;
@@ -1573,7 +1501,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
   const handleGifSelect = (gif: GifItem) => {
     setGifPickerOpen(false);
-    setMentionState(null);
     if (!conversationId || !user || !canPost) return;
     // Appear-first: the optimistic message renders the remote GIF URL
     // immediately while the asset downloads + uploads in the background.
@@ -1630,72 +1557,55 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         url: URL.createObjectURL(file),
         type: kind,
       };
-      // Start pre-compression for images in background
-      if (kind === "image") {
-        preCompressImage(file).then((compressedFile) => {
-          if (compressedFile !== file) {
-            setMediaPreviews((prev) => prev.map((p) =>
-              p.file === file ? { ...p, compressedFile } : p
-            ));
-          }
-        }).catch(() => {
-          // Pre-compression failed, will compress at send time
-        });
-      }
       validFiles.push(preview);
     }
     if (validFiles.length === 0) return;
+    // Apply the attachment cap BEFORE starting compression so rejected files
+    // never occupy the worker queue.
+    const remaining = MAX_ATTACHMENTS_PER_MESSAGE - mediaPreviews.length;
+    if (remaining <= 0) {
+      for (const preview of validFiles) URL.revokeObjectURL(preview.url);
+      toast({
+        title: "Attachment limit reached",
+        description: `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`,
+        variant: "destructive",
+      });
+      return;
+    }
+    const accepted = validFiles.slice(0, remaining);
+    for (const preview of validFiles.slice(remaining)) URL.revokeObjectURL(preview.url);
+    if (accepted.length < validFiles.length) {
+      toast({
+        title: "Attachment limit reached",
+        description: `Only the first ${MAX_ATTACHMENTS_PER_MESSAGE} files were added.`,
+        variant: "destructive",
+      });
+    }
+    // Start pre-compression for accepted images in background
+    for (const preview of accepted) {
+      if (preview.type !== "image") continue;
+      const file = preview.file;
+      preCompressImage(file).then((compressedFile) => {
+        if (compressedFile !== file) {
+          setMediaPreviews((prev) => prev.map((p) =>
+            p.file === file ? { ...p, compressedFile } : p
+          ));
+        }
+      }).catch(() => {
+        // Pre-compression failed, will compress at send time
+      });
+    }
     setMediaPreviews((prev) => {
-      const remaining = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
-      if (remaining <= 0) {
-        for (const preview of validFiles) URL.revokeObjectURL(preview.url);
-        toast({
-          title: "Attachment limit reached",
-          description: `You can attach up to ${MAX_ATTACHMENTS_PER_MESSAGE} files per message.`,
-          variant: "destructive",
-        });
+      const room = MAX_ATTACHMENTS_PER_MESSAGE - prev.length;
+      if (room <= 0) {
+        for (const preview of accepted) URL.revokeObjectURL(preview.url);
         return prev;
       }
-      const accepted = validFiles.slice(0, remaining);
-      for (const preview of validFiles.slice(remaining)) URL.revokeObjectURL(preview.url);
-      if (accepted.length < validFiles.length) {
-        toast({
-          title: "Attachment limit reached",
-          description: `Only the first ${MAX_ATTACHMENTS_PER_MESSAGE} files were added.`,
-          variant: "destructive",
-        });
-      }
-      return [...prev, ...accepted];
+      const take = accepted.slice(0, room);
+      for (const preview of accepted.slice(room)) URL.revokeObjectURL(preview.url);
+      return [...prev, ...take];
     });
   };
-
-  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files || []).filter(
-      (f) => !((f.size === 0 && !f.type) || f.name.endsWith('/'))
-    );
-    if (files.length === 0) return;
-    addFilesToPreview(files);
-    if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
-  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
-    const files: File[] = [];
-    for (const item of Array.from(items)) {
-      if (item.kind === "file") {
-        const f = item.getAsFile();
-        if (f && !((f.size === 0 && !f.type) || f.name.endsWith('/'))) {
-          files.push(f);
-        }
-      }
-    }
-    if (files.length > 0) {
-      e.preventDefault();
-      addFilesToPreview(files);
-    }
-  };
-
 
   const removePreview = (index: number) => {
     setMediaPreviews((prev) => {
@@ -1952,34 +1862,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
   const isOtherUserTyping = otherUser && typingUsers.has(otherUser.id);
 
-  // Helper to render message content with clickable links
-  const renderMessageContent = (content: string, isOwn: boolean) => {
-    // URL regex pattern
-    const urlPattern = /(https?:\/\/[^\s<]+[^<.,:;"')\]\s])/g;
-    const parts = content.split(urlPattern);
-    return parts.map((part, index) => {
-      if (urlPattern.test(part)) {
-        // Reset the regex lastIndex
-        urlPattern.lastIndex = 0;
-        return (
-          <a
-            key={index}
-            href={part}
-            target="_blank"
-            rel="noopener noreferrer"
-            className={`underline underline-offset-2 hover:opacity-80 transition-opacity ${
-              isOwn ? 'text-primary-foreground' : 'text-primary'
-            }`}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {part}
-          </a>
-        );
-      }
-      return part;
-    });
-  };
-
   if (!conversationId) {
     return (
       <div className="flex-1 flex items-center justify-center bg-background">
@@ -2059,210 +1941,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
           </div>
         </div>
       )}
-      <div className="mx-2 mt-2 mb-0 p-2 sm:m-3 sm:mb-0 sm:p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex items-center gap-2 sm:gap-3 flex-shrink-0">
-        {isMobile && onBack && (
-          <Button variant="ghost" size="icon" onClick={onBack} className="h-8 w-8 -ml-1 flex-shrink-0">
-            <ArrowLeft className="h-5 w-5" />
-          </Button>
-        )}
-        {isDM && isGroupConv ? (
-          <button
-            type="button"
-            onClick={() => setGroupSettingsOpen(true)}
-            className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 text-left rounded-md -mx-1 px-1 py-1 hover:bg-muted/50 transition-colors"
-            title="Group settings"
-          >
-            <GroupAvatar
-              members={groupMembers.map((m) => ({
-                id: m.id,
-                username: m.username,
-                display_name: m.display_name,
-                avatar_url: m.avatar_url,
-              }))}
-              name={groupInfo.name}
-              size="md"
-            />
-            <div className="flex-1 min-w-0">
-              <p className="font-semibold truncate">
-                {groupInfo.name && groupInfo.name.trim().length > 0
-                  ? groupInfo.name
-                  : groupMembers
-                      .filter((m) => m.id !== user?.id)
-                      .map((m) => m.display_name || m.username)
-                      .slice(0, 3)
-                      .join(", ") || "Group"}
-              </p>
-              <p className="text-xs text-muted-foreground flex items-center gap-1">
-                <UsersIcon className="h-3 w-3" />
-                {groupMembers.length} {groupMembers.length === 1 ? "member" : "members"}
-                {(() => {
-                  const otherTyping = Array.from(typingUsers).filter((id) => id !== user?.id);
-                  if (otherTyping.length === 0) return null;
-                  const typer = groupMembers.find((m) => m.id === otherTyping[0]);
-                  const name = typer?.display_name || typer?.username || "Someone";
-                  return (
-                    <span className="ml-2 text-primary animate-pulse">
-                      {otherTyping.length > 1 ? "several typing..." : `${name} typing...`}
-                    </span>
-                  );
-                })()}
-              </p>
-            </div>
-            <SettingsIcon className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-          </button>
-        ) : isDM ? (
-          <button
-            type="button"
-            onClick={() => otherUser && setProfileUserId(otherUser.id)}
-            className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0 text-left rounded-md -mx-1 px-1 py-1 hover:bg-muted/50 transition-colors"
-          >
-            <Avatar className="h-8 w-8 sm:h-10 sm:w-10">
-              <AvatarImage src={otherUser?.avatar_url || undefined} />
-              <AvatarFallback>{otherUser?.username?.[0]?.toUpperCase() || "?"}</AvatarFallback>
-            </Avatar>
-            <div className="flex-1 min-w-0">
-              <p className="font-semibold truncate">
-                {otherUser?.display_name || otherUser?.username || "Unknown"}
-              </p>
-              {isOtherUserTyping ? (
-                <p className="text-xs text-primary animate-pulse">typing...</p>
-              ) : isStatusActive(otherUser) ? (
-                <p className="text-xs text-muted-foreground truncate">
-                  {otherUser?.custom_status_emoji ? `${otherUser.custom_status_emoji} ` : ""}
-                  {otherUser?.custom_status_text}
-                </p>
-              ) : null}
-            </div>
-          </button>
-
-        ) : (
-          <div className="flex-1 min-w-0">
-            <p className="font-semibold truncate">{channelTitle}</p>
-          </div>
-        )}
-        <ChatSearch messages={messages} onJump={scrollToMessage} currentUserId={user?.id} />
-        {!isAnnouncements && (isDM || isGlobal) && (
-          <Button
-            variant="ghost"
-            size="icon"
-            onClick={() => void toggleMute()}
-            title={muted ? "Unmute notifications" : "Mute notifications"}
-          >
-            {muted ? <BellOff className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
-          </Button>
-        )}
-        {(() => {
-          const mentionMsgs = messages.filter(
-            (m) =>
-              m.sender_id !== user?.id &&
-              messageMentionsMe(m.content, myUsername),
-          );
-          if (mentionMsgs.length === 0) return null;
-          return (
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="relative"
-                  title={`Mentions (${mentionMsgs.length})`}
-                >
-                  <span className="text-sm font-semibold">@</span>
-                  <span className="absolute top-0.5 right-0.5 h-2 w-2 rounded-full bg-destructive ring-2 ring-background" />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent align="end" className="w-80 p-0">
-                <div className="px-3 py-2 border-b text-sm font-semibold flex items-center gap-2">
-                  <span className="text-destructive">@</span> Mentions ({mentionMsgs.length})
-                </div>
-                <div className="p-2 space-y-2 max-h-[60vh] overflow-y-auto">
-                  {mentionMsgs.slice().reverse().map((msg) => (
-                    <div
-                      key={msg.id}
-                      className="text-sm bg-muted/50 rounded px-3 py-2 hover:bg-muted transition-colors"
-                    >
-                      <div className="flex items-center justify-between gap-2 mb-1">
-                        <span className="font-medium truncate">
-                          {msg.sender?.display_name || msg.sender?.username || "Unknown"}
-                        </span>
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          className="h-6 px-2 text-xs"
-                          onClick={() => scrollToMessage(msg.id)}
-                        >
-                          Jump
-                        </Button>
-                      </div>
-                      {msg.content ? (
-                        <MessageMarkdown
-                          content={msg.content}
-                          isOwn={false}
-                          myUsername={myUsername}
-                          className="text-sm whitespace-pre-wrap break-words text-muted-foreground"
-                        />
-                      ) : (
-                        <span className="text-muted-foreground italic">[Media]</span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </PopoverContent>
-            </Popover>
-          );
-        })()}
-
-        {pinnedMessages.length > 0 && (
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="ghost" size="icon" title={`Pinned (${pinnedMessages.length})`}>
-                <Pin className="h-4 w-4" />
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="end" className="w-80 p-0">
-              <div className="px-3 py-2 border-b flex items-center gap-2 text-sm font-semibold">
-                <Pin className="h-4 w-4" /> Pinned messages ({pinnedMessages.length})
-              </div>
-              <div className="p-2 space-y-2 max-h-[60vh] overflow-y-auto">
-                {pinnedMessages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className="text-sm bg-muted/50 rounded px-3 py-2 hover:bg-muted transition-colors"
-                  >
-                    <div className="flex items-center justify-between gap-2 mb-1">
-                      <span className="font-medium text-foreground truncate">
-                        {msg.sender?.display_name || msg.sender?.username || "You"}
-                      </span>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-6 px-2 text-xs"
-                        onClick={() => scrollToMessage(msg.id)}
-                      >
-                        Jump
-                      </Button>
-                    </div>
-                    {msg.content ? (
-                      <MessageMarkdown
-                        content={msg.content}
-                        isOwn={false}
-                        myUsername={myUsername}
-                        className="text-sm whitespace-pre-wrap break-words text-muted-foreground"
-                      />
-
-                    ) : (
-                      <span className="text-muted-foreground italic">[Media]</span>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </PopoverContent>
-          </Popover>
-        )}
-      </div>
-
-
-
+      <ChatHeader
+        isMobile={isMobile}
+        onBack={onBack}
+        isDM={isDM}
+        isGroupConv={isGroupConv}
+        isAnnouncements={isAnnouncements}
+        isGlobal={isGlobal}
+        channelTitle={channelTitle}
+        userId={user?.id}
+        otherUser={otherUser}
+        groupMembers={groupMembers}
+        groupInfo={groupInfo}
+        typingUsers={typingUsers}
+        isOtherUserTyping={isOtherUserTyping}
+        messages={messages}
+        pinnedMessages={pinnedMessages}
+        myUsername={myUsername}
+        muted={muted}
+        onToggleMute={toggleMute}
+        onOpenGroupSettings={() => setGroupSettingsOpen(true)}
+        onOpenProfile={setProfileUserId}
+        onJumpToMessage={scrollToMessage}
+      />
       <ScrollArea className="flex-1 overscroll-contain relative [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]>div]:!min-w-0 [&>[data-radix-scroll-area-viewport]>div]:!w-full" ref={scrollAreaRef} onScrollCapture={handleScroll}>
         <div className="px-3 sm:px-4 py-2 sm:p-4 flex flex-col min-h-full w-full min-w-0 max-w-full overflow-x-hidden">
           {loadingMore && (
@@ -2927,301 +2628,37 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         )}
       </ScrollArea>
 
-      <form onSubmit={sendMessage} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex-shrink-0">
-        {!canPost ? (
-          <div className="text-center text-sm text-muted-foreground py-2">
-            Only admins can post in this channel.
-          </div>
-        ) : null}
-        {canPost && replyingTo && (
-          <div className="flex items-center gap-2 mb-2 p-2 bg-muted rounded-lg">
-            <Reply className="h-4 w-4 text-primary flex-shrink-0" />
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-medium text-primary">
-                Replying to {replyingTo.sender?.display_name || replyingTo.sender?.username || "Unknown"}
-              </p>
-              <p className="text-xs text-muted-foreground truncate">
-                {replyingTo.content || "[Image]"}
-              </p>
-            </div>
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              className="h-6 w-6 flex-shrink-0"
-              onClick={() => setReplyingTo(null)}
-            >
-              <X className="h-4 w-4" />
-            </Button>
-          </div>
-        )}
-        {!canPost ? null : voiceRecorder.isRecording ? (
-          <VoiceRecordingIndicator
-            isRecording={voiceRecorder.isRecording}
-            duration={voiceRecorder.formattedDuration}
-            audioLevel={voiceRecorder.audioLevel}
-            onCancel={voiceRecorder.cancelRecording}
-            onStop={voiceRecorder.stopRecording}
-          />
-        ) : (
-          <div className="flex flex-col gap-1">
-            {mediaPreviews.length > 0 && (
-              <div className="flex gap-2 overflow-x-auto pb-1">
-                {mediaPreviews.map((preview, index) => (
-                  <div key={index} className="relative flex-shrink-0">
-                    {preview.type === "video" ? (
-                      <div className="relative w-20 h-20 bg-muted rounded-lg overflow-hidden">
-                        <video src={preview.url} className="w-full h-full object-cover" muted />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/30">
-                          <Play className="h-5 w-5 text-white" />
-                        </div>
-                      </div>
-                    ) : preview.type === "image" ? (
-                      <img
-                        src={preview.url}
-                        alt={`Attachment ${index + 1}`}
-                        className="w-20 h-20 object-cover rounded-lg"
-                      />
-                    ) : (
-                      <div
-                        className="w-20 h-20 bg-muted rounded-lg flex flex-col items-center justify-center px-1 text-center"
-                        title={preview.file.name}
-                      >
-                        {preview.type === "music" ? (
-                          <Music className="h-6 w-6 text-primary mb-1" />
-                        ) : (
-                          <FileText className="h-6 w-6 text-primary mb-1" />
-                        )}
-                        <span className="text-[10px] leading-tight truncate w-full">
-                          {preview.file.name}
-                        </span>
-                      </div>
-                    )}
-                    <Button
-                      type="button"
-                      size="icon"
-                      variant="destructive"
-                      className="absolute -top-1 -right-1 h-5 w-5 rounded-full"
-                      onClick={() => removePreview(index)}
-                    >
-                      <X className="h-3 w-3" />
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            )}
-            {messages.length === 0 && !loading && !messagesLoading && showQuickPresets && (
-              <div className="flex flex-wrap gap-2 pb-1">
-                {[
-                  ...(isDM && otherUser
-                    ? [`Hey ${otherUser.display_name || otherUser.username}! 👋`]
-                    : []),
-                  "Hello! How's it going?",
-                  "Nice to meet you!",
-                ].map((preset) => (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => setNewMessage(preset)}
-                    className="text-xs px-3 py-1.5 rounded-full bg-muted hover:bg-muted/70 border border-border transition-colors disabled:opacity-50 disabled:pointer-events-none"
-                  >
-                    {preset}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="flex gap-2">
-            <input
-              ref={fileInputRef}
-              type="file"
-              accept="*/*"
-              multiple
-              onChange={handleFileSelect}
-              className="hidden"
-            />
-            <Button
-              type="button"
-              size="icon"
-              variant="ghost"
-              onClick={() => fileInputRef.current?.click()}
-            >
-              <Paperclip className="h-4 w-4" />
-            </Button>
-            {canPost && (isMobile ? (
-              <Sheet open={gifPickerOpen} onOpenChange={setGifPickerOpen}>
-                <SheetTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    title="Send a GIF"
-                    className="px-2"
-                  >
-                    <span className="text-[10px] font-bold tracking-wide">GIF</span>
-                  </Button>
-                </SheetTrigger>
-                <SheetContent
-                  side="bottom"
-                  className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
-                >
-                  <GifPicker onSelect={handleGifSelect} className="w-full" />
-                </SheetContent>
-              </Sheet>
-            ) : (
-              <Popover open={gifPickerOpen} onOpenChange={setGifPickerOpen}>
-                <PopoverTrigger asChild>
-                  <Button
-                    type="button"
-                    size="icon"
-                    variant="ghost"
-                    title="Send a GIF"
-                    className="px-2"
-                  >
-                    <span className="text-[10px] font-bold tracking-wide">GIF</span>
-                  </Button>
-                </PopoverTrigger>
-                <PopoverContent
-                  className="w-auto border-border p-0"
-                  side="top"
-                  align="start"
-                >
-                  <GifPicker onSelect={handleGifSelect} />
-                </PopoverContent>
-              </Popover>
-            ))}
-            {canPost && !(isDM && !isGroupConv) && (
-              <CreatePollDialog
-                channel={isDM ? "dm" : isAnnouncements ? "announcement" : "global"}
-                conversationId={conversationIdProp}
-                messagesTable={messagesTable}
-                trigger={
-                  <Button type="button" size="icon" variant="ghost" title="Create poll">
-                    <BarChart3 className="h-4 w-4" />
-                  </Button>
-                }
-              />
-            )}
-            <AutoResizeTextarea
-              ref={textareaRef}
-              placeholder="Type a message..."
-              value={newMessage}
-              maxRows={23}
-              onChange={(e) => {
-                const next = unlimitedChars
-                  ? e.target.value
-                  : e.target.value.slice(0, MAX_MESSAGE_CHARS);
-                setNewMessage(next);
-                // Detect @mention trigger based on caret position
-                const caret = e.target.selectionStart ?? next.length;
-                const before = next.slice(0, caret);
-                const m = before.match(/(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,32})$/);
-                if (m) {
-                  setMentionState({
-                    start: caret - m[1].length - 1, // position of `@`
-                    query: m[1],
-                  });
-                } else {
-                  setMentionState(null);
-                }
-                if (next.trim()) {
-                  handleTyping();
-                }
-              }}
-              onKeyUp={(e) => {
-                const el = e.currentTarget;
-                const caret = el.selectionStart ?? el.value.length;
-                const before = el.value.slice(0, caret);
-                const m = before.match(/(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,32})$/);
-                if (m) {
-                  setMentionState({ start: caret - m[1].length - 1, query: m[1] });
-                } else if (mentionState) {
-                  setMentionState(null);
-                }
-              }}
-              onPaste={handlePaste}
-              onKeyDown={(e) => {
-                // Forward keys to mention popover when open
-                if (mentionState && mentionKeyHandlerRef.current) {
-                  const consumed = mentionKeyHandlerRef.current(e.nativeEvent);
-                  if (consumed) return;
-                }
-                if (
-                  e.key === "Enter" &&
-                  !e.shiftKey &&
-                  !isMobile &&
-                  !(e.nativeEvent as KeyboardEvent).isComposing
-                ) {
-                  e.preventDefault();
-                  (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
-                }
-              }}
-              className="flex-1 min-h-[40px] py-2"
-            />
-            {mentionState && (
-              <MentionAutocomplete
-                query={mentionState.query}
-                scope={isDM ? "dm" : isAnnouncements ? "announcements" : "global"}
-                dmMembers={dmMembers}
-                allowEveryone={isAdmin || isSuperAdmin}
-                anchorEl={textareaRef.current}
-                registerKeyHandler={(h) => {
-                  mentionKeyHandlerRef.current = h;
-                }}
-                onDismiss={() => setMentionState(null)}
-                onSelect={(value) => {
-                  if (!mentionState) return;
-                  const start = mentionState.start;
-                  const queryLen = mentionState.query.length;
-                  const before = newMessage.slice(0, start);
-                  const after = newMessage.slice(start + 1 + queryLen);
-                  const insert = `@${value} `;
-                  const next = before + insert + after;
-                  setNewMessage(next);
-                  setMentionState(null);
-                  // Restore caret right after the inserted mention
-                  requestAnimationFrame(() => {
-                    const el = textareaRef.current;
-                    if (!el) return;
-                    const caret = before.length + insert.length;
-                    el.focus();
-                    el.setSelectionRange(caret, caret);
-                  });
-                }}
-              />
-            )}
-
-            {newMessage.trim() || mediaPreviews.length > 0 ? (
-              <Button type="submit" size="icon" disabled={loading}>
-                <Send className="h-4 w-4" />
-              </Button>
-            ) : (
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                onClick={voiceRecorder.startRecording}
-                className="text-primary hover:text-primary hover:bg-primary/10"
-              >
-                <Mic className="h-4 w-4" />
-              </Button>
-            )}
-            </div>
-            {!unlimitedChars && (
-              <div
-                className={`text-[10px] self-end pr-1 tabular-nums ${
-                  newMessage.length >= MAX_MESSAGE_CHARS
-                    ? "text-destructive"
-                    : newMessage.length >= MAX_MESSAGE_CHARS - 100
-                    ? "text-amber-500"
-                    : "text-muted-foreground"
-                }`}
-              >
-                {newMessage.length}/{MAX_MESSAGE_CHARS}
-              </div>
-            )}
-          </div>
-        )}
-      </form>
+      <ChatComposer
+        canPost={canPost}
+        isMobile={isMobile}
+        isDM={isDM}
+        isGroupConv={isGroupConv}
+        isAnnouncements={isAnnouncements}
+        conversationIdProp={conversationIdProp}
+        messagesTable={messagesTable}
+        sending={loading}
+        messagesLoading={messagesLoading}
+        isEmpty={messages.length === 0}
+        showQuickPresets={showQuickPresets}
+        otherUser={otherUser}
+        value={newMessage}
+        onValueChange={setNewMessage}
+        onTyping={handleTyping}
+        unlimitedChars={unlimitedChars}
+        maxChars={MAX_MESSAGE_CHARS}
+        onAddFiles={addFilesToPreview}
+        mediaPreviews={mediaPreviews}
+        onRemovePreview={removePreview}
+        replyingTo={replyingTo}
+        onCancelReply={() => setReplyingTo(null)}
+        voiceRecorder={voiceRecorder}
+        gifPickerOpen={gifPickerOpen}
+        onGifPickerOpenChange={setGifPickerOpen}
+        onGifSelect={handleGifSelect}
+        dmMembers={dmMembers}
+        allowEveryoneMentions={isAdmin || isSuperAdmin}
+        onSubmit={sendMessage}
+      />
 
 
 
@@ -3268,101 +2705,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         onClose={() => setReportMessage(null)}
       />
 
-      {/* Lightbox for viewing images */}
-      <Dialog open={lightboxImages.length > 0} onOpenChange={() => setLightboxImages([])}>
-        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none">
-          <div className="relative flex items-center justify-center min-h-[50vh]">
-            {/* Close button */}
-            <Button
-              size="icon"
-              variant="ghost"
-              className="absolute top-2 right-2 z-10 text-white hover:bg-white/20"
-              onClick={() => setLightboxImages([])}
-            >
-              <X className="h-6 w-6" />
-            </Button>
-
-            {/* Image counter */}
-            {lightboxImages.length > 1 && (
-              <div className="absolute top-4 left-1/2 -translate-x-1/2 text-white/80 text-sm bg-black/50 px-3 py-1 rounded-full">
-                {lightboxIndex + 1} / {lightboxImages.length}
-              </div>
-            )}
-
-            {/* Previous button */}
-            {lightboxImages.length > 1 && (
-              <Button
-                size="icon"
-                variant="ghost"
-                className="absolute left-2 text-white hover:bg-white/20 h-12 w-12"
-                onClick={() => setLightboxIndex((prev) => (prev - 1 + lightboxImages.length) % lightboxImages.length)}
-              >
-                <ChevronLeft className="h-8 w-8" />
-              </Button>
-            )}
-
-            {/* Main image */}
-            <img
-              src={lightboxImages[lightboxIndex]}
-              alt={`Image ${lightboxIndex + 1}`}
-              className="max-w-full max-h-[85vh] object-contain"
-            />
-
-            {/* Next button */}
-            {lightboxImages.length > 1 && (
-              <Button
-                size="icon"
-                variant="ghost"
-                className="absolute right-2 text-white hover:bg-white/20 h-12 w-12"
-                onClick={() => setLightboxIndex((prev) => (prev + 1) % lightboxImages.length)}
-              >
-                <ChevronRight className="h-8 w-8" />
-              </Button>
-            )}
-
-            {/* Thumbnail strip */}
-            {lightboxImages.length > 1 && (
-              <div className="absolute bottom-4 left-1/2 -translate-x-1/2 flex gap-2">
-                {lightboxImages.map((url, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => setLightboxIndex(idx)}
-                    className={`w-12 h-12 rounded overflow-hidden border-2 transition-all ${
-                      idx === lightboxIndex ? 'border-white scale-110' : 'border-transparent opacity-60 hover:opacity-100'
-                    }`}
-                  >
-                    <img src={url} alt="" className="w-full h-full object-cover" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
-
-      {/* Video Lightbox */}
-      <Dialog open={!!videoLightboxUrl} onOpenChange={() => setVideoLightboxUrl(null)}>
-        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none">
-          <div className="relative flex items-center justify-center min-h-[50vh]">
-            <Button
-              size="icon"
-              variant="ghost"
-              className="absolute top-2 right-2 z-10 text-white hover:bg-white/20"
-              onClick={() => setVideoLightboxUrl(null)}
-            >
-              <X className="h-6 w-6" />
-            </Button>
-            {videoLightboxUrl && (
-              <video
-                src={videoLightboxUrl}
-                controls
-                autoPlay
-                className="max-w-full max-h-[85vh] rounded-lg"
-              />
-            )}
-          </div>
-        </DialogContent>
-      </Dialog>
+      <MediaLightboxes
+        lightboxImages={lightboxImages}
+        lightboxIndex={lightboxIndex}
+        onLightboxIndexChange={setLightboxIndex}
+        onCloseImages={() => setLightboxImages([])}
+        videoLightboxUrl={videoLightboxUrl}
+        onCloseVideo={() => setVideoLightboxUrl(null)}
+      />
       <UserProfileDialog
         userId={profileUserId}
         onOpenChange={(open) => !open && setProfileUserId(null)}
@@ -3389,158 +2739,23 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       )}
 
       {/* Mobile long-press action sheet */}
-      <Sheet open={!!mobileActionMessage} onOpenChange={(open) => !open && setMobileActionMessage(null)}>
-        <SheetContent
-          side="bottom"
-          className="rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)] border-t border-border max-h-[80vh]"
-        >
-          {mobileActionMessage && (() => {
-            const m = mobileActionMessage;
-            const own = m.sender_id === user?.id;
-            const close = () => setMobileActionMessage(null);
-            return (
-              <div className="flex flex-col">
-                {/* Reactions row */}
-                <div className="flex justify-around items-center px-3 pt-5 pb-3">
-                  {EMOJI_OPTIONS.map((emoji) => (
-                    <button
-                      key={emoji}
-                      type="button"
-                      onClick={() => {
-                        toggleReaction(m.id, emoji);
-                        close();
-                      }}
-                      className="text-2xl rounded-full w-11 h-11 flex items-center justify-center hover:bg-muted active:scale-95 transition-all"
-                    >
-                      {emoji}
-                    </button>
-                  ))}
-                  <Popover
-                    open={openEmojiPopover === `mobile-${m.id}`}
-                    onOpenChange={(open) => setOpenEmojiPopover(open ? `mobile-${m.id}` : null)}
-                  >
-                    <PopoverTrigger asChild>
-                      <button
-                        type="button"
-                        className="text-2xl rounded-full w-11 h-11 flex items-center justify-center hover:bg-muted active:scale-95 transition-all text-muted-foreground"
-                        title="More emojis"
-                      >
-                        <SmilePlus className="h-6 w-6" />
-                      </button>
-                    </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0 border-none" side="top">
-                      <EmojiPickerPanel
-                        onSelect={(emoji) => {
-                          toggleReaction(m.id, emoji);
-                          setOpenEmojiPopover(null);
-                          close();
-                        }}
-                      />
-                    </PopoverContent>
-                  </Popover>
-                </div>
-                <div className="h-px bg-border/60 mx-3" />
-
-                {/* Action list */}
-                <div className="flex flex-col py-2">
-                  {canPost && (
-                    <button
-                      type="button"
-                      onClick={() => { setReplyingTo(m); close(); }}
-                      className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
-                    >
-                      <Reply className="h-5 w-5 text-muted-foreground" />
-                      <span className="text-base">Reply</span>
-                    </button>
-                  )}
-                  {own && m.content && (
-                    <button
-                      type="button"
-                      onClick={() => { startEditing(m); close(); }}
-                      className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
-                    >
-                      <Pencil className="h-5 w-5 text-muted-foreground" />
-                      <span className="text-base">Edit message</span>
-                    </button>
-                  )}
-                  {(own || isSuperAdmin) && (
-                    <button
-                      type="button"
-                      onClick={() => { setDeleteMessageId(m.id); close(); }}
-                      className="flex items-center gap-3 px-5 py-3 text-left text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-colors"
-                    >
-                      <Trash2 className="h-5 w-5" />
-                      <span className="text-base">Delete message{!own && isSuperAdmin && " (Mod)"}</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => { setForwardMessage(m); close(); }}
-                    className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
-                  >
-                    <Forward className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-base">Forward message</span>
-                  </button>
-                  {m.content && (
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(m.content);
-                          toast({ title: "Copied to clipboard" });
-                        } catch {
-                          toast({ title: "Could not copy", variant: "destructive" });
-                        }
-                        close();
-                      }}
-                      className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
-                    >
-                      <Copy className="h-5 w-5 text-muted-foreground" />
-                      <span className="text-base">Copy text</span>
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={async () => {
-                      try {
-                        await navigator.clipboard.writeText(m.id);
-                        toast({ title: "Message ID copied" });
-                      } catch {
-                        toast({ title: "Could not copy", variant: "destructive" });
-                      }
-                      close();
-                    }}
-                    className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
-                  >
-                    <Hash className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-base">Copy message ID</span>
-                  </button>
-                  {supportsPinning && (own || isSuperAdmin) && (
-                    <button
-                      type="button"
-                      onClick={() => { togglePin(m); close(); }}
-                      className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
-                    >
-                      <Pin className="h-5 w-5 text-muted-foreground" />
-                      <span className="text-base">{m.is_pinned ? "Unpin message" : "Pin message"}</span>
-                    </button>
-                  )}
-                  {!own && (
-                    <button
-                      type="button"
-                      onClick={() => { setReportMessage(m); close(); }}
-                      className="flex items-center gap-3 px-5 py-3 text-left text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-colors"
-                    >
-                      <Flag className="h-5 w-5" />
-                      <span className="text-base">Report message</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-            );
-          })()}
-        </SheetContent>
-      </Sheet>
+      <MobileActionSheet
+        message={mobileActionMessage}
+        onClose={() => setMobileActionMessage(null)}
+        currentUserId={user?.id}
+        canPost={canPost}
+        isSuperAdmin={isSuperAdmin}
+        supportsPinning={supportsPinning}
+        openEmojiPopover={openEmojiPopover}
+        onEmojiPopoverChange={setOpenEmojiPopover}
+        onReact={(id, emoji) => void toggleReaction(id, emoji)}
+        onReply={setReplyingTo}
+        onEdit={startEditing}
+        onDelete={setDeleteMessageId}
+        onForward={setForwardMessage}
+        onReport={setReportMessage}
+        onPin={(m) => void togglePin(m)}
+      />
 
       {/* Spam brake notice — blocks all interaction until acknowledged. */}
       {showSpamWarning && (

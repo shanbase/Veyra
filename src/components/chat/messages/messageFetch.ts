@@ -1,7 +1,7 @@
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
 import { signMessageMedia, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
 import { mergeMessagePage, prependOlderMessages } from "@/lib/chat/messageMerge";
-import type { Message, Reaction } from "../ChatView";
+import type { Message, Reaction } from "./types";
 
 const MESSAGES_PER_PAGE = 30;
 

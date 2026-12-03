@@ -721,6 +721,59 @@ const MESSAGE_TABLES = new Set(['messages', 'global_messages', 'announcement_mes
 function messagePayloadAllowed(row) {
   if (typeof row.content === 'string' && row.content.length > MAX_MESSAGE_CONTENT) return false;
   if (typeof row.image_url === 'string' && row.image_url.length > MAX_MESSAGE_MEDIA_META) return false;
+  if (typeof row.image_url === 'string' && !messageImageUrlAllowed(row.image_url)) return false;
+  return true;
+}
+
+// image_url holds a JSON array (or bare string) of media references:
+// plain URLs, video:URL, audio:URL:tail, file:<b64url JSON>, music:<b64url JSON>,
+// expired:.... Clients render file:/music: meta.url inside href/src, so the
+// API must reject non-web schemes (javascript:, data:, file:, vbscript:) that
+// would execute in the app origin on click.
+function storedMediaUrlSafe(url) {
+  if (typeof url !== 'string' || !url) return false;
+  if (url.startsWith('/')) return true; // local asset paths can't execute script
+  try {
+    const protocol = new URL(url).protocol;
+    return protocol === 'https:' || protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+function decodeMediaMetaJson(item, prefixLength) {
+  const b64 = item.slice(prefixLength).replace(/-/g, '+').replace(/_/g, '/');
+  const pad = b64.length % 4 === 0 ? '' : '='.repeat(4 - (b64.length % 4));
+  return JSON.parse(Buffer.from(b64 + pad, 'base64').toString('utf8'));
+}
+
+function messageImageUrlAllowed(imageUrl) {
+  let items;
+  try {
+    const parsed = JSON.parse(imageUrl);
+    items = Array.isArray(parsed) ? parsed : [imageUrl];
+  } catch {
+    items = [imageUrl];
+  }
+  for (const item of items) {
+    if (typeof item !== 'string') return false;
+    if (item.startsWith('expired:')) continue; // server-written placeholder, content unused
+    if (item.startsWith('file:') || item.startsWith('music:')) {
+      const prefixLength = item.startsWith('file:') ? 5 : 6;
+      let meta;
+      try {
+        meta = decodeMediaMetaJson(item, prefixLength);
+      } catch {
+        return false;
+      }
+      if (!meta || typeof meta.url !== 'string' || !storedMediaUrlSafe(meta.url)) return false;
+      continue;
+    }
+    // audio:/video: keep the URL after the prefix (audio may carry a :tail);
+    // the whole remainder still parses as the original https URL.
+    const raw = item.startsWith('audio:') || item.startsWith('video:') ? item.slice(item.indexOf(':') + 1) : item;
+    if (!storedMediaUrlSafe(raw)) return false;
+  }
   return true;
 }
 

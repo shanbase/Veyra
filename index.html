@@ -14,6 +14,10 @@
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="Veyra — Real-time messaging with friends" />
     <meta name="twitter:description" content="Real-time DMs and private group chats with reactions, polls, voice notes, and @mentions." />
+    <!-- Media, realtime, and storage all terminate at the Supabase project;
+         warm the connection before the JS bundle even finishes parsing. -->
+    <link rel="preconnect" href="https://dsvxorcjvkipqcgmsqbu.supabase.co" crossorigin />
+    <link rel="dns-prefetch" href="https://dsvxorcjvkipqcgmsqbu.supabase.co" />
   </head>
   <body>
     <div id="root"></div>

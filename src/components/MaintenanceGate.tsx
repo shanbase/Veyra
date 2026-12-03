@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
 import { ServerOff, ArrowRight } from "lucide-react";
-import { BootScreen } from "@/components/BootScreen";
 
 const STATUS_PAGE_URL = "https://uptime-kuma.go.altare.global/status/veyra";
 
-type GateState = "loading" | "up" | "down";
+type GateState = "up" | "down";
 type MaintenanceInfo = { maintenance?: boolean; reason?: string | null };
 
 /**
@@ -13,9 +12,11 @@ type MaintenanceInfo = { maintenance?: boolean; reason?: string | null };
  * the app renders normally rather than locking users out.
  */
 export function MaintenanceGate({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<GateState>("loading");
+  const [state, setState] = useState<GateState>("up");
   const [reason, setReason] = useState<string | null>(null);
 
+  // Non-blocking: children render immediately so first paint never waits on a
+  // serverless round-trip. If maintenance is confirmed we swap to the screen.
   useEffect(() => {
     let alive = true;
     const controller = new AbortController();
@@ -24,11 +25,13 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
       .then((response) => (response.ok ? response.json() : null))
       .then((data: MaintenanceInfo | null) => {
         if (!alive) return;
-        setState(data?.maintenance ? "down" : "up");
-        setReason(data?.reason ?? null);
+        if (data?.maintenance) {
+          setState("down");
+          setReason(data?.reason ?? null);
+        }
       })
       .catch(() => {
-        if (alive) setState("up");
+        // Fails open — unreachable API means render normally.
       })
       .finally(() => clearTimeout(timer));
     return () => {
@@ -37,10 +40,6 @@ export function MaintenanceGate({ children }: { children: React.ReactNode }) {
       controller.abort();
     };
   }, []);
-
-  if (state === "loading") {
-    return <BootScreen />;
-  }
 
   if (state === "down") {
     return (

@@ -392,6 +392,17 @@ export function createApp() {
     if (!Number.isFinite(size) || size <= 0 || size > maxBytes) {
       return res.status(413).json({ error: `Maximum file size is ${chatUploadLimitLabel(maxBytes)}.` });
     }
+    // contentType is echoed back to the client and used for the storage PUT —
+    // only accept well-formed MIME types so arbitrary strings can't be smuggled.
+    if (contentType !== undefined && contentType !== null && contentType !== '') {
+      if (typeof contentType !== 'string' || contentType.length > 100
+        || !/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) {
+        return res.status(400).json({ error: 'Invalid content type.' });
+      }
+      if (bucket === 'chat-voice' && !contentType.startsWith('audio/')) {
+        return res.status(400).json({ error: 'Voice uploads must be audio.' });
+      }
+    }
     if (u3StorageEnabled()) {
       if (!u3Config(bucket)) return res.status(503).json({ error: 'Chat media storage is not configured.' });
       try {

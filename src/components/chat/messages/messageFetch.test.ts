@@ -7,7 +7,7 @@ vi.mock("@/lib/media/mediaUrl", () => ({
 }));
 
 import { fetchConversationMessages, type MessageFetchDeps } from "./messageFetch";
-import type { Message } from "../ChatView";
+import type { Message } from "./types";
 
 function makeRow(id: string, created_at: string, over: Record<string, unknown> = {}) {
   return {

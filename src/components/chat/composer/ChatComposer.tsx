@@ -1,0 +1,422 @@
+import { useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
+import {
+  Send, X, Reply, Paperclip, Play, Music, FileText, Mic, BarChart3,
+} from "lucide-react";
+import type { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
+import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import { VoiceRecordingIndicator } from "./VoiceRecordingIndicator";
+import { MentionAutocomplete, type MentionCandidate } from "./MentionAutocomplete";
+import { GifPicker } from "./GifPicker";
+import type { GifItem } from "@/lib/media/giphy";
+import { CreatePollDialog } from "@/components/chat/dialogs/CreatePollDialog";
+import type { Message, Profile } from "../messages/types";
+import type { MediaPreview } from "./attachments";
+
+interface ChatComposerProps {
+  canPost: boolean;
+  isMobile: boolean;
+  isDM: boolean;
+  isGroupConv: boolean;
+  isAnnouncements: boolean;
+  conversationIdProp?: string | null;
+  messagesTable: "messages" | "global_messages" | "announcement_messages";
+  /** True while a send is in flight (disables the submit button). */
+  sending: boolean;
+  messagesLoading: boolean;
+  /** True when the channel has no messages yet (enables quick presets). */
+  isEmpty: boolean;
+  showQuickPresets: boolean;
+  otherUser: Profile | null;
+  value: string;
+  onValueChange: (value: string) => void;
+  onTyping: () => void;
+  unlimitedChars: boolean;
+  maxChars: number;
+  onAddFiles: (files: File[]) => void;
+  mediaPreviews: MediaPreview[];
+  onRemovePreview: (index: number) => void;
+  replyingTo: Message | null;
+  onCancelReply: () => void;
+  voiceRecorder: ReturnType<typeof useVoiceRecorder>;
+  gifPickerOpen: boolean;
+  onGifPickerOpenChange: (open: boolean) => void;
+  onGifSelect: (gif: GifItem) => void;
+  dmMembers: MentionCandidate[];
+  allowEveryoneMentions: boolean;
+  onSubmit: (e: React.FormEvent) => void;
+}
+
+const MENTION_RE = /(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,32})$/;
+
+export function ChatComposer({
+  canPost,
+  isMobile,
+  isDM,
+  isGroupConv,
+  isAnnouncements,
+  conversationIdProp,
+  messagesTable,
+  sending,
+  messagesLoading,
+  isEmpty,
+  showQuickPresets,
+  otherUser,
+  value,
+  onValueChange,
+  onTyping,
+  unlimitedChars,
+  maxChars,
+  onAddFiles,
+  mediaPreviews,
+  onRemovePreview,
+  replyingTo,
+  onCancelReply,
+  voiceRecorder,
+  gifPickerOpen,
+  onGifPickerOpenChange,
+  onGifSelect,
+  dmMembers,
+  allowEveryoneMentions,
+  onSubmit,
+}: ChatComposerProps) {
+  const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mentionKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
+
+  const detectMention = (text: string, caret: number) => {
+    const before = text.slice(0, caret);
+    const m = before.match(MENTION_RE);
+    if (m) {
+      setMentionState({ start: caret - m[1].length - 1, query: m[1] });
+    } else {
+      setMentionState(null);
+    }
+  };
+
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || []).filter(
+      (f) => !((f.size === 0 && !f.type) || f.name.endsWith('/'))
+    );
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    if (files.length === 0) return;
+    onAddFiles(files);
+  };
+
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const files: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.kind === "file") {
+        const f = item.getAsFile();
+        if (f && !((f.size === 0 && !f.type) || f.name.endsWith('/'))) {
+          files.push(f);
+        }
+      }
+    }
+    if (files.length > 0) {
+      e.preventDefault();
+      onAddFiles(files);
+    }
+  };
+
+  // Mentions use the plural scope; polls use the singular RPC channel name.
+  const mentionScope = isDM ? "dm" : isAnnouncements ? "announcements" : "global";
+  const pollChannel = isDM ? "dm" : isAnnouncements ? "announcement" : "global";
+
+  // Clear a stale mention popup when the value is reset externally (e.g. after send).
+  useEffect(() => {
+    if (!value) setMentionState(null);
+  }, [value]);
+
+  return (
+    <form onSubmit={onSubmit} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex-shrink-0">
+      {!canPost ? (
+        <div className="text-center text-sm text-muted-foreground py-2">
+          Only admins can post in this channel.
+        </div>
+      ) : null}
+      {canPost && replyingTo && (
+        <div className="flex items-center gap-2 mb-2 p-2 bg-muted rounded-lg">
+          <Reply className="h-4 w-4 text-primary flex-shrink-0" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-medium text-primary">
+              Replying to {replyingTo.sender?.display_name || replyingTo.sender?.username || "Unknown"}
+            </p>
+            <p className="text-xs text-muted-foreground truncate">
+              {replyingTo.content || "[Image]"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            className="h-6 w-6 flex-shrink-0"
+            onClick={onCancelReply}
+          >
+            <X className="h-4 w-4" />
+          </Button>
+        </div>
+      )}
+      {!canPost ? null : voiceRecorder.isRecording ? (
+        <VoiceRecordingIndicator
+          isRecording={voiceRecorder.isRecording}
+          duration={voiceRecorder.formattedDuration}
+          audioLevel={voiceRecorder.audioLevel}
+          onCancel={voiceRecorder.cancelRecording}
+          onStop={voiceRecorder.stopRecording}
+        />
+      ) : (
+        <div className="flex flex-col gap-1">
+          {mediaPreviews.length > 0 && (
+            <div className="flex gap-2 overflow-x-auto pb-1">
+              {mediaPreviews.map((preview, index) => (
+                <div key={index} className="relative flex-shrink-0">
+                  {preview.type === "video" ? (
+                    <div className="relative w-20 h-20 bg-muted rounded-lg overflow-hidden">
+                      <video src={preview.url} className="w-full h-full object-cover" muted />
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                        <Play className="h-5 w-5 text-white" />
+                      </div>
+                    </div>
+                  ) : preview.type === "image" ? (
+                    <img
+                      src={preview.url}
+                      alt={`Attachment ${index + 1}`}
+                      className="w-20 h-20 object-cover rounded-lg"
+                    />
+                  ) : (
+                    <div
+                      className="w-20 h-20 bg-muted rounded-lg flex flex-col items-center justify-center px-1 text-center"
+                      title={preview.file?.name}
+                    >
+                      {preview.type === "music" ? (
+                        <Music className="h-6 w-6 text-primary mb-1" />
+                      ) : (
+                        <FileText className="h-6 w-6 text-primary mb-1" />
+                      )}
+                      <span className="text-[10px] leading-tight truncate w-full">
+                        {preview.file?.name}
+                      </span>
+                    </div>
+                  )}
+                  <Button
+                    type="button"
+                    size="icon"
+                    variant="destructive"
+                    className="absolute -top-1 -right-1 h-5 w-5 rounded-full"
+                    onClick={() => onRemovePreview(index)}
+                  >
+                    <X className="h-3 w-3" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {isEmpty && !sending && !messagesLoading && showQuickPresets && (
+            <div className="flex flex-wrap gap-2 pb-1">
+              {[
+                ...(isDM && otherUser
+                  ? [`Hey ${otherUser.display_name || otherUser.username}! 👋`]
+                  : []),
+                "Hello! How's it going?",
+                "Nice to meet you!",
+              ].map((preset) => (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onValueChange(preset)}
+                  className="text-xs px-3 py-1.5 rounded-full bg-muted hover:bg-muted/70 border border-border transition-colors disabled:opacity-50 disabled:pointer-events-none"
+                >
+                  {preset}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="*/*"
+            multiple
+            onChange={handleFileSelect}
+            className="hidden"
+          />
+          <Button
+            type="button"
+            size="icon"
+            variant="ghost"
+            onClick={() => fileInputRef.current?.click()}
+          >
+            <Paperclip className="h-4 w-4" />
+          </Button>
+          {canPost && (isMobile ? (
+            <Sheet open={gifPickerOpen} onOpenChange={onGifPickerOpenChange}>
+              <SheetTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  title="Send a GIF"
+                  className="px-2"
+                >
+                  <span className="text-[10px] font-bold tracking-wide">GIF</span>
+                </Button>
+              </SheetTrigger>
+              <SheetContent
+                side="bottom"
+                className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
+              >
+                <GifPicker onSelect={(gif) => { setMentionState(null); onGifSelect(gif); }} className="w-full" />
+              </SheetContent>
+            </Sheet>
+          ) : (
+            <Popover open={gifPickerOpen} onOpenChange={onGifPickerOpenChange}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  size="icon"
+                  variant="ghost"
+                  title="Send a GIF"
+                  className="px-2"
+                >
+                  <span className="text-[10px] font-bold tracking-wide">GIF</span>
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent
+                className="w-auto border-border p-0"
+                side="top"
+                align="start"
+              >
+                <GifPicker onSelect={(gif) => { setMentionState(null); onGifSelect(gif); }} />
+              </PopoverContent>
+            </Popover>
+          ))}
+          {canPost && !(isDM && !isGroupConv) && (
+            <CreatePollDialog
+              channel={pollChannel}
+              conversationId={conversationIdProp}
+              messagesTable={messagesTable}
+              trigger={
+                <Button type="button" size="icon" variant="ghost" title="Create poll">
+                  <BarChart3 className="h-4 w-4" />
+                </Button>
+              }
+            />
+          )}
+          <AutoResizeTextarea
+            ref={textareaRef}
+            placeholder="Type a message..."
+            value={value}
+            maxRows={23}
+            onChange={(e) => {
+              const next = unlimitedChars
+                ? e.target.value
+                : e.target.value.slice(0, maxChars);
+              onValueChange(next);
+              // Detect @mention trigger based on caret position
+              const caret = e.target.selectionStart ?? next.length;
+              detectMention(next, caret);
+              if (next.trim()) {
+                onTyping();
+              }
+            }}
+            onKeyUp={(e) => {
+              const el = e.currentTarget;
+              const caret = el.selectionStart ?? el.value.length;
+              detectMention(el.value, caret);
+            }}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              // Forward keys to mention popover when open
+              if (mentionState && mentionKeyHandlerRef.current) {
+                const consumed = mentionKeyHandlerRef.current(e.nativeEvent);
+                if (consumed) return;
+              }
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !isMobile &&
+                !(e.nativeEvent as KeyboardEvent).isComposing
+              ) {
+                e.preventDefault();
+                (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
+              }
+            }}
+            className="flex-1 min-h-[40px] py-2"
+          />
+          {mentionState && (
+            <MentionAutocomplete
+              query={mentionState.query}
+              scope={mentionScope}
+              dmMembers={dmMembers}
+              allowEveryone={allowEveryoneMentions}
+              anchorEl={textareaRef.current}
+              registerKeyHandler={(h) => {
+                mentionKeyHandlerRef.current = h;
+              }}
+              onDismiss={() => setMentionState(null)}
+              onSelect={(mention) => {
+                if (!mentionState) return;
+                const start = mentionState.start;
+                const queryLen = mentionState.query.length;
+                const before = value.slice(0, start);
+                const after = value.slice(start + 1 + queryLen);
+                const insert = `@${mention} `;
+                const next = before + insert + after;
+                onValueChange(next);
+                setMentionState(null);
+                // Restore caret right after the inserted mention
+                requestAnimationFrame(() => {
+                  const el = textareaRef.current;
+                  if (!el) return;
+                  const caret = before.length + insert.length;
+                  el.focus();
+                  el.setSelectionRange(caret, caret);
+                });
+              }}
+            />
+          )}
+
+          {value.trim() || mediaPreviews.length > 0 ? (
+            <Button type="submit" size="icon" disabled={sending}>
+              <Send className="h-4 w-4" />
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              onClick={voiceRecorder.startRecording}
+              className="text-primary hover:text-primary hover:bg-primary/10"
+            >
+              <Mic className="h-4 w-4" />
+            </Button>
+          )}
+          </div>
+          {!unlimitedChars && (
+            <div
+              className={`text-[10px] self-end pr-1 tabular-nums ${
+                value.length >= maxChars
+                  ? "text-destructive"
+                  : value.length >= maxChars - 100
+                  ? "text-amber-500"
+                  : "text-muted-foreground"
+              }`}
+            >
+              {value.length}/{maxChars}
+            </div>
+          )}
+        </div>
+      )}
+    </form>
+  );
+}

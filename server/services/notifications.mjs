@@ -198,7 +198,18 @@ export async function notifyNewMessage(table, row) {
   };
   const sent = new Set();
   const channelKey = channel === 'dm' ? `dm:${row.conversation_id}` : channel;
-  const mentionAll = /(^|\s)@everyone(?=$|[^A-Za-z0-9_])/i.test(content);
+  // @everyone is an admin-only broadcast. The composer hides the suggestion
+  // for non-admins but the text can still be typed/pasted, so enforce it here:
+  // only senders with an admin role may trigger mention-all delivery.
+  const mentionAllText = channel !== 'dm' && /(^|\s)@everyone(?=$|[^A-Za-z0-9_])/i.test(content);
+  let mentionAll = false;
+  if (mentionAllText) {
+    const [roleRows] = await pool.execute(
+      "SELECT 1 FROM user_roles WHERE user_id = ? AND role IN ('admin','super_admin') LIMIT 1",
+      [row.sender_id],
+    );
+    mentionAll = roleRows.length > 0;
+  }
 
   for (const userId of ids) {
     const pref = { ...DEFAULT_PREF, ...(prefByUser.get(userId) || {}) };

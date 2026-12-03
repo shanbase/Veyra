@@ -4,7 +4,7 @@ import {
   type PendingOutgoingMessage,
   type ReconcileMessageDeps,
 } from "./reconcileMessage";
-import type { Message } from "../ChatView";
+import type { Message } from "./types";
 
 function makeMessage(id: string, created_at: string, over: Partial<Message> = {}): Message {
   return {
