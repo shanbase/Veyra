@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react";
+import { Component, lazy, Suspense, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -27,6 +27,54 @@ function RouteLoading() {
   return <BootScreen />;
 }
 
+// First-load crashes (stale chunk hashes, mixed cached modules) are almost
+// always fixed by a fresh navigation, so reload once automatically. The
+// sessionStorage flag prevents reload loops: if the reloaded page crashes
+// again during mount, componentDidMount never runs to clear the flag and the
+// boundary falls back to a manual retry screen instead.
+class CrashRecoveryBoundary extends Component<{ children: ReactNode }, { crashed: boolean }> {
+  state = { crashed: false };
+
+  static getDerivedStateFromError() {
+    return { crashed: true };
+  }
+
+  componentDidCatch(error: unknown) {
+    let reloaded = true;
+    try {
+      reloaded = sessionStorage.getItem('veyra-crash-reload') === '1';
+      if (!reloaded) sessionStorage.setItem('veyra-crash-reload', '1');
+    } catch { /* storage unavailable — fall through to fallback UI */ }
+    if (!reloaded) {
+      window.location.reload();
+      return;
+    }
+    console.error('Unrecoverable render error:', error);
+  }
+
+  componentDidMount() {
+    try { sessionStorage.removeItem('veyra-crash-reload'); } catch { /* ignore */ }
+  }
+
+  render() {
+    if (this.state.crashed) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 bg-background p-6 text-center">
+          <p className="text-lg font-medium text-foreground">Something went wrong.</p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+          >
+            Reload
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <ThemeProvider defaultTheme="dark">
@@ -37,6 +85,7 @@ const App = () => (
         <BrowserRouter>
           <BootGate>
           <MaintenanceGate>
+          <CrashRecoveryBoundary>
           <Suspense fallback={<RouteLoading />}>
             <Routes>
               <Route path="/" element={<Index />} />
@@ -52,6 +101,7 @@ const App = () => (
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>
+          </CrashRecoveryBoundary>
           </MaintenanceGate>
           </BootGate>
         </BrowserRouter>
