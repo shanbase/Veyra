@@ -1,4 +1,5 @@
 import express from 'express';
+import compression from 'compression';
 import { createHash } from 'node:crypto';
 import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
 import { queryData } from '../api/data.mjs';
@@ -108,6 +109,7 @@ export function createApp() {
   // Vercel/other reverse proxies append the real client IP to X-Forwarded-For;
   // trusting one hop makes req.ip (used by auth rate limits) the client IP.
   app.set('trust proxy', 1);
+  app.use(compression());
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');

@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
+import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo, lazy, Suspense } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/mariadb-realtime";
 import { apiFetch } from "@/lib/api/nativeSession";
@@ -26,7 +26,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { toast } from "@/hooks/use-toast";
-import { VoiceMessagePlayer } from "@/components/chat/messages/VoiceMessagePlayer";
 import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import { AutoResizeTextarea } from "./composer/AutoResizeTextarea";
 import { ChatComposer } from "./composer/ChatComposer";
@@ -46,7 +45,6 @@ import { parseServerDate, serverDateMs } from "@/lib/chat/dates";
 import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } from "@/lib/media/uploadLimits";
 import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
 import { ChatImage } from "@/components/chat/media/ChatImage";
-import { MessageMusicPlayer } from "@/components/chat/messages/MessageMusicPlayer";
 import { Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
@@ -55,14 +53,19 @@ import { messageMentionsMe } from "@/lib/chat/mentions";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import type { MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
 import type { GifItem } from "@/lib/media/giphy";
-import { PollCard, PollResultCard } from "@/components/chat/PollCard";
-import { GroupSettingsDialog } from "@/components/chat/dialogs/GroupSettingsDialog";
 import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messages/messageRealtime";
 import { fetchConversationMessages } from "./messages/messageFetch";
 import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/reconcileMessage";
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
-import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
-import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
+
+// Lazy load heavy components only when needed
+const VoiceMessagePlayer = lazy(() => import("@/components/chat/messages/VoiceMessagePlayer"));
+const MessageMusicPlayer = lazy(() => import("@/components/chat/messages/MessageMusicPlayer"));
+const PollCard = lazy(() => import("@/components/chat/PollCard").then(m => ({ default: m.PollCard })));
+const PollResultCard = lazy(() => import("@/components/chat/PollCard").then(m => ({ default: m.PollResultCard })));
+const GroupSettingsDialog = lazy(() => import("@/components/chat/dialogs/GroupSettingsDialog"));
+const ForwardMessageDialog = lazy(() => import("@/components/chat/dialogs/ForwardMessageDialog"));
+const ReportMessageDialog = lazy(() => import("@/components/chat/dialogs/ReportMessageDialog"));
 
 
 
@@ -447,9 +450,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const renderMessageBody = (msg: { id: string; content: string | null; sender_id?: string | null }, suffix?: React.ReactNode) => {
     if (!msg.content) return null;
     const pollMarker = msg.content.match(/^\[\[poll:([0-9a-f-]{36})\]\]\s*$/i);
-    if (pollMarker) return <PollCard pollId={pollMarker[1]} />;
-    if (pollByMsgId[msg.id]) return <PollCard pollId={pollByMsgId[msg.id]} />;
-    if (resultPollByMsgId[msg.id]) return <PollResultCard pollId={resultPollByMsgId[msg.id]} onJump={(id) => scrollToMessage(id)} />;
+    if (pollMarker) return <Suspense fallback={null}><PollCard pollId={pollMarker[1]} /></Suspense>;
+    if (pollByMsgId[msg.id]) return <Suspense fallback={null}><PollCard pollId={pollByMsgId[msg.id]} /></Suspense>;
+    if (resultPollByMsgId[msg.id]) return <Suspense fallback={null}><PollResultCard pollId={resultPollByMsgId[msg.id]} onJump={(id) => scrollToMessage(id)} /></Suspense>;
     return (
       <MessageMarkdown
         content={msg.content}
@@ -2369,12 +2372,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                                   const audioUrl = lastColonIndex > 0 ? withoutPrefix.slice(0, lastColonIndex) : withoutPrefix;
                                   const duration = lastColonIndex > 0 ? parseInt(withoutPrefix.slice(lastColonIndex + 1)) : undefined;
                                   return (
-                                    <VoiceMessagePlayer
-                                      key={`audio-${idx}`}
-                                      url={audioUrl}
-                                      duration={duration}
-                                      isOwn={false}
-                                    />
+                                    <Suspense fallback={null}>
+                                      <VoiceMessagePlayer
+                                        key={`audio-${idx}`}
+                                        url={audioUrl}
+                                        duration={duration}
+                                        isOwn={false}
+                                      />
+                                    </Suspense>
                                   );
                                 })}
 
@@ -2437,7 +2442,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                                 {musicItems.map((item, idx) => {
                                   const meta = decodeMusic(item);
                                   if (!meta) return null;
-                                  return <MessageMusicPlayer key={`music-${idx}`} meta={meta} />;
+                                  return <Suspense fallback={null}><MessageMusicPlayer key={`music-${idx}`} meta={meta} /></Suspense>;
                                 })}
 
                                 {fileItems.map((item, idx) => {
@@ -2694,16 +2699,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         }}
         onClose={() => setActionMenu(null)}
       />
-      <ForwardMessageDialog
-        message={forwardMessage}
-        excludeConversationId={conversationId}
-        onClose={() => setForwardMessage(null)}
-      />
-      <ReportMessageDialog
-        message={reportMessage}
-        messageTable={messagesTable}
-        onClose={() => setReportMessage(null)}
-      />
+      <Suspense fallback={null}>
+        <ForwardMessageDialog
+          message={forwardMessage}
+          excludeConversationId={conversationId}
+          onClose={() => setForwardMessage(null)}
+        />
+      </Suspense>
+      <Suspense fallback={null}>
+        <ReportMessageDialog
+          message={reportMessage}
+          messageTable={messagesTable}
+          onClose={() => setReportMessage(null)}
+        />
+      </Suspense>
 
       <MediaLightboxes
         lightboxImages={lightboxImages}
@@ -2719,23 +2728,25 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       />
 
       {isDM && isGroupConv && conversationIdProp && (
-        <GroupSettingsDialog
-          open={groupSettingsOpen}
-          onOpenChange={setGroupSettingsOpen}
-          conversationId={conversationIdProp}
-          initialName={groupInfo.name}
-          onChanged={() => {
-            void fetchOtherUser();
-          }}
-          onLeft={() => {
-            // Reuse the friend-removed event to clear active conversation in ChatLayout.
-            window.dispatchEvent(
-              new CustomEvent("friend-removed", {
-                detail: { conversationId: conversationIdProp },
-              }),
-            );
-          }}
-        />
+        <Suspense fallback={null}>
+          <GroupSettingsDialog
+            open={groupSettingsOpen}
+            onOpenChange={setGroupSettingsOpen}
+            conversationId={conversationIdProp}
+            initialName={groupInfo.name}
+            onChanged={() => {
+              void fetchOtherUser();
+            }}
+            onLeft={() => {
+              // Reuse the friend-removed event to clear active conversation in ChatLayout.
+              window.dispatchEvent(
+                new CustomEvent("friend-removed", {
+                  detail: { conversationId: conversationIdProp },
+                }),
+              );
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Mobile long-press action sheet */}
