@@ -91,7 +91,7 @@ interface TopUserRow {
   message_count: number;
 }
 
-export const AdminUtilities = function AdminUtilities() {
+export function AdminUtilities() {
   const [stats, setStats] = useState<Stats | null>(null);
   const [dailyStats, setDailyStats] = useState<DailyStats[]>([]);
   const [topUsers, setTopUsers] = useState<TopUser[]>([]);
@@ -650,4 +650,4 @@ export const AdminUtilities = function AdminUtilities() {
       </Tabs>
     </div>
   );
-};
+}

@@ -101,7 +101,7 @@ const formatRemaining = (ms: number) => {
   return m > 0 ? `${m}m ${r}s` : `${r}s`;
 };
 
-const SettingsComponent = function Settings() {
+export default function Settings() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -614,12 +614,8 @@ const SettingsComponent = function Settings() {
       icon: Shield,
       content: (
         <div className="space-y-6">
-          <Suspense fallback={<SettingsCardSkeleton />}>
-            <PasswordSettingsLazy />
-          </Suspense>
-          <Suspense fallback={<SettingsCardSkeleton />}>
-            <PrivacySettingsLazy />
-          </Suspense>
+          <PasswordSettings />
+          <PrivacySettings />
         </div>
       ),
     },
@@ -734,6 +730,4 @@ const SettingsComponent = function Settings() {
 
     </div>
   );
-};
-
-export default SettingsComponent;
+}

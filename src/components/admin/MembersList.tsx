@@ -37,7 +37,7 @@ export interface MemberStats {
 type SortField = "username" | "created_at" | "messages";
 type SortOrder = "asc" | "desc";
 
-export const MembersList = function MembersList() {
+export function MembersList() {
   const { isSuperAdmin } = useUserRole();
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -383,4 +383,4 @@ export const MembersList = function MembersList() {
       </CardContent>
     </Card>
   );
-};
+}

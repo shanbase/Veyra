@@ -30,7 +30,7 @@ interface MemberCardProps {
   isSuperAdmin: boolean;
 }
 
-export const MemberCard = function MemberCard({
+export function MemberCard({
   member,
   stats,
   isExpanded,
@@ -226,4 +226,4 @@ export const MemberCard = function MemberCard({
       </div>
     </Collapsible>
   );
-};
+}
