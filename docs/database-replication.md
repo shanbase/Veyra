@@ -1,6 +1,7 @@
 # Database replication & backup strategy
 
-Veyra runs on **either** MariaDB or PostgreSQL — `server/core/db.mjs` creates exactly
+Veyra runs on **PostgreSQL** in production (`USE_MARIADB=false`); the MariaDB
+dialect remains supported for self-hosting. `server/core/db.mjs` creates exactly
 one connection pool, selected by `USE_MARIADB`. There is no live replication,
 dual-write, or CDC between the two dialects, and the schemas are not identical
 (`database/schema.sql` vs `database/schema.postgres.sql`), so symmetric
@@ -29,7 +30,7 @@ which is justified by the current scale targets.
   point-in-time recovery. Target RPO ≤ 5 minutes, RTO ≤ 1 hour.
 - `pg_dump` remains the portable fallback for planned snapshots.
 
-### MariaDB
+### MariaDB (legacy dialect — not used in production)
 
 - Use the host's snapshot/backup automation (e.g. managed MariaDB snapshots,
   `mariabackup`, or `mysqldump` on a schedule). `mysqldump --single-transaction`

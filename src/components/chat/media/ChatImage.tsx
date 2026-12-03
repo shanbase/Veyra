@@ -14,7 +14,7 @@ const MAX_RETRIES = 4;
  * uploaded object isn't queryable yet. On error it re-signs the URL and retries
  * with backoff so the user never has to refresh the page. Caching is preserved.
  */
-export function ChatImage({ src, ...rest }: ChatImageProps) {
+export function ChatImage({ src, loading = "lazy", ...rest }: ChatImageProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -47,5 +47,5 @@ export function ChatImage({ src, ...rest }: ChatImageProps) {
     }, delay);
   };
 
-  return <img src={currentSrc} onError={handleError} {...rest} />;
+  return <img src={currentSrc} onError={handleError} loading={loading} {...rest} />;
 }

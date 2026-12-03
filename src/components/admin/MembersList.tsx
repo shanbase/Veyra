@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, memo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useUserRole } from "@/hooks/useUserRole";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -37,14 +37,20 @@ export interface MemberStats {
 type SortField = "username" | "created_at" | "messages";
 type SortOrder = "asc" | "desc";
 
-export function MembersList() {
+export const MembersList = memo(function MembersList() {
   const { isSuperAdmin } = useUserRole();
   const [members, setMembers] = useState<MemberProfile[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState("");
   const [expandedMemberId, setExpandedMemberId] = useState<string | null>(null);
   const [memberStats, setMemberStats] = useState<Record<string, MemberStats>>({});
   const [loadingStats, setLoadingStats] = useState<Record<string, boolean>>({});
+  
+  // Pagination state
+  const [page, setPage] = useState(0);
+  const [totalCount, setTotalCount] = useState(0);
+  const PAGE_SIZE = 50;
   
   // New filter states
   const [sortField, setSortField] = useState<SortField>("created_at");
@@ -52,20 +58,60 @@ export function MembersList() {
   const [roleFilter, setRoleFilter] = useState<string>("all");
   const [statusFilter, setStatusFilter] = useState<string>("all");
 
+  // Debounce search input
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchQuery(searchQuery);
+      setPage(0); // Reset to first page on search
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   useEffect(() => {
     fetchMembers();
-  }, []);
+  }, [page, debouncedSearchQuery, sortField, sortOrder, roleFilter, statusFilter]);
 
   const fetchMembers = async () => {
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      let query = supabase
         .from("profiles")
-        .select("*")
-        .order("created_at", { ascending: false });
+        .select("*", { count: "exact" });
+
+      // Apply search filter
+      if (debouncedSearchQuery.trim()) {
+        const searchTerm = debouncedSearchQuery.toLowerCase();
+        query = query.or(`username.ilike.%${searchTerm}%,display_name.ilike.%${searchTerm}%`);
+      }
+
+      // Apply status filter
+      if (statusFilter !== "all") {
+        if (statusFilter === "online") {
+          query = query.eq("status", "online");
+        } else {
+          query = query.neq("status", "online");
+        }
+      }
+
+      // Apply sorting
+      const ascending = sortOrder === "asc";
+      if (sortField === "username") {
+        query = query.order("username", { ascending });
+      } else if (sortField === "created_at") {
+        query = query.order("created_at", { ascending });
+      }
+      // Note: "messages" sort requires client-side as it depends on memberStats
+
+      // Apply pagination
+      const from = page * PAGE_SIZE;
+      const to = from + PAGE_SIZE - 1;
+      query = query.range(from, to);
+
+      const { data, count, error } = await query;
 
       if (error) throw error;
       setMembers(data || []);
+      setTotalCount(count || 0);
     } catch (error) {
       console.error("Error fetching members:", error);
     } finally {
@@ -140,21 +186,11 @@ export function MembersList() {
     }
   };
 
-  // Advanced filtering and sorting
+  // Advanced filtering and sorting (client-side for role/messages filters that require memberStats)
   const filteredAndSortedMembers = useMemo(() => {
     let result = [...members];
 
-    // Text search
-    if (searchQuery.trim()) {
-      const query = searchQuery.toLowerCase();
-      result = result.filter(
-        (member) =>
-          member.username.toLowerCase().includes(query) ||
-          member.display_name?.toLowerCase().includes(query)
-      );
-    }
-
-    // Role filter
+    // Role filter (requires memberStats)
     if (roleFilter !== "all") {
       result = result.filter((member) => {
         const stats = memberStats[member.id];
@@ -165,43 +201,25 @@ export function MembersList() {
       });
     }
 
-    // Status filter
-    if (statusFilter !== "all") {
-      result = result.filter((member) => {
-        if (statusFilter === "online") {
-          return member.status === "online";
-        }
-        return member.status !== "online";
+    // Messages sort (requires memberStats)
+    if (sortField === "messages") {
+      result.sort((a, b) => {
+        const aMessages = memberStats[a.id]?.messageCount || 0;
+        const bMessages = memberStats[b.id]?.messageCount || 0;
+        return sortOrder === "asc" ? aMessages - bMessages : bMessages - aMessages;
       });
     }
 
-    // Sorting
-    result.sort((a, b) => {
-      let comparison = 0;
-      
-      switch (sortField) {
-        case "username":
-          comparison = a.username.localeCompare(b.username);
-          break;
-        case "created_at":
-          comparison = new Date(a.created_at).getTime() - new Date(b.created_at).getTime();
-          break;
-        case "messages": {
-          const aMessages = memberStats[a.id]?.messageCount || 0;
-          const bMessages = memberStats[b.id]?.messageCount || 0;
-          comparison = aMessages - bMessages;
-          break;
-        }
-      }
-
-      return sortOrder === "asc" ? comparison : -comparison;
-    });
-
     return result;
-  }, [members, searchQuery, roleFilter, statusFilter, sortField, sortOrder, memberStats]);
+  }, [members, roleFilter, sortField, sortOrder, memberStats]);
 
-  const toggleSortOrder = () => {
-    setSortOrder(sortOrder === "asc" ? "desc" : "asc");
+  const totalPages = Math.ceil(totalCount / PAGE_SIZE);
+  const hasNextPage = page < totalPages - 1;
+  const hasPrevPage = page > 0;
+
+  const handlePageChange = (newPage: number) => {
+    setPage(newPage);
+    setExpandedMemberId(null); // Clear expanded state on page change
   };
 
   return (
@@ -213,8 +231,8 @@ export function MembersList() {
             <CardTitle>All Members</CardTitle>
           </div>
           <div className="flex items-center gap-2">
-            <Badge variant="secondary">{members.length} total</Badge>
-            {searchQuery || roleFilter !== "all" || statusFilter !== "all" ? (
+            <Badge variant="secondary">{totalCount} total</Badge>
+            {debouncedSearchQuery || roleFilter !== "all" || statusFilter !== "all" ? (
               <Badge variant="outline">
                 {filteredAndSortedMembers.length} shown
               </Badge>
@@ -251,7 +269,7 @@ export function MembersList() {
             <Button
               variant="outline"
               size="icon"
-              onClick={toggleSortOrder}
+              onClick={() => setSortOrder(sortOrder === "asc" ? "desc" : "asc")}
               title={sortOrder === "asc" ? "Ascending" : "Descending"}
             >
               {sortOrder === "asc" ? (
@@ -288,7 +306,7 @@ export function MembersList() {
             </Select>
             
             {/* Clear Filters */}
-            {(searchQuery || roleFilter !== "all" || statusFilter !== "all") && (
+            {(debouncedSearchQuery || roleFilter !== "all" || statusFilter !== "all") && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -296,6 +314,7 @@ export function MembersList() {
                   setSearchQuery("");
                   setRoleFilter("all");
                   setStatusFilter("all");
+                  setPage(0);
                 }}
               >
                 Clear Filters
@@ -314,7 +333,7 @@ export function MembersList() {
             </div>
           ) : filteredAndSortedMembers.length === 0 ? (
             <p className="text-center text-muted-foreground py-8">
-              {searchQuery || roleFilter !== "all" || statusFilter !== "all"
+              {debouncedSearchQuery || roleFilter !== "all" || statusFilter !== "all"
                 ? "No members match your filters"
                 : "No members yet"}
             </p>
@@ -334,7 +353,34 @@ export function MembersList() {
             </div>
           )}
         </ScrollArea>
+        
+        {/* Pagination Controls */}
+        {totalPages > 1 && (
+          <div className="flex items-center justify-between mt-4 pt-4 border-t">
+            <div className="text-sm text-muted-foreground">
+              Page {page + 1} of {totalPages}
+            </div>
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(page - 1)}
+                disabled={!hasPrevPage || loading}
+              >
+                Previous
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => handlePageChange(page + 1)}
+                disabled={!hasNextPage || loading}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        )}
       </CardContent>
     </Card>
   );
-}
+});

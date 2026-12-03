@@ -1,7 +1,7 @@
 # Regional database & read replicas
 
-> **Deprecated (2026-12):** the read-replica tier and the PostgreSQL
-> deployment were decommissioned. Veyra runs on a single MariaDB primary;
+> **Deprecated (2026-12):** the read-replica tier was decommissioned.
+> Veyra runs on a single PostgreSQL primary (MariaDB was retired afterwards);
 > `readPool()` always resolves to the primary pool and the `POSTGRES_READ_URL*`
 > variables are ignored. The routing code remains in `server/core/db.mjs` in
 > case replicas are ever reintroduced — the sections below are kept for

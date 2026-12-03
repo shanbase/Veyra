@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, memo } from "react";
 import { format } from "date-fns";
 import { supabase } from "@/integrations/supabase/client";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -30,7 +30,7 @@ interface MemberCardProps {
   isSuperAdmin: boolean;
 }
 
-export function MemberCard({
+export const MemberCard = memo(function MemberCard({
   member,
   stats,
   isExpanded,
@@ -226,4 +226,4 @@ export function MemberCard({
       </div>
     </Collapsible>
   );
-}
+});

@@ -1,4 +1,4 @@
-import React from "react";
+import React, { memo } from "react";
 
 /**
  * Discord-style markdown renderer.
@@ -468,7 +468,7 @@ function renderInlineWithBreaks(text: string, isOwn: boolean, keyPrefix: string,
   return out;
 }
 
-export function MessageMarkdown({ content, isOwn = false, className, myUsername, suffix }: MessageMarkdownProps) {
+export const MessageMarkdown = memo(function MessageMarkdown({ content, isOwn = false, className, myUsername, suffix }: MessageMarkdownProps) {
   const blocks = React.useMemo(() => parseBlocks(content), [content]);
   // The suffix belongs at the end of the message's last text line — find the
   // last paragraph block so it lands inside the inline flow, not below it.
@@ -557,6 +557,6 @@ export function MessageMarkdown({ content, isOwn = false, className, myUsername,
       {lastParagraphIndex === -1 ? suffixNode : null}
     </div>
   );
-}
+});
 
 export default MessageMarkdown;

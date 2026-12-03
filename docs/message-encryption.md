@@ -1,7 +1,7 @@
 # Message encryption at rest
 
 Veyra 1.2.0 encrypts sensitive message content on the server before it is
-written to MariaDB, and decrypts it when an authorized client reads it back.
+written to the database, and decrypts it when an authorized client reads it back.
 
 **This is not end-to-end encryption.** The Veyra API holds the keys and
 performs both encryption and decryption. Global Chat and Announcements remain
@@ -81,7 +81,7 @@ Batch size can be tuned with `ENCRYPT_BATCH_SIZE` (default 500, max 5000).
 
 ## Security properties and limitations
 
-- Protects message content at rest in MariaDB backups/dumps and in Redis,
+- Protects message content at rest in database backups/dumps and in Redis,
   where only ciphertext is ever cached (decryption happens after the read
   cache returns).
 - Transport security is unchanged: the API must be served over HTTPS and any

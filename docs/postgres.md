@@ -1,8 +1,9 @@
 # PostgreSQL support
 
-Veyra's API can run on either MariaDB or PostgreSQL. MariaDB remains the
-default; PostgreSQL is enabled by setting `USE_MARIADB=false` in the API
-environment. Any other value (including unset) keeps MariaDB.
+PostgreSQL is Veyra's production datastore. The API can technically still run
+on MariaDB for self-hosting: MariaDB is selected when `USE_MARIADB` is `true`
+(or unset, the code default), and PostgreSQL when `USE_MARIADB=false`. The
+hosted deployments all run `USE_MARIADB=false` — MariaDB has been retired.
 
 ## Configuration
 
@@ -60,11 +61,13 @@ strings identical to mysql2 output).
 Operational scripts (`db:migrate`, `db:encrypt:messages`, `db:grant-role`,
 `db:import:legacy`) all honor the same env switch.
 
-## Migrating data from MariaDB
+## Historical: migrating data from MariaDB
 
-`npm run db:migrate:postgres` copies all application data from the MariaDB
-database (`MARIADB_*` variables) into the PostgreSQL database (`POSTGRES_*`
-variables). It applies `database/schema.postgres.sql` first, then copies
+This section documents the one-time MariaDB → PostgreSQL cutover, which has
+already been performed. `npm run db:migrate:postgres` copies all application
+data from a MariaDB database (`MARIADB_*` variables) into the PostgreSQL
+database (`POSTGRES_*` variables). It applies `database/schema.postgres.sql`
+first, then copies
 every table in foreign-key order using `ON CONFLICT DO NOTHING`, so it is
 safe to re-run — rows already present are skipped, not duplicated.
 

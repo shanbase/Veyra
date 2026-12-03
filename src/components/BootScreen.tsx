@@ -40,8 +40,8 @@ export function BootGate({ children }: { children: React.ReactNode }) {
     } else {
       finish();
     }
-    // Safety net: never hold the app hostage on a stalled font load.
-    const failsafe = window.setTimeout(finish, 2000);
+    // Safety net: never hold the splash hostage on a stalled font load.
+    const failsafe = window.setTimeout(finish, 1200);
     return () => {
       cancelled = true;
       window.clearTimeout(failsafe);

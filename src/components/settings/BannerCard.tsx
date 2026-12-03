@@ -36,7 +36,7 @@ export function BannerCard({ bannerUrl, mediaKind, uploading, cooldownLabel, coo
           {bannerUrl && mediaKind === "video" ? (
             <video src={bannerUrl} autoPlay muted loop playsInline className="h-full w-full object-cover" />
           ) : bannerUrl ? (
-            <img src={bannerUrl} alt="Profile banner image" className="h-full w-full object-cover" />
+            <img src={bannerUrl} alt="Profile banner image" className="h-full w-full object-cover" loading="lazy" />
           ) : null}
           {uploading && (
             <div className="absolute inset-0 flex items-center justify-center bg-background/50">

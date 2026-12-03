@@ -1,6 +1,6 @@
 # Administration and roles
 
-Veyra has three application roles stored in the `user_roles` MariaDB table:
+Veyra has three application roles stored in the `user_roles` database table:
 
 | Role | Label in UI | Powers |
 | --- | --- | --- |

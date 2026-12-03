@@ -5,7 +5,6 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
-import { AndroidUpdateCheck } from "@/components/AndroidUpdateCheck";
 import { MaintenanceGate } from "@/components/MaintenanceGate";
 import { BootGate, BootScreen } from "@/components/BootScreen";
 import { Analytics } from "@vercel/analytics/react";
@@ -20,6 +19,8 @@ const Pair = lazy(() => import("./pages/Pair"));
 const AdminDashboard = lazy(() => import("./pages/AdminDashboard"));
 const AddFriend = lazy(() => import("./pages/AddFriend"));
 const ChatLayout = lazy(() => import("./components/chat/ChatLayout"));
+// Native-only updater — keep Capacitor out of the web entry bundle.
+const AndroidUpdateCheck = lazy(() => import("./components/AndroidUpdateCheck"));
 
 const queryClient = new QueryClient();
 
@@ -30,8 +31,10 @@ function RouteLoading() {
 const App = () => (
   <QueryClientProvider client={queryClient}>
     <ThemeProvider defaultTheme="dark">
-        <AndroidUpdateCheck />
       <TooltipProvider>
+        <Suspense fallback={null}>
+          <AndroidUpdateCheck />
+        </Suspense>
         <Toaster />
         <Sonner />
         <BrowserRouter>

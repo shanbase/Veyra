@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect } from "react";
+import { useState, useRef, useEffect, lazy, Suspense, memo } from "react";
 import { useNavigate } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { apiFetch, isNativeVeyraApp } from "@/lib/api/nativeSession";
@@ -10,9 +10,6 @@ import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
 import { cn } from "@/lib/utils";
 import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2 } from "lucide-react";
-import PasswordSettings from "@/components/settings/PasswordSettings";
-import PrivacySettings from "@/components/settings/PrivacySettings";
-import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
 import { ProfileDetailsEditor } from "@/components/settings/ProfileDetailsEditor";
 import { FriendCodeCard } from "@/components/settings/FriendCodeCard";
 import { AvatarCard } from "@/components/settings/AvatarCard";
@@ -33,6 +30,11 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+
+// Lazy load heavy components
+const AvatarCropDialog = lazy(() => import("@/components/settings/AvatarCropDialog"));
+const PasswordSettingsLazy = lazy(() => import("@/components/settings/PasswordSettings"));
+const PrivacySettingsLazy = lazy(() => import("@/components/settings/PrivacySettings"));
 
 
 const PRONOUNS_MAX = 30;
@@ -101,7 +103,7 @@ const formatRemaining = (ms: number) => {
   return m > 0 ? `${m}m ${r}s` : `${r}s`;
 };
 
-export default function Settings() {
+const SettingsComponent = memo(function Settings() {
   const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -614,8 +616,12 @@ export default function Settings() {
       icon: Shield,
       content: (
         <div className="space-y-6">
-          <PasswordSettings />
-          <PrivacySettings />
+          <Suspense fallback={<SettingsCardSkeleton />}>
+            <PasswordSettingsLazy />
+          </Suspense>
+          <Suspense fallback={<SettingsCardSkeleton />}>
+            <PrivacySettingsLazy />
+          </Suspense>
         </div>
       ),
     },
@@ -688,13 +694,17 @@ export default function Settings() {
         </div>
       </div>
 
-      <AvatarCropDialog
-        open={!!cropFile}
-        file={cropFile}
-        onCancel={() => setCropFile(null)}
-        onCropped={handleCroppedUpload}
-        title="Crop your profile picture"
-      />
+      {cropFile && (
+        <Suspense fallback={null}>
+          <AvatarCropDialog
+            open={!!cropFile}
+            file={cropFile}
+            onCancel={() => setCropFile(null)}
+            onCropped={handleCroppedUpload}
+            title="Crop your profile picture"
+          />
+        </Suspense>
+      )}
 
       <AlertDialog open={!!bannerVideo} onOpenChange={(open) => { if (!open) setBannerVideo(null); }}>
         <AlertDialogContent>
@@ -713,17 +723,23 @@ export default function Settings() {
         </AlertDialogContent>
       </AlertDialog>
 
-      <AvatarCropDialog
-        open={!!cropBannerFile}
-        file={cropBannerFile}
-        onCancel={() => setCropBannerFile(null)}
-        onCropped={handleCroppedBannerUpload}
-        aspect={BANNER_ASPECT}
-        shape="rect"
-        title="Crop your banner"
-        outputWidth={1500}
-      />
+      {cropBannerFile && (
+        <Suspense fallback={null}>
+          <AvatarCropDialog
+            open={!!cropBannerFile}
+            file={cropBannerFile}
+            onCancel={() => setCropBannerFile(null)}
+            onCropped={handleCroppedBannerUpload}
+            aspect={BANNER_ASPECT}
+            shape="rect"
+            title="Crop your banner"
+            outputWidth={1500}
+          />
+        </Suspense>
+      )}
 
     </div>
   );
-}
+});
+
+export default SettingsComponent;
