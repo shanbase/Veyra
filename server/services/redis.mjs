@@ -85,33 +85,54 @@ export async function coalesce(key, operation) {
   return pending;
 }
 
+// Single-roundtrip read: fetch the epoch and the cached envelope together,
+// then validate the embedded epoch client-side. The envelope stores
+// { e: <epoch at write time>, v: <value> } under an epoch-agnostic key, so a
+// table invalidation (epoch INCR) instantly orphans every entry without a
+// second GET. Saves one full Redis round trip per cached select.
+const READ_CACHE_LUA = `
+local epoch = redis.call('GET', KEYS[2]) or '0'
+local raw = redis.call('GET', KEYS[1])
+if not raw then return {epoch, false} end
+return {epoch, raw}
+`;
+
 export async function cachedRead(userId, table, payload, operation) {
   const requestKey = digest(JSON.stringify([userId, table, payload]));
   return coalesce(requestKey, async () => {
     const redis = await readyClient();
     if (!redis) return operation();
     const epochKey = `veyra:v1:epoch:${table}`;
-    let valueKey;
-    let cached;
+    const valueKey = `veyra:v1:read:${table}:${requestKey}`;
+    let epoch = '0';
     try {
-      const epoch = await redis.get(epochKey) || '0';
-      valueKey = `veyra:v1:read:${table}:${epoch}:${requestKey}`;
-      cached = await redis.get(valueKey);
-      if (cached) return JSON.parse(cached);
+      const [rawEpoch, raw] = await redis.eval(READ_CACHE_LUA, {
+        keys: [valueKey, epochKey],
+        arguments: [],
+      });
+      epoch = String(rawEpoch ?? '0');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.e === Number(epoch)) return parsed.v;
+      }
     } catch (error) {
-      console.warn('Redis read cache failed; using MariaDB:', error.message);
+      console.warn('Redis read cache failed; using database:', error.message);
       redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
       return operation();
     }
 
     // Keep database failures outside the Redis fallback catch so a failed
-    // MariaDB query is never accidentally issued a second time.
+    // database query is never accidentally issued a second time.
     const value = await operation();
     const serialized = JSON.stringify(value);
     if (Buffer.byteLength(serialized) <= 256 * 1024) {
-      try { await redis.set(valueKey, serialized, { EX: 5 }); }
-      catch (error) {
-        console.warn('Redis cache write failed; returning MariaDB result:', error.message);
+      try {
+        // Embed the epoch captured BEFORE the query ran: if a write bumped
+        // the epoch while operation() executed, this entry is born stale and
+        // simply never matches — same guarantee the old epoch-scoped key had.
+        await redis.set(valueKey, JSON.stringify({ e: Number(epoch), v: value }), { EX: 5 });
+      } catch (error) {
+        console.warn('Redis cache write failed; returning database result:', error.message);
         redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
       }
     }
@@ -430,12 +451,28 @@ export function normalizeUserRoles(rows) {
 // Admin/super-admin flags are read on nearly every API request. Cache them
 // per user; writes to user_roles invalidate the specific users' keys (see
 // invalidateUserRole) so changes propagate immediately.
+// In-memory tier: policy() calls this on every /api/data request and Redis is
+// remote — a warm lambda skipping the GET saves a full round trip. 15s bounds
+// cross-instance revocation lag; invalidateUserRole clears this instance's
+// copy immediately.
+const ROLE_MEM_TTL_MS = 15_000;
+const ROLE_MEM_MAX = 10_000;
+const roleMemoryCache = new Map(); // userId -> { roles, until }
+
 export async function cachedUserRoles(userId) {
+  const mem = roleMemoryCache.get(userId);
+  if (mem && mem.until > Date.now()) {
+    return mem.roles.super && !mem.roles.admin ? { admin: true, super: true } : mem.roles;
+  }
+  if (mem) roleMemoryCache.delete(userId);
   const key = `veyra:v1:roles:${userId}`;
   const cached = await redisGetJson(key);
   if (cached && typeof cached.admin === 'boolean' && typeof cached.super === 'boolean') {
     // Entries cached before super_admin implied admin still have admin=false.
-    return cached.super && !cached.admin ? { admin: true, super: true } : cached;
+    const roles = cached.super && !cached.admin ? { admin: true, super: true } : cached;
+    if (roleMemoryCache.size >= ROLE_MEM_MAX) roleMemoryCache.clear();
+    roleMemoryCache.set(userId, { roles, until: Date.now() + ROLE_MEM_TTL_MS });
+    return roles;
   }
   // Lazy import: pulling db.mjs in at module load would keep scripts/tests
   // that only need Redis helpers alive on an open DB pool.
@@ -443,11 +480,14 @@ export async function cachedUserRoles(userId) {
   const [rows] = await pool.execute('SELECT role FROM user_roles WHERE user_id = ?', [userId]);
   const roles = normalizeUserRoles(rows);
   await redisSetJson(key, roles, ROLE_TTL_SECONDS);
+  if (roleMemoryCache.size >= ROLE_MEM_MAX) roleMemoryCache.clear();
+  roleMemoryCache.set(userId, { roles, until: Date.now() + ROLE_MEM_TTL_MS });
   return roles;
 }
 
 export async function invalidateUserRole(...userIds) {
   const ids = [...new Set(userIds.filter(Boolean))];
+  for (const id of ids) roleMemoryCache.delete(id);
   if (ids.length) await redisDel(...ids.map((id) => `veyra:v1:roles:${id}`));
 }
 

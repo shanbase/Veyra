@@ -103,8 +103,36 @@ export async function createSession(userId, res) {
 
 const SESS_CACHE_TTL = 60;
 const sessCacheKey = (tokenHash) => `veyra:v1:sess:${tokenHash}`;
+// In-memory tier in front of Redis: session lookups run on every API call and
+// Redis lives in Singapore — a warm lambda paying ~200ms per GET is the
+// difference between a fast and a slow p75. 15s bounds how long a revoked
+// session can linger on this instance (Redis invalidation still applies to
+// every other instance immediately).
+const SESS_MEM_TTL_MS = 15_000;
+const SESS_MEM_MAX = 10_000;
+const sessionMemoryCache = new Map(); // tokenHash -> { row, until }
+
+function memorySession(tokenHash) {
+  const hit = sessionMemoryCache.get(tokenHash);
+  if (!hit) return null;
+  if (hit.until <= Date.now()) {
+    sessionMemoryCache.delete(tokenHash);
+    return null;
+  }
+  return hit.row;
+}
+
+function rememberSession(tokenHash, row) {
+  if (sessionMemoryCache.size >= SESS_MEM_MAX) sessionMemoryCache.clear();
+  const sessionMs = new Date(row.expires_at).getTime() - Date.now();
+  sessionMemoryCache.set(tokenHash, {
+    row,
+    until: Date.now() + Math.min(SESS_MEM_TTL_MS, Math.max(1000, sessionMs)),
+  });
+}
 
 async function cacheSessionRow(tokenHash, row) {
+  rememberSession(tokenHash, row);
   const expiresMs = new Date(row.expires_at).getTime();
   const ttl = Math.min(SESS_CACHE_TTL, Math.max(1, Math.floor((expiresMs - Date.now()) / 1000)));
   await redisSetJson(sessCacheKey(tokenHash), row, ttl);
@@ -112,6 +140,7 @@ async function cacheSessionRow(tokenHash, row) {
 
 export async function invalidateSessionHashes(...tokenHashes) {
   const hashes = [...new Set(tokenHashes.filter(Boolean))];
+  for (const hash of hashes) sessionMemoryCache.delete(hash);
   if (hashes.length) await redisDel(...hashes.map(sessCacheKey));
 }
 
@@ -125,11 +154,18 @@ export async function authenticateRequest(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Authentication required.' });
   const tokenHash = hashToken(token);
   try {
-    // Session lookups run on every API call; cache them briefly in Redis.
-    // Revocation paths delete the key explicitly, so a revoked session dies
-    // immediately rather than lingering for the TTL.
+    // Session lookups run on every API call; cache them briefly — first in
+    // process memory, then Redis. Revocation paths delete both, so a revoked
+    // session dies within SESS_MEM_TTL_MS on this instance and immediately
+    // everywhere else.
+    const memoryHit = memorySession(tokenHash);
+    if (memoryHit && new Date(memoryHit.expires_at).getTime() > Date.now()) {
+      req.user = { ...memoryHit, user_metadata: { username: memoryHit.username, display_name: memoryHit.display_name } };
+      return next();
+    }
     const cached = await redisGetJson(sessCacheKey(tokenHash));
     if (cached && new Date(cached.expires_at).getTime() > Date.now()) {
+      rememberSession(tokenHash, cached);
       req.user = { ...cached, user_metadata: { username: cached.username, display_name: cached.display_name } };
       return next();
     }

@@ -520,7 +520,9 @@ function makeReadPool(envVar) {
         ssl: false,
         max: Number(process.env.POSTGRES_READ_POOL_SIZE || 2),
         idleTimeoutMillis: 5000,
-        connectionTimeoutMillis: 30000,
+        // A dead replica must fail over fast — 30s stalls were the p99/p999
+        // killer once the regional tier went live.
+        connectionTimeoutMillis: 5000,
         allowExitOnIdle: false,
         options: '-c timezone=UTC',
       });

@@ -30,12 +30,13 @@ export async function queryDataUncached(userId, payload) {
     // POSTGRES_READ_URL is configured). Writes and consistency-sensitive
     // queries below always use the primary.
     const countRequested = payload.count === 'exact';
-    let count = null;
-    if (countRequested) {
-      const [countRows] = await readPool().execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs);
-      count = Number(countRows[0]?.total || 0);
-    }
-    if (payload.head) return { data: null, count };
+    // COUNT and the row SELECT are independent — run them concurrently so a
+    // counted query costs one round trip of latency, not two.
+    const countPromise = countRequested
+      ? readPool().execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs)
+          .then(([rows]) => Number(rows[0]?.total || 0))
+      : null;
+    if (payload.head) return { data: null, count: countPromise ? await countPromise : null };
     const order = (payload.order || []).map(({ column, ascending }) => `${identifier(column, columns)} ${ascending === false ? 'DESC' : 'ASC'}`).join(', ');
     const limit = Math.min(Math.max(Number(payload.limit ?? 100), 0), 500);
     const offset = Math.max(Number(payload.offset || 0), 0);
@@ -43,7 +44,7 @@ export async function queryDataUncached(userId, payload) {
       `SELECT ${requested} FROM \`${table}\` t WHERE ${whereSql}${order ? ` ORDER BY ${order}` : ''} LIMIT ${limit} OFFSET ${offset}`,
       whereArgs,
     );
-    return { data: payload.single ? rows[0] ?? null : rows, count };
+    return { data: payload.single ? rows[0] ?? null : rows, count: countPromise ? await countPromise : null };
   }
 
   if (operation === 'insert' || operation === 'upsert') {
