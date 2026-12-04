@@ -1,106 +1,106 @@
-import { AwsClient } from 'aws4fetch';
-
-// File-storage provider switch.
+// File-storage provider.
 //
-// USE_SUPABASESTORAGE: anything other than 'false' keeps Supabase Storage
-// (the default, including when the variable is unset). Setting it to 'false'
-// routes uploads/reads through Altare U3 (S3-compatible) buckets whose
-// credentials are injected per bucket by `altr u3 attach` as
-// <PREFIX>_ENDPOINT / _REGION / _BUCKET / _ACCESS_KEY_ID / _SECRET_ACCESS_KEY.
+// Primary: the self-hosted bucket API (github.com/shanbase/postgresql —
+// veyra-postgres). Object bytes live as files on that server's disk; Postgres
+// keeps only the index. This module talks to it over HTTP:
 //
-// Supabase is still required for Realtime and presence either way — this only
-// governs object storage.
-export function supabaseStorageEnabled() {
-  return String(process.env.USE_SUPABASESTORAGE ?? 'true').trim().toLowerCase() !== 'false';
+//   BUCKET_API_URL — base URL of the bucket API, e.g. http://<host>:<port>
+//                    or https://<app>.go.altare.global
+//   BUCKET_TOKEN   — the API's bearer token (same value as BUCKET_TOKEN in
+//                    the postgresql repo's .env / .pg-credentials)
+//
+// Browsers never see BUCKET_TOKEN: uploads/downloads use short-lived HMAC
+// presigned URLs (?sig=&exp=) that this module mints with the token. The
+// bucket API verifies them — see lib/buckets.mjs in that repo.
+//
+// Fallback: when BUCKET_API_URL/BUCKET_TOKEN are unset, Supabase Storage is
+// used exactly as before (Supabase is still required for Realtime/presence
+// either way — this only governs object storage).
+import { createHmac } from 'node:crypto';
+
+export function bucketStorageEnabled() {
+  return Boolean(bucketConfig());
 }
 
-export function u3StorageEnabled() {
-  return !supabaseStorageEnabled();
+export function bucketConfig() {
+  const base = String(process.env.BUCKET_API_URL || '').trim().replace(/\/+$/, '');
+  const token = String(process.env.BUCKET_TOKEN || '').trim();
+  if (!base || !token) return null;
+  return { base, token };
 }
 
-// Logical bucket name (what the API and clients use) -> env prefix injected
-// by `altr u3 attach <bucket> Veyra --prefix <PREFIX>`.
-const U3_PREFIX = {
-  avatars: 'AVATARS',
-  banners: 'BANNERS',
-  'chat-images': 'CHAT_IMAGES',
-  'chat-videos': 'CHAT_VIDEOS',
-  'chat-voice': 'CHAT_VOICE',
-};
+// Logical bucket -> creation spec. maxMB mirrors the per-bucket caps enforced
+// by /api/storage/* routes (avatars/banners 25 MB, chat media 45-50 MB) and
+// is also enforced server-side by the bucket API itself.
+const BUCKET_SPECS = [
+  { name: 'avatars', public: true, maxMB: 25 },
+  { name: 'banners', public: true, maxMB: 25 },
+  { name: 'chat-images', public: false, maxMB: 50 },
+  { name: 'chat-videos', public: false, maxMB: 50 },
+  { name: 'chat-voice', public: false, maxMB: 45 },
+];
 
-// U3 bucket name -> logical name, used to map stored object URLs back to the
-// bucket names clients send to /api/storage/chat-read.
-export const U3_BUCKET_ALIASES = {
-  'veyra-avatars': 'avatars',
-  'veyra-banners': 'banners',
-  'veyra-chat-images': 'chat-images',
-  'veyra-chat-videos': 'chat-videos',
-  'veyra-chat-voice': 'chat-voice',
-};
+let bucketsReady = null;
 
-export function u3Config(bucket) {
-  const prefix = U3_PREFIX[bucket];
-  if (!prefix) return null;
-  const read = (key) => String(process.env[`${prefix}_${key}`] || '').trim();
-  const endpoint = read('ENDPOINT').replace(/\/+$/, '');
-  const name = read('BUCKET');
-  const accessKeyId = read('ACCESS_KEY_ID');
-  const secretAccessKey = read('SECRET_ACCESS_KEY');
-  if (!endpoint || !name || !accessKeyId || !secretAccessKey) return null;
-  return {
-    endpoint,
-    region: read('REGION') || 'asia',
-    bucket: name,
-    accessKeyId,
-    secretAccessKey,
-  };
+// Idempotently create/update the five logical buckets on the bucket API.
+// Runs once per process; failures are retried on the next call.
+export async function bucketEnsureBuckets() {
+  const cfg = bucketConfig();
+  if (!cfg) return false;
+  if (!bucketsReady) {
+    bucketsReady = (async () => {
+      for (const spec of BUCKET_SPECS) {
+        const res = await fetch(`${cfg.base}/buckets`, {
+          method: 'PUT',
+          headers: {
+            'content-type': 'application/json',
+            authorization: `Bearer ${cfg.token}`,
+          },
+          body: JSON.stringify(spec),
+        });
+        if (!res.ok) throw new Error(`bucket setup failed for ${spec.name}: HTTP ${res.status}`);
+      }
+      return true;
+    })();
+    bucketsReady.catch(() => { bucketsReady = null; });
+  }
+  return bucketsReady;
 }
 
-function u3Client(cfg) {
-  return new AwsClient({
-    accessKeyId: cfg.accessKeyId,
-    secretAccessKey: cfg.secretAccessKey,
-    region: cfg.region,
-    service: 's3',
-  });
+// URL path for a key: each segment is percent-encoded, '/' separators kept.
+function encodeKey(key) {
+  return String(key).split('/').map(encodeURIComponent).join('/');
 }
 
-function encodePath(path) {
-  return path.split('/').map(encodeURIComponent).join('/');
-}
-
-// Canonical public address for an object. For public buckets (avatars,
-// banners) this URL serves the file directly; for private chat buckets it is
-// only a stable identifier — /api/storage/chat-read swaps in a presigned GET.
-export function u3ObjectUrl(bucket, path) {
-  const cfg = u3Config(bucket);
+// Canonical stored URL for an object — what goes into messages/profiles.
+// For public buckets (avatars, banners) this URL serves the file directly;
+// for private chat buckets it is only a stable identifier — /api/storage/
+// chat-read swaps in a presigned GET.
+export function bucketObjectUrl(bucket, key) {
+  const cfg = bucketConfig();
   if (!cfg) return null;
-  return `https://${cfg.bucket}.u3.altare.global/${encodePath(path)}`;
+  return `${cfg.base}/b/${bucket}/${encodeKey(key)}`;
 }
 
-// Presigned S3 PUT for direct browser uploads.
-export async function u3PresignUpload(bucket, path, expiresSeconds = 900) {
-  const cfg = u3Config(bucket);
+// HMAC presigned URL for a single method+bucket+key. The bucket API computes
+// the same signature — keep the payload format in sync with signedUrlOk()
+// in lib/buckets.mjs of the postgresql repo.
+function presign(method, bucket, key, expiresInSeconds) {
+  const cfg = bucketConfig();
   if (!cfg) return null;
-  const url = new URL(`${cfg.endpoint}/${cfg.bucket}/${encodePath(path)}`);
-  url.searchParams.set('X-Amz-Expires', String(expiresSeconds));
-  const signed = await u3Client(cfg).sign(url, {
-    method: 'PUT',
-    aws: { signQuery: true },
-  });
-  return signed.url;
+  const exp = Math.floor(Date.now() / 1000) + expiresInSeconds;
+  const payload = `${method} /b/${bucket}/${key} ${exp}`;
+  const sig = createHmac('sha256', cfg.token).update(payload).digest('hex');
+  return `${cfg.base}/b/${bucket}/${encodeKey(key)}?sig=${sig}&exp=${exp}`;
 }
 
-// Presigned S3 GET for authorized viewers (chat-read membership checks run
+// Presigned PUT for direct browser uploads.
+export function bucketPresignUpload(bucket, key, expiresInSeconds = 900) {
+  return presign('PUT', bucket, key, expiresInSeconds);
+}
+
+// Presigned GET for authorized viewers (chat-read membership checks run
 // before this is called).
-export async function u3PresignDownload(bucket, path, expiresSeconds = 3600) {
-  const cfg = u3Config(bucket);
-  if (!cfg) return null;
-  const url = new URL(`${cfg.endpoint}/${cfg.bucket}/${encodePath(path)}`);
-  url.searchParams.set('X-Amz-Expires', String(expiresSeconds));
-  const signed = await u3Client(cfg).sign(url, {
-    method: 'GET',
-    aws: { signQuery: true },
-  });
-  return signed.url;
+export function bucketPresignDownload(bucket, key, expiresInSeconds = 3600) {
+  return presign('GET', bucket, key, expiresInSeconds);
 }

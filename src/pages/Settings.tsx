@@ -212,11 +212,11 @@ export default function Settings() {
       body: JSON.stringify({ bucket, contentType, size: data.size }),
     });
     const signedUpload = await signResponse.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
-    if (!signResponse.ok || !signedUpload.publicUrl || (signedUpload.mode !== 'u3' && (!signedUpload.path || !signedUpload.token))) {
+    if (!signResponse.ok || !signedUpload.publicUrl || (signedUpload.mode !== 'bucket' && (!signedUpload.path || !signedUpload.token))) {
       throw new Error(signedUpload.error || 'Could not prepare the profile image upload.');
     }
 
-    if (signedUpload.mode === 'u3') {
+    if (signedUpload.mode === 'bucket') {
       if (!signedUpload.uploadUrl) throw new Error('Could not prepare the profile image upload.');
       const put = await fetch(signedUpload.uploadUrl, {
         method: 'PUT',

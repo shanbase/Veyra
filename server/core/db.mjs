@@ -311,6 +311,9 @@ function createPgPool(config = pgConfig()) {
     execute,
     getConnection,
     end: () => pgPool.end(),
+    // Load stats for replica selection: active = checked-out clients,
+    // waiting = clients queued because the pool is saturated.
+    stats: () => ({ active: pgPool.totalCount - pgPool.idleCount, waiting: pgPool.waitingCount }),
   };
 }
 
@@ -470,75 +473,115 @@ export const pool = {
 };
 
 // Read replicas: POSTGRES_READ_URL (default) plus optional per-region URLs
-// POSTGRES_READ_URL_US / POSTGRES_READ_URL_EU (Postgres dialect only).
-// app.mjs sets the request region from the Vercel geo header; user-facing
-// SELECTs go to the matching replica while writes/auth/consistency-sensitive
-// reads stay on the primary pool. Unset URLs degrade to the primary pool.
+// POSTGRES_READ_URL_SG / POSTGRES_READ_URL_AMS (Postgres dialect only).
+// Each variable accepts a COMMA-SEPARATED list of postgres:// URLs — every
+// read picks the least-busy node in the region and fails over to its
+// siblings, then the primary, on connection errors. app.mjs sets the
+// request region from the Vercel geo header; user-facing SELECTs go to the
+// matching region's replicas while writes/auth/consistency-sensitive reads
+// stay on the primary pool. Unset URLs degrade to the primary pool.
 // DISABLE_REGIONAL_DB=true bypasses every read replica — all queries use the
 // primary — for when the replica tier is down or unwanted.
 export const regionStore = new AsyncLocalStorage();
 const readReplicasDisabled = /^(1|true|yes)$/i.test(String(process.env.DISABLE_REGIONAL_DB || '').trim());
-if (readReplicasDisabled && (process.env.POSTGRES_READ_URL || process.env.POSTGRES_READ_URL_US || process.env.POSTGRES_READ_URL_EU)) {
+if (readReplicasDisabled && (process.env.POSTGRES_READ_URL || process.env.POSTGRES_READ_URL_SG || process.env.POSTGRES_READ_URL_AMS)) {
   console.warn('DISABLE_REGIONAL_DB is set — ignoring POSTGRES_READ_URL* and serving all reads from the primary.');
 }
 
-const US_REGIONS = new Set(
-  'US CA MX BZ GT SV HN NI CR PA CU DO HT JM PR TT BB BS AG DM GD KN LC VC AI MS TC VG KY BM GF FK BR AR CL CO PE VE EC BO PY UY GY SR'.split(' ')
+// Region split: Singapore replicas serve Asia + Middle East + Oceania
+// (closest to SG); Amsterdam replicas serve the rest of the world
+// (Europe, the Americas, Africa). Anything not listed goes to 'ams'.
+const SG_REGIONS = new Set(
+  'CN JP KP KR MN TW HK MO VN TH KH LA MM MY SG BN ID PH TL IN PK BD LK NP BT MV AF KZ KG UZ TM TJ IR IQ IL PS JO LB SY SA AE BH QA KW OM YE TR CY GE AM AZ AU NZ FJ PG SB VU NC PF WS TO KI FM MH PW NR TV CK NU AS GU MP NF'.split(' ')
 );
 export function regionForCountry(country) {
   const c = String(country || '').toUpperCase();
   if (!c) return null;
-  return US_REGIONS.has(c) ? 'us' : 'eu';
+  return SG_REGIONS.has(c) ? 'sg' : 'ams';
 }
 export function currentRegion() {
   return regionStore.getStore() || null;
 }
 
+// Connection-level failures worth failing over on; query-level errors
+// (bad SQL, constraint violations) still propagate to the caller.
+const isReplicaConnError = (error) =>
+  ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'PROTOCOL_CONNECTION_LOST', 'ECONNABORTED'].includes(error?.code)
+  || /connection|timeout|terminated|unreachable|too many connections/i.test(String(error?.message || ''));
+
 function makeReadPool(envVar) {
   if (!isPostgres || readReplicasDisabled) return null;
-  const url = String(process.env[envVar] || '').trim();
-  if (!url) return null;
-  try {
-    const replica = createPgPool({
-      connectionString: url,
-      ssl: false,
-      max: Number(process.env.POSTGRES_READ_POOL_SIZE || 2),
-      idleTimeoutMillis: 5000,
-      connectionTimeoutMillis: 30000,
-      allowExitOnIdle: false,
-      options: '-c timezone=UTC',
-    });
-    replica.query('SELECT 1').catch((error) =>
-      console.error(`Postgres read replica (${envVar}) unreachable:`, error?.message || error));
-    // A dead replica must not take down reads: connection-level failures fall
-    // back to the primary pool. Query-level errors still propagate.
-    const isConnError = (error) =>
-      ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN'].includes(error?.code)
-      || /connection|timeout|terminated|unreachable/i.test(String(error?.message || ''));
-    const fallback = (fn) => (sql, params) =>
-      fn(sql, params).catch((error) => (isConnError(error) ? pool.query(sql, params) : Promise.reject(error)));
-    return {
-      query: fallback(replica.query),
-      execute: fallback(replica.execute),
-      getConnection: replica.getConnection,
-      end: replica.end,
-    };
-  } catch {
-    return null;
+  const urls = String(process.env[envVar] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  const members = [];
+  for (const url of urls) {
+    try {
+      const replica = createPgPool({
+        connectionString: url,
+        ssl: false,
+        max: Number(process.env.POSTGRES_READ_POOL_SIZE || 2),
+        idleTimeoutMillis: 5000,
+        connectionTimeoutMillis: 30000,
+        allowExitOnIdle: false,
+        options: '-c timezone=UTC',
+      });
+      replica.query('SELECT 1').catch((error) =>
+        console.error(`Postgres read replica (${envVar}) unreachable:`, error?.message || error));
+      members.push(replica);
+    } catch {
+      // Malformed URL — skip this node.
+    }
   }
+  if (!members.length) return null;
+
+  // Load score: queued (waiting) clients dominate, then active clients.
+  // Random jitter breaks ties so nodes share traffic even at idle.
+  const score = (member) => {
+    const s = member.stats?.() || {};
+    return (s.waiting || 0) * 1000 + (s.active || 0) + Math.random();
+  };
+  const byLoad = () => [...members].sort((a, b) => score(a) - score(b));
+
+  // Try each replica in least-loaded order; connection failures advance to
+  // the next sibling, and total replica failure falls back to the primary.
+  const query = async (sql, params) => {
+    for (const member of byLoad()) {
+      try {
+        return await member.query(sql, params);
+      } catch (error) {
+        if (!isReplicaConnError(error)) throw error;
+      }
+    }
+    return pool.query(sql, params);
+  };
+
+  return {
+    query,
+    execute: query,
+    getConnection: async () => {
+      for (const member of byLoad()) {
+        try {
+          return await member.getConnection();
+        } catch (error) {
+          if (!isReplicaConnError(error)) throw error;
+        }
+      }
+      return pool.getConnection();
+    },
+    end: () => Promise.all(members.map((m) => m.end())),
+  };
 }
 
 const readPoolDefault = makeReadPool('POSTGRES_READ_URL');
-const readPoolUS = makeReadPool('POSTGRES_READ_URL_US');
-const readPoolEU = makeReadPool('POSTGRES_READ_URL_EU');
+const readPoolSG = makeReadPool('POSTGRES_READ_URL_SG');
+const readPoolAMS = makeReadPool('POSTGRES_READ_URL_AMS');
 
 // Back-compat: the original single-replica export.
 export const poolRead = readPoolDefault || pool;
 
-// Region-aware read pool for the current request. Falls back: region pool ?
-// default replica ? primary.
+// Region-aware read pool for the current request. Falls back: region pool →
+// default replica → primary.
 export function readPool() {
   const region = currentRegion();
-  const regional = region === 'us' ? readPoolUS : region === 'eu' ? readPoolEU : null;
+  const regional = region === 'sg' ? readPoolSG : region === 'ams' ? readPoolAMS : null;
   return regional || readPoolDefault || pool;
 }

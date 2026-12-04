@@ -74,8 +74,8 @@ async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voi
     console.error("Chat upload prep failed:", { status: response.status, signed });
     throw new Error(signed.error || `Upload prep failed (${response.status})`);
   }
-  if (signed.mode === "u3") {
-    // Altare U3: plain presigned PUT to S3 — no SDK needed.
+  if (signed.mode === "bucket") {
+    // Self-hosted bucket API: plain presigned PUT — no SDK needed.
     if (!signed.uploadUrl) throw new Error("Could not prepare the media upload.");
     const put = await fetch(signed.uploadUrl, {
       method: "PUT",
@@ -84,7 +84,7 @@ async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voi
     });
     if (!put.ok) {
       const errorText = await put.text().catch(() => "");
-      console.error("U3 upload failed:", { status: put.status, errorText });
+      console.error("Bucket upload failed:", { status: put.status, errorText });
       throw new Error(`Upload failed (${put.status})`);
     }
     return signed.publicUrl;

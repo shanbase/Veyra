@@ -12,7 +12,7 @@ import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbCon
 import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
 import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from '../services/redis.mjs';
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
-import { u3StorageEnabled, u3Config, u3ObjectUrl, u3PresignUpload, u3PresignDownload } from '../services/storage.mjs';
+import { bucketStorageEnabled, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
 import { assertQueuesConfig } from '../services/queues.mjs';
 
 const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -141,7 +141,7 @@ export function createApp() {
     next();
   });
   // Geo routing for read replicas: Vercel injects x-vercel-ip-country on every
-  // request; map it to 'us'/'eu' so readPool() picks the nearest replica.
+  // request; map it to 'sg'/'ams' so readPool() picks the nearest replica pair.
   // Requests without the header (Altare API, direct) keep the default pool.
   app.use((req, _res, next) => {
     const region = regionForCountry(req.headers['x-vercel-ip-country']);
@@ -391,13 +391,12 @@ export function createApp() {
     if (limited && !limited.allowed) {
       return res.status(429).json({ error: 'Too many uploads. Please slow down and try again.' });
     }
-    if (u3StorageEnabled()) {
-      const cfg = u3Config(bucket);
-      if (!cfg) return res.status(503).json({ error: 'Profile image storage is not configured.' });
+    if (bucketStorageEnabled()) {
       try {
+        await bucketEnsureBuckets();
         const path = `${req.user.id}/${bucket === 'avatars' ? 'avatar' : 'banner'}`;
-        const uploadUrl = await u3PresignUpload(bucket, path);
-        res.json({ mode: 'u3', path, uploadUrl, publicUrl: u3ObjectUrl(bucket, path), contentType });
+        const uploadUrl = bucketPresignUpload(bucket, path);
+        res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
       } catch (error) {
         console.error('Profile image upload link failed:', error);
         res.status(503).json({ error: 'Profile image storage is not configured.' });
@@ -453,11 +452,11 @@ export function createApp() {
         return res.status(400).json({ error: 'Voice uploads must be audio.' });
       }
     }
-    if (u3StorageEnabled()) {
-      if (!u3Config(bucket)) return res.status(503).json({ error: 'Chat media storage is not configured.' });
+    if (bucketStorageEnabled()) {
       try {
-        const uploadUrl = await u3PresignUpload(bucket, path);
-        res.json({ mode: 'u3', path, uploadUrl, publicUrl: u3ObjectUrl(bucket, path), contentType });
+        await bucketEnsureBuckets();
+        const uploadUrl = bucketPresignUpload(bucket, path);
+        res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
       } catch (error) {
         console.error('Chat media upload link failed:', error);
         res.status(503).json({ error: 'Chat media storage is not configured.' });
@@ -499,17 +498,17 @@ export function createApp() {
         );
         if (!members.length) return res.status(403).json({ error: 'You cannot access this conversation media.' });
       }
-      if (u3StorageEnabled()) {
-        // U3 mode: chat buckets stay private — membership was verified above,
-        // now mint short-lived presigned GETs. Cache them like the Supabase
-        // signed URLs (50 min of a 60 min lifetime).
-        const u3SignCacheKey = ({ bucket, path }) =>
-          `veyra:v1:sign:u3:${bucket}:${createHash('sha256').update(path).digest('hex').slice(0, 32)}`;
+      if (bucketStorageEnabled()) {
+        // Bucket mode: chat buckets stay private — membership was verified
+        // above, now mint short-lived presigned GETs. Cache them like the
+        // Supabase signed URLs (50 min of a 60 min lifetime).
+        const bucketSignCacheKey = ({ bucket, path }) =>
+          `veyra:v1:sign:bucket:${bucket}:${createHash('sha256').update(path).digest('hex').slice(0, 32)}`;
         const signed = await Promise.all(validated.map(async ({ bucket, path }) => {
-          const key = u3SignCacheKey({ bucket, path });
+          const key = bucketSignCacheKey({ bucket, path });
           const cached = await redisGetJson(key);
           if (cached) return { key: `${bucket}/${path}`, url: cached };
-          const url = await u3PresignDownload(bucket, path).catch(() => null);
+          const url = bucketPresignDownload(bucket, path);
           if (url) await redisSetJson(key, url, 3000);
           return { key: `${bucket}/${path}`, url };
         }));

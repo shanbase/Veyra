@@ -9,13 +9,13 @@ Desktop and Android installers are built and released through GitHub Actions. Se
 - **PostgreSQL** stores the 19 messaging and product data tables plus the authentication tables for users, sessions, email tokens, and Google identities.
 - **PostgreSQL and the Node API** manage accounts, password hashes, sessions, email verification, and password recovery.
 - **Sequenzy** sends account verification and password reset emails through its transactional API.
-- **Supabase Storage or Altare U3** stores avatars, banners, chat images, videos, and voice messages. `USE_SUPABASESTORAGE=false` switches object storage to U3 buckets (chat buckets stay private behind membership-checked presigned URLs); Supabase remains required for Realtime and presence either way. See [docs/storage.md](docs/storage.md).
+- **Self-hosted bucket API or Supabase Storage** stores avatars, banners, chat images, videos, and voice messages. Setting `BUCKET_API_URL` + `BUCKET_TOKEN` switches object storage to the homemade bucket service (files on disk + Postgres index, chat buckets stay private behind membership-checked presigned URLs); Supabase remains the fallback provider and is always required for Realtime and presence. See [docs/storage.md](docs/storage.md).
 - **Node.js** API and PostgreSQL power accounts and application data. The API can run on a server or as a Vercel Function.
 - **Supabase Realtime** carries presence and lightweight, member-scoped database change notices. Redis provides short-lived authenticated read caching, request coalescing, shared rate limiting, and a bounded retry queue for change notices; the database remains the permanent source of truth.
 - **Message content encryption:** sensitive message text (`messages`, `global_messages`, `announcement_messages` content and poll questions) is encrypted with AES-256-GCM on the server before reaching the database. This is encryption at rest, not end-to-end encryption — the API decrypts for authorized reads and moderation. See [docs/message-encryption.md](docs/message-encryption.md).
 - **Optional Altare Queues:** background jobs such as notification delivery can be published to an external queue, fully disabled by default with inline fallback. See [docs/queues.md](docs/queues.md).
 
-For the full inventory of hosted services (Altare databases, Redis, U3 storage, Supabase Realtime, Sequenzy, Google OAuth, ntfy, FCM, hCaptcha, GIPHY), see [docs/services.md](docs/services.md).
+For the full inventory of hosted services (Altare databases, Redis, bucket storage, Supabase Realtime, Sequenzy, Google OAuth, ntfy, FCM, hCaptcha, GIPHY), see [docs/services.md](docs/services.md).
 
 PostgreSQL, Google OAuth, and Sequenzy credentials stay on the server. The browser uses Supabase for Storage, presence, and receiving scoped change notices.
 
@@ -181,7 +181,6 @@ Users without a `notification_preferences` row get schema defaults: DMs and anno
 | `npm run db:encrypt:messages` | Encrypt existing plaintext message rows (`-- --dry-run` to preview) |
 | `npm run db:grant-role` | Grant/revoke a user role: `npm run db:grant-role -- <username-or-email> <user\|admin\|super_admin\|none>` |
 | `npm run db:import:legacy` | Import Supabase Postgres app tables into the configured database |
-| `npm run SS:migrate:ALTR` | Copy Supabase Storage objects into Altare U3 buckets (`-- --dry-run`, `-- --rewrite-urls`) |
 | `npm run lint` | Run ESLint |
 | `npm test` | Run server unit tests |
 

@@ -3,98 +3,81 @@
 Veyra stores avatars, banners, and chat media (images, videos, voice notes,
 files) in object storage. Two providers are supported:
 
-- **Supabase Storage** (default) — `USE_SUPABASESTORAGE` unset or `true`.
-- **Altare U3** (S3-compatible) — `USE_SUPABASESTORAGE=false`.
+- **Self-hosted bucket API** (preferred) — set `BUCKET_API_URL` + `BUCKET_TOKEN`.
+- **Supabase Storage** (fallback) — used when the bucket env vars are unset.
 
 Supabase is **always** still required for Realtime broadcasts and presence;
 this switch only moves object storage. Existing objects are never moved
-automatically — see [Migrating to U3](#migrating-to-u3) below.
+automatically.
 
-## Altare U3 setup
+## Self-hosted bucket API
 
-Buckets live in the `asia` location (Bangkok/Jakarta — closest U3 region to
-the Mongolia-hosted stack). One bucket per logical bucket, created on the
-team that hosts the app:
+The bucket API lives in the [`shanbase/postgresql`](https://github.com/shanbase/postgresql)
+repo (`veyra-postgres`). It is a single Node.js process that supervises an
+embedded PostgreSQL **and** serves an S3-lite object API on a second port:
 
-```sh
-altr u3 create veyra-avatars   --location asia --team Secondary
-altr u3 create veyra-banners   --location asia --team Secondary
-altr u3 create veyra-chat-images --location asia --team Secondary
-altr u3 create veyra-chat-videos --location asia --team Secondary
-altr u3 create veyra-chat-voice  --location asia --team Secondary
-```
+- Object **bytes** are plain files under `BUCKET_DIR` (`<bucket>/<key>`).
+- Postgres (database `veyra`, role `veyra_buckets`) keeps only the index:
+  path, content-type, size, owner, timestamps — so `pg_dump` stays small.
+- Buckets are created/updated automatically by the API on first use
+  (`avatars`/`banners` public, `chat-*` private, per-bucket size caps).
 
-Attach each bucket to the app — this creates a bucket-scoped access key and
-injects the env vars, then redeploys:
+### Setup on Altare
 
-```sh
-altr u3 attach veyra-avatars     Veyra --prefix AVATARS     --team Secondary
-altr u3 attach veyra-banners     Veyra --prefix BANNERS     --team Secondary
-altr u3 attach veyra-chat-images Veyra --prefix CHAT_IMAGES --team Secondary
-altr u3 attach veyra-chat-videos Veyra --prefix CHAT_VIDEOS --team Secondary
-altr u3 attach veyra-chat-voice  Veyra --prefix CHAT_VOICE  --team Secondary
-```
+1. Deploy the `postgresql` repo as a Node.js server/app. Startup command:
 
-Each attach sets `<PREFIX>_ENDPOINT`, `<PREFIX>_REGION`, `<PREFIX>_BUCKET`,
-`<PREFIX>_ACCESS_KEY_ID`, and `<PREFIX>_SECRET_ACCESS_KEY`.
+   ```sh
+   git clone https://github.com/shanbase/postgresql.git /home/veyra/postgres && cd /home/veyra/postgres && npm install && npm start
+   ```
 
-### Console-only settings (per bucket)
+   (Adjust the path to wherever your server keeps app files.)
 
-The `altr` CLI cannot change these — do them once in the Altare console
-(**Storage → U3 → bucket → Settings**):
+2. In its `.env`, set `BUCKET_PORT` to the server's **extra port** (the main
+   port is PostgreSQL itself). Optionally set `BUCKET_TOKEN`,
+   `BUCKET_DATABASE`, `BUCKET_DB_USER`, `BUCKET_DB_PASSWORD`, `BUCKET_DIR`,
+   `BUCKET_MAX_BYTES` — anything left empty is generated and saved to
+   `.pg-credentials` on first boot.
 
-- **CORS rule** — required for browser uploads. Allowed origins: your app
-  origins (`https://veyra.go.altare.global`, `https://veyra-pink-mu.vercel.app`,
-  `http://localhost:8080` for dev); methods `GET`, `PUT`, `HEAD`; allowed
-  headers `*`; expose `ETag`.
-- **Public access** — turn ON only for `veyra-avatars` and `veyra-banners`
-  (profile media is public anyway). Keep the three `veyra-chat-*` buckets
-  **private**: chat media stays membership-gated through
-  `/api/storage/chat-read`, which mints short-lived presigned GETs.
-- **Lifecycle rule (recommended)** — "Cancel unfinished uploads after 7
-  days" on each chat bucket; optional "Delete files after N days" if the
-  10 GB free-plan cap becomes a concern.
+3. Point Veyra at it:
 
-## How it works at runtime
+   ```
+   BUCKET_API_URL=http://<server-address>:<bucket-port>
+   BUCKET_TOKEN=<same token as the postgresql repo's BUCKET_TOKEN>
+   ```
 
-- `USE_SUPABASESTORAGE=false` → `/api/storage/profile-upload` and
-  `/api/storage/chat-upload` return `{ mode: 'u3', uploadUrl, publicUrl }`
-  where `uploadUrl` is a presigned S3 PUT (SigV4, ~15 min expiry). Clients
-  `PUT` the file directly — no SDK needed.
-- `publicUrl` for avatars/banners is the U3 public address
-  (`https://<bucket>.u3.altare.global/<key>`), served directly.
-- For chat buckets the stored `publicUrl` is a canonical object URL; reads
-  go through `/api/storage/chat-read`, which enforces the same
-  conversation-membership checks as Supabase mode and returns presigned GETs
-  (cached in Redis for 50 of the 60-minute lifetime).
-- Old Supabase URLs keep working as long as the Supabase project exists —
-  the two providers can coexist indefinitely.
+   Use `https://` when the API sits behind an Altare HTTPS address; plain
+   `http://host:port` works for private-network or trusted links.
 
-## Migrating to U3
+### How it works at runtime
 
-`npm run SS:migrate:ALTR` copies every object from each Supabase bucket into
-its U3 counterpart using the `altr` CLI (uses your `altr login` session — no
-S3 keys needed). Requires `altr login` and `SUPABASE_URL` +
-`SUPABASE_SERVICE_ROLE_KEY` in `.env.local`.
+- `/api/storage/profile-upload` and `/api/storage/chat-upload` return
+  `{ mode: 'bucket', uploadUrl, publicUrl, contentType }`. `uploadUrl` is a
+  short-lived **HMAC presigned PUT** (`?sig=&exp=`, ~15 min) — browsers upload
+  directly to the bucket API; `BUCKET_TOKEN` never leaves the server.
+- `publicUrl` for avatars/banners is the canonical object URL
+  (`<BUCKET_API_URL>/b/<bucket>/<key>`), served directly because those
+  buckets are public.
+- For chat buckets the stored `publicUrl` is a canonical identifier;
+  `/api/storage/chat-read` enforces the same conversation-membership checks
+  as Supabase mode and returns presigned GETs (cached in Redis for 50 of the
+  60-minute lifetime).
+- The API enforces the same per-bucket caps as the routes
+  (`avatars`/`banners` 25 MB, `chat-images`/`chat-videos` 50 MB,
+  `chat-voice` 45 MB), and path-traversal-safe keys.
 
-```sh
-npm run SS:migrate:ALTR -- --dry-run          # list what would copy
-npm run SS:migrate:ALTR                       # copy files
-npm run SS:migrate:ALTR -- --rewrite-urls     # copy + rewrite DB URLs
-```
+## Supabase Storage fallback
 
-`--rewrite-urls` updates `profiles.avatar_url`, `profiles.banner_url`, and
-the serialized `image_url` columns on `messages`, `global_messages`, and
-`announcement_messages` (including `video:`/`audio:`/`file:`/`music:`
-encoded items) from Supabase public URLs to U3 URLs. It is idempotent —
-rows already pointing at U3 are untouched. Run it only after the file copy
-succeeds, and only once `USE_SUPABASESTORAGE=false` is live (or keep
-Supabase storage enabled until you're confident).
+When `BUCKET_API_URL`/`BUCKET_TOKEN` are unset, the previous Supabase Storage
+flow is used unchanged (signed upload URLs, public avatar/banner URLs,
+signed chat-read URLs). Supabase buckets/limits are managed in the Supabase
+console as before.
 
-Env knobs: `ALTR_TEAM` (default `Secondary`), `--dry-run`.
+## Migrating existing media
 
-## Limits
-
-U3 free plan: **10 GB storage, 5 buckets, no egress fees**. Chat video is
-the growth risk — keep an eye on bucket usage in the console, and use the
-lifecycle rules above if needed.
+Objects stored under Supabase Storage keep their canonical URLs in the
+database; the client signs chat media through `/api/storage/chat-read`
+regardless of provider, so old Supabase URLs keep working while the Supabase
+project exists. To move bytes onto the bucket API, copy each object with
+`PUT /b/<bucket>/<key>` (token auth) and rewrite the stored URLs — the URL
+shape differs per provider (`/storage/v1/object/...` vs `/b/<bucket>/<key>`),
+so a rewrite script is required; there is no automatic migration.

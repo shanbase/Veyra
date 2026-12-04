@@ -73,10 +73,16 @@ The replica itself is provisioned with `shanbase/postgresql` in replica mode (`P
 
 ## Regional read replicas
 
-**Decommissioned 2026-12** — the replica nodes were shut down and Veyra runs
-on a single primary. `readPool()` resolves to the primary pool; the
-`POSTGRES_READ_URL*` variables are ignored unless replicas return. The
-mechanism below is kept for reference.
+**Reinstated 2026-12** — four physical streaming replicas serve user-facing
+SELECTs, two per region. See `docs/regional-database.md` for the full
+topology.
 
-`POSTGRES_READ_URL_US` and `POSTGRES_READ_URL_EU` create additional read pools. `server/core/app.mjs` maps the request's `x-vercel-ip-country` header (injected by Vercel) to `us` (Americas) or `eu` (everywhere else); `readPool()` then serves user-facing SELECTs from the nearest replica. Fallback order: region pool ? `POSTGRES_READ_URL` ? primary. Requests without a geo hint (Altare API, direct) use the default pool. Writes, auth, and consistency-sensitive reads always use the primary.
+`POSTGRES_READ_URL_SG` and `POSTGRES_READ_URL_AMS` each accept a
+comma-separated list of replica URLs. `server/core/app.mjs` maps the
+request's `x-vercel-ip-country` header to `sg` (Asia + Middle East +
+Oceania) or `ams` (everywhere else); `readPool()` picks the least-busy node
+in the region per query. Fallback order: region replica → sibling replicas
+→ `POSTGRES_READ_URL` → primary. Requests without a geo hint use the
+default pool. Writes, auth, and consistency-sensitive reads always use the
+primary.
 
