@@ -49,6 +49,8 @@ let wsClient: VeyraWebSocketClient | null = null;
 let wsConnected = false;
 const wsTopicMap = new Map<string, Set<RealtimeChannel>>(); // topic -> channels using WebSocket
 let wsFallbackToSupabase = false;
+const wsEventListeners = new Set<(message: any) => void>();
+const wsConnectListeners = new Set<() => void>();
 
 function filterMatches(filter: string | undefined, keys: Record<string, string | number>) {
   if (!filter) return true;
@@ -99,6 +101,13 @@ function notifyRealtimeReconnect() {
 
 // WebSocket message handler
 function handleWebSocketMessage(message: any) {
+  for (const listener of wsEventListeners) {
+    try {
+      listener(message);
+    } catch (error) {
+      console.warn('WebSocket event listener failed:', error instanceof Error ? error.message : error);
+    }
+  }
   if (message.type === 'db-change' && message.payload) {
     const change = message.payload;
     // Determine if this is a public or private change. The WebSocket carries
@@ -148,6 +157,13 @@ function initWebSocket() {
         wsConnected = true;
         // Resubscribe to all topics
         resubscribeWebSocketTopics();
+        for (const listener of wsConnectListeners) {
+          try {
+            listener();
+          } catch (error) {
+            console.warn('WebSocket connect listener failed:', error instanceof Error ? error.message : error);
+          }
+        }
       },
       onDisconnect: () => {
         console.log('WebSocket realtime disconnected');
@@ -241,6 +257,43 @@ function fallbackToSupabase() {
   if (userId && subscribers.size) void ensureUserTopic();
 
   notifyRealtimeReconnect();
+}
+
+// ── Accessors for other realtime consumers (presence, typing) ──────────
+
+// True when the custom WebSocket transport is configured and has not fallen
+// back to Supabase. Presence/typing can ride the same connection.
+export function isWebSocketRealtimeAvailable(): boolean {
+  return !wsFallbackToSupabase && websocketUrl() !== null;
+}
+
+// Kick off the shared WebSocket connection (idempotent) and return the
+// client, or null when the transport is unavailable/fell back.
+export function ensureRealtimeWebSocket(): VeyraWebSocketClient | null {
+  if (wsFallbackToSupabase) return null;
+  initWebSocket();
+  return wsClient;
+}
+
+// Live client handle — null until connected or after fallback.
+export function getRealtimeWebSocket(): VeyraWebSocketClient | null {
+  return wsFallbackToSupabase ? null : wsClient;
+}
+
+export function isRealtimeWebSocketConnected(): boolean {
+  return wsConnected && !wsFallbackToSupabase;
+}
+
+// Fires on every (re)connect — presence registrations must be re-sent.
+export function onWebSocketReconnect(listener: () => void) {
+  wsConnectListeners.add(listener);
+  return () => { wsConnectListeners.delete(listener); };
+}
+
+// Fires for every raw WebSocket message (presence-sync, broadcast, …).
+export function onWebSocketMessage(listener: (message: any) => void) {
+  wsEventListeners.add(listener);
+  return () => { wsEventListeners.delete(listener); };
 }
 
 // Fires when a shared realtime channel recovers to SUBSCRIBED after dropping.

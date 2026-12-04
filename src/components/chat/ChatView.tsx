@@ -67,26 +67,56 @@ import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
 
 
 const EXPIRED_ATTACHMENT_IMG = "/expired-attachment.png";
-async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voice", path: string, file: Blob) {
-  const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType: file.type || "application/octet-stream", size: file.size }) });
-  const signed = await response.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
-  if (!response.ok || !signed.publicUrl) {
-    console.error("Chat upload prep failed:", { status: response.status, signed });
-    throw new Error(signed.error || `Upload prep failed (${response.status})`);
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// The bucket API sits behind a flaky edge — a single transient reset/502
+// shouldn't fail the whole send. Both steps are idempotent (prep creates no
+// state, PUT overwrites the same key), so retrying is safe.
+async function withUploadRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      // (error as any).noRetry marks permanent failures (4xx) — don't waste
+      // attempts on those; only transient network/5xx errors get retried.
+      if ((error as { noRetry?: boolean })?.noRetry) break;
+      if (attempt < attempts - 1) await sleep(400 * (attempt + 1));
+    }
   }
+  throw lastError;
+}
+
+async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voice", path: string, file: Blob) {
+  const signed = await withUploadRetry(async () => {
+    const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType: file.type || "application/octet-stream", size: file.size }) });
+    const body = await response.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
+    if (!response.ok || !body.publicUrl) {
+      console.error("Chat upload prep failed:", { status: response.status, body });
+      const err = new Error(body.error || `Upload prep failed (${response.status})`) as Error & { noRetry?: boolean };
+      if (response.status < 500 && response.status !== 429) err.noRetry = true;
+      throw err;
+    }
+    return body;
+  });
   if (signed.mode === "bucket") {
     // Self-hosted bucket API: plain presigned PUT — no SDK needed.
     if (!signed.uploadUrl) throw new Error("Could not prepare the media upload.");
-    const put = await fetch(signed.uploadUrl, {
-      method: "PUT",
-      body: file,
-      headers: { "Content-Type": file.type || "application/octet-stream" },
+    await withUploadRetry(async () => {
+      const put = await fetch(signed.uploadUrl!, {
+        method: "PUT",
+        body: file,
+        headers: { "Content-Type": file.type || "application/octet-stream" },
+      });
+      if (!put.ok) {
+        const errorText = await put.text().catch(() => "");
+        console.error("Bucket upload failed:", { status: put.status, errorText });
+        const err = new Error(`Upload failed (${put.status})`) as Error & { noRetry?: boolean };
+        if (put.status < 500 && put.status !== 429) err.noRetry = true;
+        throw err;
+      }
     });
-    if (!put.ok) {
-      const errorText = await put.text().catch(() => "");
-      console.error("Bucket upload failed:", { status: put.status, errorText });
-      throw new Error(`Upload failed (${put.status})`);
-    }
     return signed.publicUrl;
   }
   if (!signed.path || !signed.token) throw new Error("Could not prepare the media upload.");

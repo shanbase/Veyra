@@ -8,8 +8,9 @@ const TARGET_QUALITY = 0.82;
 // If the encoded output isn't meaningfully smaller than the original, keep the original.
 const MIN_SAVINGS_RATIO = 0.9;
 // Below this size the decode+encode cost exceeds the upload time it saves —
-// send the file as-is. Keeps small images feeling instant.
-const SKIP_COMPRESS_UNDER_BYTES = 400 * 1024;
+// send the file as-is. Keeps images feeling instant; only files big enough
+// to matter on slow connections get re-encoded.
+const SKIP_COMPRESS_UNDER_BYTES = 20 * 1024 * 1024;
 // AVIF encoding is CPU-heavy (canvas.toBlob can take seconds on large images).
 // Only attempt it when the file is big enough that the extra savings pay for
 // the wait; everything else goes straight to WebP.

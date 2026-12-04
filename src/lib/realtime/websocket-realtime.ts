@@ -2,9 +2,13 @@
 // Connects to the custom WebSocket server for real-time updates
 
 export interface WebSocketMessage {
-  type: 'db-change' | 'connected' | 'subscribed' | 'unsubscribed' | 'pong';
+  type: 'db-change' | 'connected' | 'subscribed' | 'unsubscribed' | 'pong'
+    | 'presence-sync' | 'broadcast';
   topic?: string;
+  channel?: string;
+  event?: string;
   payload?: any;
+  presences?: Array<Record<string, any>>;
   timestamp?: number;
 }
 
@@ -127,6 +131,30 @@ export class VeyraWebSocketClient {
   unsubscribe(topic: string): void {
     if (this.ws?.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify({ type: 'unsubscribe', topic }));
+    }
+  }
+
+  presenceJoin(channel: string, state: Record<string, unknown>): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'presence-join', channel, state }));
+    }
+  }
+
+  presenceUpdate(channel: string, state: Record<string, unknown>): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'presence-update', channel, state }));
+    }
+  }
+
+  presenceLeave(channel: string): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'presence-leave', channel }));
+    }
+  }
+
+  broadcast(topic: string, event: string, payload: unknown): void {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify({ type: 'broadcast', topic, event, payload }));
     }
   }
 

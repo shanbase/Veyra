@@ -1,11 +1,27 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
+import {
+  joinWsPresenceChannel,
+  onWsChannelBroadcast,
+  sendWsChannelBroadcast,
+  updateWsPresenceState,
+  wsPresenceSupported,
+} from "@/lib/realtime/wsPresence";
 
 interface PresenceState {
   odataclause: string;
   user_id: string;
   online_at: string;
+}
+
+function presenceOnlineSet(presences: Array<Record<string, any>>, selfId: string): Set<string> {
+  const online = new Set<string>();
+  for (const presence of presences) {
+    const id = presence?.user_id;
+    if (id && id !== selfId) online.add(id);
+  }
+  return online;
 }
 
 export function usePresence(conversationId: string | null) {
@@ -14,9 +30,57 @@ export function usePresence(conversationId: string | null) {
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingExpiryRef = useRef(new Map<string, number>());
+  const wsChannelRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!user || !conversationId) return;
+
+    // Self-hosted WebSocket transport: presence + typing ride the same
+    // connection as db-change events. Preferred whenever configured — the
+    // Supabase socket is the flaky one, especially inside mobile WebViews.
+    if (wsPresenceSupported()) {
+      const channelName = `presence:${conversationId}`;
+      wsChannelRef.current = channelName;
+      const state = { user_id: user.id, online_at: new Date().toISOString() };
+
+      const leaveChannel = joinWsPresenceChannel(channelName, state, (presences) => {
+        setOnlineUsers(presenceOnlineSet(presences, user.id));
+      });
+      const leaveTyping = onWsChannelBroadcast(channelName, "typing", (payload) => {
+        const typerId = (payload as { user_id?: string } | undefined)?.user_id;
+        if (!typerId || typerId === user.id) return;
+        const until = Date.now() + 3000;
+        typingExpiryRef.current.set(typerId, Math.max(typingExpiryRef.current.get(typerId) || 0, until));
+        setTypingUsers((previous) => {
+          if (previous.has(typerId)) return previous;
+          const next = new Set(previous);
+          next.add(typerId);
+          return next;
+        });
+      });
+
+      const heartbeat = window.setInterval(() => {
+        updateWsPresenceState(channelName, { online_at: new Date().toISOString() });
+      }, 30000);
+
+      const expiryTimer = window.setInterval(() => {
+        const now = Date.now();
+        setTypingUsers((previous) => {
+          const current = new Set([...previous].filter((id) => (typingExpiryRef.current.get(id) || 0) > now));
+          if (current.size !== previous.size) return current;
+          return previous;
+        });
+      }, 1000);
+
+      return () => {
+        window.clearInterval(expiryTimer);
+        window.clearInterval(heartbeat);
+        typingExpiryRef.current.clear();
+        wsChannelRef.current = null;
+        leaveTyping();
+        leaveChannel();
+      };
+    }
 
     const channel = supabase.channel(`presence:${conversationId}`);
     channelRef.current = channel;
@@ -81,6 +145,7 @@ export function usePresence(conversationId: string | null) {
       window.clearInterval(expiryTimer);
       window.clearInterval(heartbeat);
       typingExpiryRef.current.clear();
+      wsChannelRef.current = null;
       if (channelRef.current === channel) channelRef.current = null;
       supabase.removeChannel(channel);
     };
@@ -88,8 +153,15 @@ export function usePresence(conversationId: string | null) {
 
   const setTyping = useCallback(
     (isTyping: boolean) => {
+      // DMs and group conversations both have a presence channel; broadcast
+      // channels (global/announcements) don't.
+      if (!user || !conversationId || !isTyping) return;
+      if (wsChannelRef.current) {
+        sendWsChannelBroadcast(wsChannelRef.current, "typing", { user_id: user.id });
+        return;
+      }
       const channel = channelRef.current;
-      if (!user || !conversationId || !channel || !isTyping) return;
+      if (!channel) return;
       void channel
         .send({ type: "broadcast", event: "typing", payload: { user_id: user.id } })
         .catch(() => undefined);
@@ -114,6 +186,28 @@ export function useGlobalPresence() {
     if (!user) return;
     const listener = (users: Set<string>) => setOnlineUsers(new Set(users));
     globalPresenceListeners.add(listener);
+
+    // WebSocket transport path — same shared connection as chat realtime.
+    if (wsPresenceSupported()) {
+      const channelName = "global-presence";
+      const state = { user_id: user.id, online_at: new Date().toISOString() };
+      const leaveChannel = joinWsPresenceChannel(channelName, state, (presences) => {
+        globalOnlineUsersSet = presenceOnlineSet(presences, user.id);
+        globalPresenceListeners.forEach((l) => l(globalOnlineUsersSet));
+      });
+      const heartbeat = setInterval(() => {
+        updateWsPresenceState(channelName, { online_at: new Date().toISOString() });
+      }, 60000);
+
+      setOnlineUsers(new Set(globalOnlineUsersSet));
+
+      return () => {
+        clearInterval(heartbeat);
+        globalPresenceListeners.delete(listener);
+        leaveChannel();
+      };
+    }
+
     if (!globalPresenceChannel) {
       globalPresenceChannel = supabase.channel("global-presence");
       globalPresenceUserId = user.id;
