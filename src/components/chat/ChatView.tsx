@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/mariadb-realtime";
+import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/api-realtime";
 import { apiFetch } from "@/lib/api/nativeSession";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
@@ -54,7 +54,7 @@ import { SmilePlus } from "lucide-react";
 import { messageMentionsMe } from "@/lib/chat/mentions";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import type { MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
-import type { GifItem } from "@/lib/media/giphy";
+import { downloadGif, type GifItem } from "@/lib/media/giphy";
 import { PollCard, PollResultCard } from "@/components/chat/PollCard";
 import { GroupSettingsDialog } from "@/components/chat/dialogs/GroupSettingsDialog";
 import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messages/messageRealtime";
@@ -131,7 +131,9 @@ async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voi
 // Preloads remote media into the browser cache so swapping a message's
 // image_url from local blob: previews to signed https URLs renders instantly
 // instead of flashing blank while the network fetch catches up.
-function preloadOneMedia(raw: string): Promise<void> {
+// Resolves true when the media actually decoded (or needed no fetch), false
+// on error/timeout — callers use that to decide whether the swap is safe.
+function preloadOneMedia(raw: string, timeoutMs = 2500): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       let url = raw;
@@ -152,55 +154,66 @@ function preloadOneMedia(raw: string): Promise<void> {
           kind = "audio";
           url = musicMeta.url;
         } else if (raw.startsWith("expired:")) {
-          resolve();
+          resolve(true);
           return;
         }
       }
       if (!url || url.startsWith("blob:") || url.startsWith("data:")) {
-        resolve();
+        resolve(true);
         return;
       }
-      const done = () => {
+      let settled = false;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
         clearTimeout(timer);
-        resolve();
+        resolve(ok);
       };
-      const timer = setTimeout(done, 2500);
+      const timer = setTimeout(() => finish(false), timeoutMs);
       if (kind === "image") {
         const img = new Image();
-        img.onload = done;
-        img.onerror = done;
+        img.onload = () => {
+          // decode() confirms the bytes are fully usable, not just headers.
+          img.decode().then(() => finish(true)).catch(() => finish(true));
+        };
+        img.onerror = () => finish(false);
         img.src = url;
       } else if (kind === "video") {
         const video = document.createElement("video");
-        video.preload = "metadata";
-        video.onloadeddata = done;
-        video.onerror = done;
+        video.preload = "auto";
+        video.onloadeddata = () => finish(true);
+        video.onerror = () => finish(false);
         video.src = url;
       } else if (kind === "audio") {
         const audio = new Audio();
-        audio.preload = "metadata";
-        audio.onloadedmetadata = done;
-        audio.onerror = done;
+        audio.preload = "auto";
+        audio.onloadedmetadata = () => finish(true);
+        audio.onerror = () => finish(false);
         audio.src = url;
       } else {
-        done();
+        finish(true);
       }
     } catch {
-      resolve();
+      resolve(false);
     }
   });
 }
 
-function preloadChatMedia(imageUrlJson: string | null): Promise<void> {
-  if (!imageUrlJson) return Promise.resolve();
+// Resolves true only when every remote item decoded. Used before swapping a
+// just-sent message from blob: previews to signed URLs — swapping early is
+// what made media visibly blink. `timeoutMs` should be generous here (the
+// object was uploaded seconds ago and may still be propagating).
+function preloadChatMedia(imageUrlJson: string | null, timeoutMs = 2500): Promise<boolean> {
+  if (!imageUrlJson) return Promise.resolve(true);
   let urls: string[] = [];
   try {
     const parsed = JSON.parse(imageUrlJson);
     urls = Array.isArray(parsed) ? parsed : [String(parsed)];
   } catch {
-    return Promise.resolve();
+    return Promise.resolve(true);
   }
-  return Promise.all(urls.map((url) => preloadOneMedia(String(url)))).then(() => undefined);
+  return Promise.all(urls.map((url) => preloadOneMedia(String(url), timeoutMs)))
+    .then((results) => results.every(Boolean));
 }
 // Re-exported for existing importers (messages/* helpers and tests).
 export type { Message, Reaction, Profile } from "./messages/types";
@@ -715,9 +728,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         });
         const finalImageUrl = signedJson ?? data.image_url;
         if (localJson && finalImageUrl && finalImageUrl !== localJson) {
-          void preloadChatMedia(finalImageUrl).then(() => {
+          // Swap only after the signed URL has actually decoded — swapping on
+          // a timer is what made the voice preview blink. The blob stays
+          // mounted until then; on timeout we swap anyway so the persisted
+          // message never keeps a session-local blob: URL.
+          void preloadChatMedia(finalImageUrl, 15000).then(() => {
             setMessages((prev) => prev.map((message) =>
-              message.id === data.id ? { ...message, image_url: finalImageUrl } : message));
+              message.id === data.id || message.image_url === localJson
+                ? { ...message, image_url: finalImageUrl } : message));
             setTimeout(() => URL.revokeObjectURL(localBlobUrl), 500);
           });
         } else {
@@ -1508,9 +1526,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       });
       const finalImageUrl = optimisticImageUrl ?? data.image_url;
       if (localImageUrlJson && finalImageUrl && finalImageUrl !== localImageUrlJson) {
-        void preloadChatMedia(finalImageUrl).then(() => {
+        // Swap only after the signed URLs have actually decoded — swapping on
+        // a timer is what made media previews blink. The blob previews stay
+        // mounted until then; on timeout we swap anyway so the persisted
+        // message never keeps a session-local blob: URL.
+        void preloadChatMedia(finalImageUrl, 15000).then(() => {
           setMessages((prev) => prev.map((message) =>
-            message.id === data.id ? { ...message, image_url: finalImageUrl } : message));
+            message.id === data.id || message.image_url === localImageUrlJson
+              ? { ...message, image_url: finalImageUrl } : message));
           // Let React commit the signed URLs before releasing the blobs.
           setTimeout(() => previewsToSend.forEach((preview) => URL.revokeObjectURL(preview.url)), 500);
         });
@@ -1534,14 +1557,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     if (!conversationId || !user || !canPost) return;
     // Appear-first: the optimistic message renders the remote GIF URL
     // immediately while the asset downloads + uploads in the background.
-    const pendingFile = (async () => {
-      const response = await fetch(gif.sendUrl);
-      if (!response.ok) throw new Error(`Download failed (${response.status}).`);
-      const blob = await response.blob();
-      return new File([blob], `${gif.id}.gif`, {
-        type: blob.type.startsWith("image/") ? blob.type : "image/gif",
-      });
-    })();
+    // downloadGif walks the rendition fallback chain so a single timed-out
+    // GIPHY URL doesn't fail the whole send.
+    const pendingFile = downloadGif(gif);
     // Rejection is surfaced through dispatchMessage's upload error path;
     // this noop keeps it handled if dispatch bails before awaiting it.
     void pendingFile.catch(() => {});

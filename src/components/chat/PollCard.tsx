@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
-import { subscribeMariaDbChanges } from "@/integrations/supabase/mariadb-realtime";
+import { subscribeMariaDbChanges } from "@/integrations/supabase/api-realtime";
 import { serverDateMs } from "@/lib/chat/dates";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";

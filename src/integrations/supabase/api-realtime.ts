@@ -1,3 +1,7 @@
+// Realtime façade over the Veyra API (PostgreSQL-backed). The "MariaDb" names
+// on exports/types below are historical — this module predates the Postgres
+// migration and the wire topics (veyra-public-mariadb, …) are part of the
+// server contract, so they intentionally keep the old spelling.
 import { authClient } from './client-core';
 import { apiFetch } from '@/lib/api/nativeSession';
 import { VeyraWebSocketClient } from '@/lib/realtime/websocket-realtime';
@@ -134,6 +138,19 @@ function websocketUrl(): string | null {
   return (window.location.protocol === 'https:' ? 'wss://' : 'ws://') + window.location.host + '/ws';
 }
 
+// Mints a short-lived per-user ticket for the /ws handshake. Fetched fresh on
+// every (re)connect so a long-lived tab never holds a stale credential.
+async function fetchWsTicket(): Promise<string | null> {
+  try {
+    const response = await apiFetch('/api/realtime/ws-ticket');
+    if (!response.ok) return null;
+    const body = (await response.json()) as { ticket?: string };
+    return body.ticket || null;
+  } catch {
+    return null;
+  }
+}
+
 // Initialize WebSocket connection
 function initWebSocket() {
   if (wsClient || wsFallbackToSupabase) return;
@@ -144,12 +161,13 @@ function initWebSocket() {
     return;
   }
 
-  const token = import.meta.env.VITE_REALTIME_TOKEN || '';
-
   try {
     wsClient = new VeyraWebSocketClient({
       url: wsUrl,
-      token,
+      ticketProvider: fetchWsTicket,
+      // Static token for the shanbase/postgresql relay, which predates the
+      // ticket handshake. Veyra's own hub ignores it (ticket required).
+      token: (import.meta.env.VITE_REALTIME_TOKEN as string | undefined) || undefined,
       userId: userId || undefined,
       onMessage: handleWebSocketMessage,
       onConnect: () => {
@@ -195,12 +213,13 @@ function resubscribeWebSocketTopics() {
   if (!wsClient || !wsConnected) return;
 
   for (const [topic, channels] of wsTopicMap) {
-    wsClient.subscribe(topic);
+    const first = channels.values().next().value as { convId?: string } | undefined;
+    wsClient.subscribe(topic, first?.convId ? { conversation_id: first.convId } : undefined);
   }
 }
 
 // Subscribe to a topic via WebSocket
-function subscribeWebSocketTopic(topic: string, channel: RealtimeChannel) {
+function subscribeWebSocketTopic(topic: string, channel: RealtimeChannel & { convId?: string }) {
   if (!wsClient || wsFallbackToSupabase) return false;
 
   if (!wsTopicMap.has(topic)) {
@@ -209,7 +228,7 @@ function subscribeWebSocketTopic(topic: string, channel: RealtimeChannel) {
   wsTopicMap.get(topic)!.add(channel);
 
   if (wsConnected) {
-    wsClient.subscribe(topic);
+    wsClient.subscribe(topic, channel.convId ? { conversation_id: channel.convId } : undefined);
   }
 
   return true;
@@ -304,22 +323,25 @@ export function onMariaDbRealtimeReconnect(listener: () => void) {
   return () => { reconnectListeners.delete(listener); };
 }
 
-function openChannel(topic: string, publicOnly: boolean) {
+function openChannel(topic: string, publicOnly: boolean, convId?: string) {
   // Try WebSocket first
   if (!wsFallbackToSupabase) {
     initWebSocket();
-    const wsChannel = { topic, publicOnly } as RealtimeChannel;
+    // The mock channel IS the object tracked in wsTopicMap, so unsubscribe
+    // later removes the exact same entry (previously a different object was
+    // stored, leaking subscriptions on conversation switches).
+    const wsChannel = {
+      topic,
+      publicOnly,
+      convId,
+      on: () => ({ subscribe: () => {} }),
+      subscribe: (callback?: any) => {
+        if (callback) callback('SUBSCRIBED');
+        return { unsubscribe: () => {} };
+      },
+    } as any;
     if (subscribeWebSocketTopic(topic, wsChannel)) {
-      // Return a mock channel object that works with the existing code
-      return {
-        topic,
-        publicOnly,
-        on: () => ({ subscribe: () => {} }),
-        subscribe: (callback?: any) => {
-          if (callback) callback('SUBSCRIBED');
-          return { unsubscribe: () => {} };
-        },
-      } as any;
+      return wsChannel;
     }
   }
 
@@ -360,7 +382,7 @@ async function ensureConversationChannel(conversationId: string) {
       const result = await response.json() as { topic?: string };
       if (!response.ok || !result.topic) return;
       if (!subscribers.size || ![...subscribers].some((s) => subscriberConversationId(s) === conversationId)) return;
-      convChannels.set(conversationId, openChannel(result.topic, false));
+      convChannels.set(conversationId, openChannel(result.topic, false, conversationId));
     } catch (error) {
       console.warn('Could not initialize conversation live updates:', error instanceof Error ? error.message : 'network error');
     } finally {

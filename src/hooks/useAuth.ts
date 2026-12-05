@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { authRequest, getAuthChangeVersion, notifyAuthChanged, type VeyraUser } from "@/lib/api/authApi";
-import { setMariaDbRealtimeUserId } from "@/integrations/supabase/mariadb-realtime";
+import { setMariaDbRealtimeUserId } from "@/integrations/supabase/api-realtime";
 import { clearNativeSessionToken } from "@/lib/api/nativeSession";
 import { clearPasswordRecoveryFlag } from "@/lib/api/passwordRecoveryFlag";
 

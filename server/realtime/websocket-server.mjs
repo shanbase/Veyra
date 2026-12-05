@@ -5,8 +5,10 @@ import { attachRealtimeWebSocket, closeRealtimeHub, realtimeHubStats } from './w
 // (Procfile `realtime:` line / `npm run realtime`). The API publishes db-change
 // events to Redis (veyra:realtime:events); this process fans them out to
 // subscribed clients. Point clients at it with VITE_REALTIME_WS_URL — it can
-// run on a different host/port than the API. Requires REDIS_URL; set
-// REALTIME_SECRET + matching VITE_REALTIME_TOKEN to require a shared token.
+// run on a different host/port than the API. Requires REDIS_URL; clients
+// authenticate with short-lived tickets minted by GET /api/realtime/ws-ticket
+// (HMAC secret: WS_TICKET_SECRET, falling back to REALTIME_SECRET, then
+// SUPABASE_SERVICE_ROLE_KEY — all three must match the API's env).
 
 const PORT = Number(process.env.REALTIME_PORT || 25397);
 

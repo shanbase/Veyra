@@ -2,7 +2,7 @@ import type { Database } from './types';
 import { authClient } from './client-core';
 import { apiFetch } from '@/lib/api/nativeSession';
 import { fromMariaDB, rpcMariaDB } from './data-api';
-import { subscribeMariaDbChanges, type ChangeFilter, type MariaDbChangeCallback } from './mariadb-realtime';
+import { subscribeMariaDbChanges, type ChangeFilter, type MariaDbChangeCallback } from './api-realtime';
 
 async function sendNotificationTest() {
   try {

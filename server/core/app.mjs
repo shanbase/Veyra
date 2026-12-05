@@ -13,6 +13,7 @@ import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
 import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from '../services/redis.mjs';
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
 import { bucketStorageEnabled, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
+import { issueWsTicket } from '../realtime/ws-ticket.mjs';
 import { assertQueuesConfig } from '../services/queues.mjs';
 
 const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -306,7 +307,11 @@ export function createApp() {
     }
     catch (error) {
       // Never leak driver/internal error details to clients.
-      if (typeof error?.code === 'string' && error.code.startsWith('ER_')) {
+      // ER_ = MariaDB driver codes; 5-char SQLSTATE = PostgreSQL driver codes.
+      // Both are internal — never echo them to clients.
+      const driverError = typeof error?.code === 'string'
+        && (error.code.startsWith('ER_') || /^[0-9A-Z]{5}$/.test(error.code));
+      if (driverError) {
         console.error('Data request failed:', error);
         return res.status(500).json({ error: 'The server could not complete the request.' });
       }
@@ -320,6 +325,13 @@ export function createApp() {
   });
   app.post('/api/rpc', async (req, res) => {
     try {
+      // RPCs drive multi-step writes (groups, polls, DMs) — cap per user so a
+      // scripted client can't turn them into a write flood. /api/data has the
+      // same style of limit; this endpoint previously had none.
+      const limited = await consumeRequestRateLimit(`rpc:${req.user.id}`, 300, 60_000);
+      if (limited && !limited.allowed) {
+        return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
+      }
       const name = req.body?.name;
       const args = req.body?.args || {};
       const data = await callRpc(req.user.id, name, args);
@@ -331,7 +343,9 @@ export function createApp() {
       res.json({ data });
     }
     catch (error) {
-      if (typeof error?.code === 'string' && error.code.startsWith('ER_')) {
+      const driverError = typeof error?.code === 'string'
+        && (error.code.startsWith('ER_') || /^[0-9A-Z]{5}$/.test(error.code));
+      if (driverError) {
         console.error('RPC request failed:', error);
         return res.status(500).json({ error: 'The server could not complete the request.' });
       }
@@ -375,6 +389,14 @@ export function createApp() {
       }
       res.json({ topic: mariaDbRealtimeTopic(req.user.id) });
     } catch (error) { res.status(503).json({ error: error.message || 'Live updates are not configured.' }); }
+  });
+  // Mints a short-lived ticket the client presents when opening the /ws
+  // realtime socket. The hub verifies it and binds the connection to this
+  // user — no shared secret ships in the client bundle anymore.
+  app.get('/api/realtime/ws-ticket', (req, res) => {
+    const ticket = issueWsTicket(req.user.id);
+    if (!ticket) return res.status(503).json({ error: 'Live updates are not configured.' });
+    res.set('Cache-Control', 'no-store').json({ ticket });
   });
   app.post('/api/storage/profile-upload', async (req, res) => {
     const { bucket, contentType, size } = req.body || {};
@@ -468,6 +490,12 @@ export function createApp() {
     }
   });
   app.post('/api/storage/chat-read', async (req, res) => {
+    // Signing hits Redis/Supabase per batch — cap so media-heavy scrolling
+    // can't be turned into a signing-request flood.
+    const limited = await consumeRequestRateLimit(`chat-read:${req.user.id}`, 240, 60_000);
+    if (limited && !limited.allowed) {
+      return res.status(429).json({ error: 'Too many media requests. Please slow down.' });
+    }
     const storage = getSupabaseAdmin();
     const batch = Array.isArray(req.body?.items) ? req.body.items.slice(0, 50) : null;
     const items = batch || [req.body || {}];
@@ -549,6 +577,10 @@ export function createApp() {
   // devices. `payload` is AES-256-GCM encrypted at rest like message content;
   // decryptField tolerates plaintext rows and missing-key deployments.
   app.get('/api/gif-favorites', async (req, res) => {
+    const limited = await consumeRequestRateLimit(`gif-favorites-read:${req.user.id}`, 120, 60_000);
+    if (limited && !limited.allowed) {
+      return res.status(429).json({ error: 'Too many requests. Please slow down.' });
+    }
     try {
       const [rows] = await pool.execute(
         'SELECT gif_id, payload FROM gif_favorites WHERE user_id = ? ORDER BY created_at DESC LIMIT 200',
@@ -598,6 +630,10 @@ export function createApp() {
     }
   });
   app.delete('/api/gif-favorites/:gifId', async (req, res) => {
+    const limited = await consumeRequestRateLimit(`gif-favorites-write:${req.user.id}`, 120, 60_000);
+    if (limited && !limited.allowed) {
+      return res.status(429).json({ error: 'Too many favorite updates. Please slow down.' });
+    }
     const gifId = String(req.params.gifId || '').slice(0, 64);
     if (!gifId) return res.status(400).json({ error: 'Invalid GIF id.' });
     try {

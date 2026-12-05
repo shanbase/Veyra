@@ -125,14 +125,25 @@ export async function signChatUrl(
   if (inFlight) return inFlight;
 
   const request = (async () => {
-    const response = await apiFetch('/api/storage/chat-read', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bucket: parsed.bucket, path: parsed.path }),
-    });
-    const result = await response.json() as { url?: string };
-    if (!response.ok || !result.url) return url;
-    storeSignedUrl(url, result.url, expiresIn);
-    return result.url;
+    // One retry: a transient chat-read failure must not strand the image on
+    // the raw storage URL, which 403s for private chat buckets.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const response = await apiFetch('/api/storage/chat-read', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ bucket: parsed.bucket, path: parsed.path }),
+        });
+        const result = await response.json() as { url?: string };
+        if (response.ok && result.url) {
+          storeSignedUrl(url, result.url, expiresIn);
+          return result.url;
+        }
+      } catch {
+        // fall through to retry / raw-URL fallback
+      }
+      if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 800));
+    }
+    return url;
   })();
   signingRequests.set(url, request);
   try {

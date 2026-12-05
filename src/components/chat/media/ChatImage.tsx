@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
+import { ImageOff } from "lucide-react";
 import { signChatUrl } from "@/lib/media/mediaUrl";
+import { cn } from "@/lib/utils";
 
 interface ChatImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
@@ -13,14 +15,22 @@ const MAX_RETRIES = 4;
  * stale signed URLs, or right after a realtime insert where the freshly
  * uploaded object isn't queryable yet. On error it re-signs the URL and retries
  * with backoff so the user never has to refresh the page. Caching is preserved.
+ *
+ * While loading or retrying it shows a shimmer placeholder; once retries are
+ * exhausted it settles on an "unavailable" tile instead of the browser's
+ * broken-image icon + alt text.
  */
-export function ChatImage({ src, loading = "lazy", ...rest }: ChatImageProps) {
+export function ChatImage({ src, loading = "lazy", className, alt, onLoad, ...rest }: ChatImageProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
+  const [failed, setFailed] = useState(false);
+  const [loaded, setLoaded] = useState(false);
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setCurrentSrc(src);
+    setFailed(false);
+    setLoaded(false);
     retriesRef.current = 0;
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -28,11 +38,14 @@ export function ChatImage({ src, loading = "lazy", ...rest }: ChatImageProps) {
   }, [src]);
 
   const handleError = () => {
-    if (retriesRef.current >= MAX_RETRIES) return;
+    if (retriesRef.current >= MAX_RETRIES) {
+      setFailed(true);
+      return;
+    }
     const attempt = retriesRef.current + 1;
     retriesRef.current = attempt;
-    // Backoff gives Supabase storage time to make a just-uploaded object
-    // available before we re-sign and retry.
+    // Backoff gives storage time to make a just-uploaded object available
+    // before we re-sign and retry.
     const delay = Math.min(300 * attempt, 1500);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
@@ -47,5 +60,39 @@ export function ChatImage({ src, loading = "lazy", ...rest }: ChatImageProps) {
     }, delay);
   };
 
-  return <img src={currentSrc} onError={handleError} loading={loading} {...rest} />;
+  if (failed) {
+    return (
+      <div
+        role="img"
+        aria-label={alt || "Image unavailable"}
+        className={cn(
+          "flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-border bg-muted/40 text-muted-foreground",
+          className,
+        )}
+      >
+        <ImageOff className="h-5 w-5 opacity-60" />
+        <span className="text-[10px]">Image unavailable</span>
+      </div>
+    );
+  }
+
+  return (
+    <span className="relative inline-block max-w-full align-top leading-none">
+      <img
+        src={currentSrc}
+        onError={handleError}
+        onLoad={(event) => {
+          setLoaded(true);
+          onLoad?.(event);
+        }}
+        loading={loading}
+        alt={alt}
+        className={cn("bg-muted/30", className)}
+        {...rest}
+      />
+      {!loaded && (
+        <span className="pointer-events-none absolute inset-0 animate-pulse rounded-[inherit] bg-muted/40" />
+      )}
+    </span>
+  );
 }

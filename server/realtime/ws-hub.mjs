@@ -1,6 +1,8 @@
 import { WebSocketServer } from 'ws';
 import { createClient } from 'redis';
-import { randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
+import { verifyWsTicket } from './ws-ticket.mjs';
+import { pool } from '../core/db.mjs';
 
 // Shared WebSocket realtime hub. The API publishes db-change events to the
 // Redis channel `veyra:realtime:events` (see websocket-relay.mjs); this hub
@@ -13,10 +15,12 @@ const REDIS_CHANNEL = 'veyra:realtime:events';
 const STALE_CLIENT_MS = 60_000;
 const REDIS_RETRY_MS = 30_000;
 
-const REALTIME_SECRET = String(process.env.REALTIME_SECRET || '').trim();
-
 const clients = new Map(); // clientId -> { ws, userId, topics, lastSeen }
 const topicSubscribers = new Map(); // topic -> Set<clientId>
+// Positive conversation-membership cache for subscribe authorization —
+// topics are HMAC'd so they can't be forged, but a member could share their
+// topic name; the DB check keeps non-members out even then.
+const convAuthCache = new Map(); // `${userId}:${convId}` -> allowed-until ms
 
 let wss = null;
 let redisSubscriber = null;
@@ -90,7 +94,13 @@ async function connectRedis() {
 function handleClientMessage(clientId, client, message) {
   switch (message?.type) {
     case 'subscribe':
-      if (typeof message.topic === 'string' && message.topic) subscribeToTopic(clientId, client, message.topic);
+      if (typeof message.topic === 'string' && message.topic) {
+        void authorizeTopic(client, message.topic, message.conversation_id)
+          .then((allowed) => {
+            if (allowed) subscribeToTopic(clientId, client, message.topic);
+          })
+          .catch(() => {});
+      }
       break;
     case 'unsubscribe':
       if (typeof message.topic === 'string' && message.topic) unsubscribeFromTopic(clientId, client, message.topic);
@@ -101,6 +111,60 @@ function handleClientMessage(clientId, client, message) {
     default:
       break;
   }
+}
+
+// Topic names are HMACs of ids keyed by SUPABASE_SERVICE_ROLE_KEY — mirror
+// mariaDbRealtimeTopic/mariaDbConversationTopic in realtime.mjs so the hub can
+// verify a claimed topic actually belongs to this connection's user/conversation.
+function topicKey() {
+  return String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+}
+
+function userTopicFor(userId) {
+  const key = topicKey();
+  if (!key || !userId) return null;
+  const digest = createHmac('sha256', key).update(`veyra-user:${userId}`).digest('base64url').slice(0, 32);
+  return `veyra-user-${digest}`;
+}
+
+function convTopicFor(conversationId) {
+  const key = topicKey();
+  if (!key || !conversationId) return null;
+  const digest = createHmac('sha256', key).update(`veyra-conv:${conversationId}`).digest('base64url').slice(0, 32);
+  return `veyra-conv-${digest}`;
+}
+
+// Subscribe authorization. Topics are unguessable capability strings, but a
+// member could still hand their conversation topic to a non-member — verify
+// ownership where we can:
+//   veyra-public-mariadb / wsb:* — public or presence-scoped, any ticketed user
+//   veyra-user-<hmac>            — must be THIS user's own topic
+//   veyra-conv-<hmac>            — must match the claimed conversation_id AND
+//                                  the user must be a conversation member
+async function authorizeTopic(client, topic, conversationId) {
+  if (typeof topic !== 'string' || !topic || topic.length > 200 || !client.userId) return false;
+  if (topic === 'veyra-public-mariadb' || topic.startsWith('wsb:')) return true;
+  if (topic.startsWith('veyra-user-')) return topic === userTopicFor(client.userId);
+  if (topic.startsWith('veyra-conv-')) {
+    const convId = typeof conversationId === 'string' ? conversationId : '';
+    if (!convId || convTopicFor(convId) !== topic) return false;
+    const cacheKey = `${client.userId}:${convId}`;
+    const until = convAuthCache.get(cacheKey);
+    if (until && until > Date.now()) return true;
+    try {
+      const [rows] = await pool.execute(
+        'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+        [convId, client.userId],
+      );
+      if (!rows.length) return false;
+      if (convAuthCache.size > 10000) convAuthCache.clear();
+      convAuthCache.set(cacheKey, Date.now() + 60_000);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 function subscribeToTopic(clientId, client, topic) {
@@ -137,10 +201,11 @@ function handleClientDisconnect(clientId, client) {
 
 function onConnection(ws, req) {
   const clientId = randomUUID();
-  const url = new URL(req.url, `http://${req.headers.host}`);
   const client = {
     ws,
-    userId: url.searchParams.get('user_id') || null,
+    // Identity comes from the verified ticket (set during upgrade), never
+    // from a self-asserted query param.
+    userId: req.wsUserId || null,
     topics: new Set(),
     lastSeen: Date.now(),
   };
@@ -182,11 +247,16 @@ export function attachRealtimeWebSocket(server, { path = '/ws' } = {}) {
       socket.destroy();
       return;
     }
-    if (REALTIME_SECRET && url.searchParams.get('token') !== REALTIME_SECRET) {
+    // Per-user ticket minted by GET /api/realtime/ws-ticket. Without a valid
+    // ticket there is no way to prove identity, so the socket is rejected —
+    // clients fall back to Supabase Realtime automatically.
+    const userId = verifyWsTicket(url.searchParams.get('ticket'));
+    if (!userId) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
       socket.destroy();
       return;
     }
+    req.wsUserId = userId;
     wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
   });
 

@@ -12,7 +12,7 @@ import {
   isWebSocketRealtimeAvailable,
   onWebSocketMessage,
   onWebSocketReconnect,
-} from '@/integrations/supabase/mariadb-realtime';
+} from '@/integrations/supabase/api-realtime';
 import type { WebSocketMessage } from './websocket-realtime';
 
 export type PresenceEntry = Record<string, any> & { user_id?: string; clientId?: string };
