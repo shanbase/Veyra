@@ -392,15 +392,12 @@ export function createApp() {
       return res.status(429).json({ error: 'Too many uploads. Please slow down and try again.' });
     }
     if (bucketStorageEnabled()) {
-      try {
-        await bucketEnsureBuckets();
-        const path = `${req.user.id}/${bucket === 'avatars' ? 'avatar' : 'banner'}`;
-        const uploadUrl = bucketPresignUpload(bucket, path);
-        res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
-      } catch (error) {
-        console.error('Profile image upload link failed:', error);
-        res.status(503).json({ error: 'Profile image storage is not configured.' });
-      }
+      // Best-effort: bucket setup failures are logged, not fatal — presigned
+      // URLs are minted locally and the bucket API creates buckets on demand.
+      await bucketEnsureBuckets();
+      const path = `${req.user.id}/${bucket === 'avatars' ? 'avatar' : 'banner'}`;
+      const uploadUrl = bucketPresignUpload(bucket, path);
+      res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
       return;
     }
     try {
@@ -453,14 +450,11 @@ export function createApp() {
       }
     }
     if (bucketStorageEnabled()) {
-      try {
-        await bucketEnsureBuckets();
-        const uploadUrl = bucketPresignUpload(bucket, path);
-        res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
-      } catch (error) {
-        console.error('Chat media upload link failed:', error);
-        res.status(503).json({ error: 'Chat media storage is not configured.' });
-      }
+      // Best-effort: bucket setup failures are logged, not fatal — presigned
+      // URLs are minted locally and the bucket API creates buckets on demand.
+      await bucketEnsureBuckets();
+      const uploadUrl = bucketPresignUpload(bucket, path);
+      res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
       return;
     }
     try {

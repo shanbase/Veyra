@@ -42,27 +42,47 @@ const BUCKET_SPECS = [
 
 let bucketsReady = null;
 
+// PUT one bucket spec, retrying once on network errors or 5xx. Altare-hosted
+// bucket APIs cold-start and occasionally drop requests, so a single failure
+// must not take down every upload in the process.
+async function ensureBucketSpec(cfg, spec) {
+  let lastError = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch(`${cfg.base}/buckets`, {
+        method: 'PUT',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${cfg.token}`,
+        },
+        body: JSON.stringify(spec),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (res.ok || (res.status >= 400 && res.status < 500)) return;
+      lastError = new Error(`bucket setup failed for ${spec.name}: HTTP ${res.status}`);
+    } catch (error) {
+      lastError = error;
+    }
+    if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+  throw lastError || new Error(`bucket setup failed for ${spec.name}`);
+}
+
 // Idempotently create/update the five logical buckets on the bucket API.
-// Runs once per process; failures are retried on the next call.
+// Runs once per process; failures are retried on the next call. Never
+// rejects — callers presign URLs offline, so a transient bucket-API outage
+// degrades to a possibly-missing bucket rather than a 503 for every upload.
 export async function bucketEnsureBuckets() {
   const cfg = bucketConfig();
   if (!cfg) return false;
   if (!bucketsReady) {
-    bucketsReady = (async () => {
-      for (const spec of BUCKET_SPECS) {
-        const res = await fetch(`${cfg.base}/buckets`, {
-          method: 'PUT',
-          headers: {
-            'content-type': 'application/json',
-            authorization: `Bearer ${cfg.token}`,
-          },
-          body: JSON.stringify(spec),
-        });
-        if (!res.ok) throw new Error(`bucket setup failed for ${spec.name}: HTTP ${res.status}`);
-      }
-      return true;
-    })();
-    bucketsReady.catch(() => { bucketsReady = null; });
+    bucketsReady = Promise.all(BUCKET_SPECS.map((spec) => ensureBucketSpec(cfg, spec)))
+      .then(() => true)
+      .catch((error) => {
+        console.error('Bucket setup failed:', error);
+        bucketsReady = null;
+        return false;
+      });
   }
   return bucketsReady;
 }
