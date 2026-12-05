@@ -134,9 +134,11 @@ export async function signChatUrl(
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ bucket: parsed.bucket, path: parsed.path }),
         });
-        const result = await response.json() as { url?: string };
+        const result = await response.json() as { url?: string; expiresIn?: number };
         if (response.ok && result.url) {
-          storeSignedUrl(url, result.url, expiresIn);
+          // Honor the server's real lifetime (presigned GETs live ~1h) —
+          // caching them for the 6h default would hand out dead links.
+          storeSignedUrl(url, result.url, result.expiresIn ?? expiresIn);
           return result.url;
         }
       } catch {
@@ -211,11 +213,11 @@ export async function prefetchChatUrls(urls: string[]) {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ items: chunk.map(({ parsed }) => parsed) }),
       });
-      const result = await response.json() as { urls?: Record<string, string> };
+      const result = await response.json() as { urls?: Record<string, string>; expiresIn?: number };
       if (!response.ok || !result.urls) continue;
       for (const { url, parsed } of chunk) {
         const signed = result.urls[`${parsed.bucket}/${parsed.path}`];
-        if (signed) storeSignedUrl(url, signed, DEFAULT_EXPIRES_IN_SECONDS);
+        if (signed) storeSignedUrl(url, signed, result.expiresIn ?? DEFAULT_EXPIRES_IN_SECONDS);
       }
     } catch {
       // Individual signChatUrl calls still work as a fallback.

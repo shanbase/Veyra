@@ -1,7 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
 import { FileText, Download, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { FileMeta } from "@/lib/media/mediaUrl";
+import { signChatUrl, type FileMeta } from "@/lib/media/mediaUrl";
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -21,6 +21,15 @@ function isTextFile(meta: FileMeta): boolean {
   return !!ext && TEXT_EXTENSIONS.includes(ext);
 }
 
+// Signed URLs expire (~1h). Re-sign at click time so a stale cached URL
+// never strands the download on an "unauthorized" page.
+function handleFileDownload(event: MouseEvent<HTMLAnchorElement>, url: string) {
+  event.preventDefault();
+  void signChatUrl(url)
+    .then((fresh) => window.open(fresh || url, "_blank", "noopener"))
+    .catch(() => window.open(url, "_blank", "noopener"));
+}
+
 export function MessageTextPreview({ meta }: { meta: FileMeta }) {
   const [content, setContent] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
@@ -31,7 +40,16 @@ export function MessageTextPreview({ meta }: { meta: FileMeta }) {
     let cancelled = false;
     setLoading(true);
     setError(false);
-    fetch(meta.url)
+    // Signed URLs expire — if the cached one is dead, re-sign once and retry.
+    const load = async () => {
+      let res = await fetch(meta.url);
+      if (!res.ok) {
+        const fresh = await signChatUrl(meta.url).catch(() => null);
+        if (fresh && fresh !== meta.url) res = await fetch(fresh);
+      }
+      return res;
+    };
+    load()
       .then(async (r) => {
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const text = await r.text();
@@ -72,7 +90,8 @@ export function MessageTextPreview({ meta }: { meta: FileMeta }) {
           className="h-6 w-6"
           asChild
         >
-          <a href={meta.url} download={meta.name} title="Download full file">
+          <a href={meta.url} download={meta.name} title="Download full file"
+            onClick={(e) => handleFileDownload(e, meta.url)}>
             <Download className="h-3.5 w-3.5" />
           </a>
         </Button>
@@ -109,6 +128,7 @@ export function MessageFileCard({ meta }: { meta: FileMeta }) {
     <a
       href={meta.url}
       download={meta.name}
+      onClick={(e) => handleFileDownload(e, meta.url)}
       className="flex items-center gap-2 sm:gap-3 rounded-lg border border-border bg-muted/30 hover:bg-muted/50 transition-colors px-2 sm:px-3 py-2 w-full max-w-full md:max-w-md no-underline overflow-hidden"
     >
       <div className="h-10 w-10 rounded-md bg-primary/10 flex items-center justify-center shrink-0">

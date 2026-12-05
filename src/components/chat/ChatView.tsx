@@ -39,7 +39,7 @@ import {
   Smile, ArrowDown, Reply,
   Forward,
 } from "lucide-react";
-import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/media/mediaUrl";
+import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
@@ -1033,6 +1033,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     // so the UI never flashes empty while the network fetch is in flight.
     const cached = getCachedMessages<Message>(conversationId);
     setMessages(cached && cached.length > 0 ? cached : []);
+    // Cached messages carry signed media URLs that may have expired while the
+    // cache sat on disk — re-sign them in the background so downloads and
+    // previews self-heal without waiting for the network fetch.
+    if (cached?.length) {
+      const mediaMessages = cached.filter((m) => m.image_url);
+      if (mediaMessages.length) {
+        void (async () => {
+          try {
+            await prefetchChatUrls([...new Set(mediaMessages.flatMap((m) => collectMediaUrls(m.image_url)))]);
+            const updates = new Map<string, string>();
+            await Promise.all(mediaMessages.map(async (m) => {
+              const signed = await signMessageMedia(m.image_url).catch(() => null);
+              if (signed && signed !== m.image_url) updates.set(m.id, signed);
+            }));
+            if (updates.size && activeConversationRef.current === conversationId) {
+              setMessages((prev) => prev.map((m) => updates.has(m.id) ? { ...m, image_url: updates.get(m.id)! } : m));
+            }
+          } catch {
+            // Re-signing is best-effort — the fetch path signs again anyway.
+          }
+        })();
+      }
+    }
     pendingOutgoingMessagesRef.current.clear();
     setOtherUser(null);
     setHasMore(true);
