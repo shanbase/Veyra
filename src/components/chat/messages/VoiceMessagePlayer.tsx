@@ -50,11 +50,24 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const bars = useMemo(() => {
-    if (peaks && peaks.length > 0) {
-      // Real recorded peaks (values 1-10) — normalize to 0..1 bar heights.
-      return peaks.slice(0, BAR_COUNT).map((p) => Math.max(0.15, Math.min(1, p / 10)));
-    }
-    return waveformFor(url);
+    // Real recorded peaks (values 1-10) when available, else the seeded
+    // approximation for messages sent before waveforms existed.
+    const raw = peaks && peaks.length > 0
+      ? peaks.map((p) => p / 10)
+      : waveformFor(url);
+    // Smooth with a 5-tap weighted moving average — raw max-per-bucket
+    // samples and the seeded fallback both look jagged/chunky otherwise.
+    const kernel = [1, 2, 3, 2, 1];
+    const smoothed = raw.map((_, i) => {
+      let sum = 0, weight = 0;
+      for (let k = -2; k <= 2; k++) {
+        const j = Math.min(raw.length - 1, Math.max(0, i + k));
+        sum += raw[j] * kernel[k + 2];
+        weight += kernel[k + 2];
+      }
+      return sum / weight;
+    });
+    return smoothed.slice(0, BAR_COUNT).map((p) => Math.max(0.15, Math.min(1, p)));
   }, [peaks, url]);
 
   // MediaRecorder webm/opus files often carry no (or wrong) duration metadata,
@@ -163,7 +176,6 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
   };
 
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
-  const activeBars = Math.floor(progress * BAR_COUNT);
 
   // Theme-adaptive colors: messages are flat (no bubble), so primary-alpha
   // bars wash out on dark backgrounds. Idle bars use foreground at low alpha
@@ -217,22 +229,45 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
           aria-valuemin={0}
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(currentTime)}
-          className="flex h-6 w-full cursor-pointer items-center gap-[2px]"
+          className="relative flex h-6 w-full cursor-pointer items-center"
           onClick={(e) => {
             e.stopPropagation();
             seekTo(e.clientX);
           }}
         >
-          {bars.map((v, i) => (
-            <span
-              key={i}
-              className={cn(
-                "flex-1 rounded-full transition-colors duration-75",
-                i < activeBars ? colors.barPlayed : colors.barIdle,
-              )}
-              style={{ height: `${Math.max(3, Math.round(v * 22))}px` }}
-            />
-          ))}
+          {/* Idle waveform — full width, dim color */}
+          <div className="flex h-full w-full items-center gap-[2px]">
+            {bars.map((v, i) => (
+              <span
+                key={i}
+                className={cn("flex-1 rounded-full", colors.barIdle)}
+                style={{ height: `${Math.max(3, Math.round(v * 22))}px` }}
+              />
+            ))}
+          </div>
+          {/* Played waveform — same bars in accent color, clipped to the exact
+              playback position so the fill sweeps smoothly instead of
+              snapping bar-by-bar. Inner width is sized to the full container
+              (100/progress % of the clipped overlay) so bars stay aligned. */}
+          {progress > 0 && (
+            <div
+              className="pointer-events-none absolute inset-y-0 left-0 overflow-hidden"
+              style={{ width: `${progress * 100}%` }}
+            >
+              <div
+                className="flex h-full items-center gap-[2px]"
+                style={{ width: `${100 / progress}%` }}
+              >
+                {bars.map((v, i) => (
+                  <span
+                    key={i}
+                    className={cn("flex-1 rounded-full", colors.barPlayed)}
+                    style={{ height: `${Math.max(3, Math.round(v * 22))}px` }}
+                  />
+                ))}
+              </div>
+            </div>
+          )}
         </div>
         <div className="flex items-center justify-between">
           <span className={cn("text-[10px] tabular-nums", colors.time)}>
