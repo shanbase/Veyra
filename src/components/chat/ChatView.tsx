@@ -90,8 +90,12 @@ async function withUploadRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T
 }
 
 async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voice", path: string, file: Blob) {
+  // MediaRecorder blobs carry parameters like "audio/webm;codecs=opus" — the
+  // API validates content types against a strict type/subtype pattern, so
+  // strip parameters before sending (and use the same value for the PUT).
+  const contentType = (file.type || "application/octet-stream").split(";")[0].trim() || "application/octet-stream";
   const signed = await withUploadRetry(async () => {
-    const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType: file.type || "application/octet-stream", size: file.size }) });
+    const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType, size: file.size }) });
     const body = await response.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
     if (!response.ok || !body.publicUrl) {
       console.error("Chat upload prep failed:", { status: response.status, body });
@@ -108,7 +112,7 @@ async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voi
       const put = await fetch(signed.uploadUrl!, {
         method: "PUT",
         body: file,
-        headers: { "Content-Type": file.type || "application/octet-stream" },
+        headers: { "Content-Type": contentType },
       });
       if (!put.ok) {
         const errorText = await put.text().catch(() => "");
@@ -121,7 +125,7 @@ async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voi
     return signed.publicUrl;
   }
   if (!signed.path || !signed.token) throw new Error("Could not prepare the media upload.");
-  const { error } = await supabase.storage.from(bucket).uploadToSignedUrl(signed.path, signed.token, file, { contentType: file.type || "application/octet-stream", cacheControl: "31536000, immutable" });
+  const { error } = await supabase.storage.from(bucket).uploadToSignedUrl(signed.path, signed.token, file, { contentType, cacheControl: "31536000, immutable" });
   if (error) {
     console.error("Supabase upload failed:", error);
     throw error;
@@ -2433,7 +2437,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                                       key={`audio-${idx}`}
                                       url={audioUrl}
                                       duration={duration}
-                                      isOwn={false}
+                                      isOwn={message.sender_id === user?.id}
                                     />
                                   );
                                 })}

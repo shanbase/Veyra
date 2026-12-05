@@ -439,7 +439,8 @@ export function createApp() {
     }
   });
   app.post('/api/storage/chat-upload', async (req, res) => {
-    const { bucket, path, contentType, size } = req.body || {};
+    const { bucket, path, size } = req.body || {};
+    let { contentType } = req.body || {};
     const pathParts = typeof path === 'string' ? path.split('/') : [];
     if (!CHAT_UPLOAD_BUCKETS.has(bucket) || typeof path !== 'string' || path.length > 512
       || pathParts[0] !== req.user.id || pathParts.length < 3 || pathParts.length > 8
@@ -470,14 +471,20 @@ export function createApp() {
     }
     // contentType is echoed back to the client and used for the storage PUT —
     // only accept well-formed MIME types so arbitrary strings can't be smuggled.
+    // MediaRecorder sends types like "audio/webm;codecs=opus" — strip parameters
+    // before validating so those uploads aren't rejected.
     if (contentType !== undefined && contentType !== null && contentType !== '') {
-      if (typeof contentType !== 'string' || contentType.length > 100
-        || !/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) {
+      if (typeof contentType !== 'string' || contentType.length > 100) {
         return res.status(400).json({ error: 'Invalid content type.' });
       }
-      if (bucket === 'chat-voice' && !contentType.startsWith('audio/')) {
+      const normalized = contentType.split(';')[0].trim();
+      if (!/^[\w.+-]+\/[\w.+-]+$/.test(normalized)) {
+        return res.status(400).json({ error: 'Invalid content type.' });
+      }
+      if (bucket === 'chat-voice' && !normalized.startsWith('audio/')) {
         return res.status(400).json({ error: 'Voice uploads must be audio.' });
       }
+      contentType = normalized;
     }
     if (bucketStorageEnabled()) {
       // Best-effort: bucket setup failures are logged, not fatal — presigned
