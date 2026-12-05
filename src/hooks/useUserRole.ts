@@ -11,6 +11,46 @@ interface UserRoleState {
   loading: boolean;
 }
 
+// Several components mount useUserRole at once (badges, nav, admin gates).
+// Share one in-flight request and cache the result briefly so a role check
+// costs a single API call per user per minute instead of one per component.
+const ROLE_CACHE_TTL_MS = 60_000;
+const roleCache = new Map<string, { role: AppRole | null; expiresAt: number }>();
+const roleRequests = new Map<string, Promise<AppRole | null>>();
+
+async function fetchRole(userId: string): Promise<AppRole | null> {
+  const cached = roleCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) return cached.role;
+
+  let request = roleRequests.get(userId);
+  if (!request) {
+    request = (async () => {
+      try {
+        const { data, error } = await supabase
+          .from("user_roles")
+          .select("role")
+          .eq("user_id", userId)
+          .maybeSingle();
+        if (error) {
+          console.error("[useUserRole] Error fetching user role:", error);
+          return null;
+        }
+        return (data?.role as AppRole | undefined) || "user";
+      } catch (err) {
+        console.error("[useUserRole] Error fetching user role:", err);
+        return null;
+      } finally {
+        roleRequests.delete(userId);
+      }
+    })();
+    roleRequests.set(userId, request);
+  }
+
+  const role = await request;
+  roleCache.set(userId, { role, expiresAt: Date.now() + ROLE_CACHE_TTL_MS });
+  return role;
+}
+
 export function useUserRole(): UserRoleState {
   const { user, loading: authLoading } = useAuth();
   const [role, setRole] = useState<AppRole | null>(null);
@@ -31,39 +71,15 @@ export function useUserRole(): UserRoleState {
 
     let isMounted = true;
 
-    const fetchRole = async () => {
+    const loadRole = async () => {
       setRoleLoading(true);
-      try {
-        console.log("[useUserRole] Fetching role for user:", user.id);
-        const { data, error } = await supabase
-          .from("user_roles")
-          .select("role")
-          .eq("user_id", user.id)
-          .maybeSingle();
-
-        if (!isMounted) return;
-
-        console.log("[useUserRole] Response:", { data, error });
-
-        if (error) {
-          console.error("[useUserRole] Error fetching user role:", error);
-          setRole(null);
-        } else if (data) {
-          console.log("[useUserRole] Role found:", data.role);
-          setRole(data.role as AppRole);
-        } else {
-          console.log("[useUserRole] No role found, defaulting to user");
-          setRole("user"); // Default to user if no role assigned
-        }
-      } catch (err) {
-        console.error("[useUserRole] Error fetching user role:", err);
-        if (isMounted) setRole(null);
-      } finally {
-        if (isMounted) setRoleLoading(false);
-      }
+      const next = await fetchRole(user.id);
+      if (!isMounted) return;
+      setRole(next);
+      setRoleLoading(false);
     };
 
-    fetchRole();
+    void loadRole();
 
     return () => {
       isMounted = false;

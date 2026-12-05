@@ -102,7 +102,6 @@ export class VeyraWebSocketClient {
       this.ws = new WebSocket(url.toString());
 
       this.ws.onopen = () => {
-        console.log('WebSocket connected');
         this.isConnecting = false;
         this.reconnectAttempts = 0;
         this.startPing();
@@ -119,7 +118,6 @@ export class VeyraWebSocketClient {
       };
 
       this.ws.onclose = (event) => {
-        console.log('WebSocket closed:', event.code, event.reason);
         this.isConnecting = false;
         this.stopPing();
         this.onDisconnect?.();
@@ -130,7 +128,8 @@ export class VeyraWebSocketClient {
       };
 
       this.ws.onerror = (error) => {
-        console.error('WebSocket error:', error);
+        // Fires on every transient reconnect attempt — warn, don't error.
+        console.warn('WebSocket error:', error);
         this.onError?.(error);
       };
     } catch (error) {
@@ -193,7 +192,7 @@ export class VeyraWebSocketClient {
 
   private scheduleReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
-      console.error('Max reconnection attempts reached');
+      console.warn('Max reconnection attempts reached');
       // Surface as a disconnect so callers can fall back to Supabase Realtime
       // instead of sitting on dead mock channels forever.
       this.onDisconnect?.();
@@ -202,8 +201,6 @@ export class VeyraWebSocketClient {
 
     this.reconnectAttempts++;
     const delay = Math.min(this.reconnectInterval * Math.pow(2, this.reconnectAttempts - 1), 30000);
-
-    console.log(`Reconnecting in ${delay}ms (attempt ${this.reconnectAttempts}/${this.maxReconnectAttempts})`);
 
     this.reconnectTimer = setTimeout(() => {
       this.connect();

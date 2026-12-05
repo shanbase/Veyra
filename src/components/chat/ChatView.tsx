@@ -732,7 +732,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
           // a timer is what made the voice preview blink. The blob stays
           // mounted until then; on timeout we swap anyway so the persisted
           // message never keeps a session-local blob: URL.
-          void preloadChatMedia(finalImageUrl, 15000).then(() => {
+          void preloadChatMedia(finalImageUrl, 30000).then(() => {
             setMessages((prev) => prev.map((message) =>
               message.id === data.id || message.image_url === localJson
                 ? { ...message, image_url: finalImageUrl } : message));
@@ -1093,7 +1093,18 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       const rpc = canMarkRead ? "mark_conversation_read" : "mark_conversation_delivered";
       if (!latestIncoming.some((message) => !message.delivered_at) && !canMarkRead) return;
       void supabase.rpc(rpc, { _conversation_id: conversationToSync }).then(({ error }) => {
-        if (error) console.warn(`Could not update conversation receipts (${rpc}):`, error.message);
+        if (error) {
+          console.warn(`Could not update conversation receipts (${rpc}):`, error.message);
+          return;
+        }
+        // Let the sidebar clear this conversation's unread badge instantly —
+        // the realtime UPDATE echo is filtered out there to avoid refetch
+        // storms, so the badge update rides a local event instead.
+        if (rpc === "mark_conversation_read") {
+          window.dispatchEvent(new CustomEvent("veyra:conversation-read", {
+            detail: { conversationId: conversationToSync },
+          }));
+        }
       });
     }, 80);
   }, [isDM, conversationIdProp, user, messages, isTabVisible]);
@@ -1530,7 +1541,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         // a timer is what made media previews blink. The blob previews stay
         // mounted until then; on timeout we swap anyway so the persisted
         // message never keeps a session-local blob: URL.
-        void preloadChatMedia(finalImageUrl, 15000).then(() => {
+        void preloadChatMedia(finalImageUrl, 30000).then(() => {
           setMessages((prev) => prev.map((message) =>
             message.id === data.id || message.image_url === localImageUrlJson
               ? { ...message, image_url: finalImageUrl } : message));

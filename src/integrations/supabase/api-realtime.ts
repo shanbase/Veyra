@@ -171,7 +171,6 @@ function initWebSocket() {
       userId: userId || undefined,
       onMessage: handleWebSocketMessage,
       onConnect: () => {
-        console.log('WebSocket realtime connected');
         wsConnected = true;
         // Resubscribe to all topics
         resubscribeWebSocketTopics();
@@ -184,17 +183,16 @@ function initWebSocket() {
         }
       },
       onDisconnect: () => {
-        console.log('WebSocket realtime disconnected');
         wsConnected = false;
         // Fallback to Supabase if WebSocket fails
         if (!wsFallbackToSupabase) {
           wsFallbackToSupabase = true;
-          console.warn('Falling back to Supabase Realtime');
           fallbackToSupabase();
         }
       },
       onError: (error) => {
-        console.error('WebSocket realtime error:', error);
+        // Transient reconnect noise — warn, not error.
+        console.warn('WebSocket realtime error:', error);
       },
       reconnectInterval: 5000,
       maxReconnectAttempts: 5,

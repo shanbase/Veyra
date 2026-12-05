@@ -7,7 +7,13 @@ interface ChatImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
 }
 
-const MAX_RETRIES = 4;
+// Freshly uploaded objects can take a while to become GET-able on the bucket
+// backend (PUT returns before the object is fully propagated). Keep retrying
+// with exponential backoff for ~95s total so a just-sent image self-heals
+// instead of settling on "unavailable" until the next page load.
+const MAX_RETRIES = 10;
+const RETRY_BASE_MS = 400;
+const RETRY_MAX_MS = 15_000;
 
 /**
  * Image that self-heals when its (signed) storage URL has expired, failed to
@@ -44,9 +50,9 @@ export function ChatImage({ src, loading = "lazy", className, alt, onLoad, ...re
     }
     const attempt = retriesRef.current + 1;
     retriesRef.current = attempt;
-    // Backoff gives storage time to make a just-uploaded object available
-    // before we re-sign and retry.
-    const delay = Math.min(300 * attempt, 1500);
+    // Exponential backoff gives storage time to propagate a just-uploaded
+    // object before we re-sign and retry.
+    const delay = Math.min(RETRY_BASE_MS * 2 ** (attempt - 1), RETRY_MAX_MS);
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
       try {
