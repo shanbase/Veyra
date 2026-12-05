@@ -6,6 +6,7 @@ import { FriendsList } from "@/components/chat/FriendsList";
 import { ChatView } from "@/components/chat/ChatView";
 import { registerNativePush } from "@/lib/api/pushNotifications";
 import { BootScreen } from "@/components/BootScreen";
+import UsernameSetupGate from "@/components/UsernameSetupGate";
 
 type ActivePane = "global" | "announcements" | "dm" | "list";
 
@@ -121,40 +122,43 @@ export default function ChatLayout() {
     </>
   );
 
-  if (isMobile) {
-    return (
-      <div className="h-[100dvh]">
-        <div className={active === "list" ? "h-full" : "hidden"}>
-          <FriendsList
-            onSelectConversation={handleSelectConversation}
-            selectedConversationId={active === "dm" ? activeConversationId : null}
-          />
-        </div>
-        <div className={active !== "list" ? "h-full" : "hidden"}>
-          {channelPanes}
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <div className="flex h-[100dvh] gap-3 p-3 bg-background">
-      <div className="w-80 flex-shrink-0 float-panel overflow-hidden">
-        <FriendsList
-          onSelectConversation={handleSelectConversation}
-          selectedConversationId={active === "dm" ? activeConversationId : null}
-        />
-      </div>
-      <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
-        {active === "list" && (
-          <div className="flex h-full items-center justify-center">
-            <p className="text-lg text-muted-foreground">
-              Select a conversation to start chatting
-            </p>
+    <>
+      {/* First-login username gate — lives here so every chat route
+          (/chat, /global-chat, /announcements) is covered, not just "/". */}
+      <UsernameSetupGate />
+      {isMobile ? (
+        <div className="h-[100dvh]">
+          <div className={active === "list" ? "h-full" : "hidden"}>
+            <FriendsList
+              onSelectConversation={handleSelectConversation}
+              selectedConversationId={active === "dm" ? activeConversationId : null}
+            />
           </div>
-        )}
-        {channelPanes}
-      </div>
-    </div>
+          <div className={active !== "list" ? "h-full" : "hidden"}>
+            {channelPanes}
+          </div>
+        </div>
+      ) : (
+        <div className="flex h-[100dvh] gap-3 p-3 bg-background">
+          <div className="w-80 flex-shrink-0 float-panel overflow-hidden">
+            <FriendsList
+              onSelectConversation={handleSelectConversation}
+              selectedConversationId={active === "dm" ? activeConversationId : null}
+            />
+          </div>
+          <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
+            {active === "list" && (
+              <div className="flex h-full items-center justify-center">
+                <p className="text-lg text-muted-foreground">
+                  Select a conversation to start chatting
+                </p>
+              </div>
+            )}
+            {channelPanes}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

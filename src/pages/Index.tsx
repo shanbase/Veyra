@@ -1,13 +1,12 @@
 import { useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
-import Chat from "./Chat";
-import UsernameSetupGate from "@/components/UsernameSetupGate";
 import { BootScreen } from "@/components/BootScreen";
 
 export default function Index() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
+  const location = useLocation();
 
   useEffect(() => {
     if (!loading && !user) {
@@ -23,10 +22,8 @@ export default function Index() {
     return null;
   }
 
-  return (
-    <>
-      <UsernameSetupGate />
-      <Chat />
-    </>
-  );
+  // "/" is just an alias for the chat shell — redirecting (instead of
+  // rendering a second chat tree) keeps ChatLayout mounted across every
+  // chat route, so switching channels never remounts the whole app.
+  return <Navigate to={{ pathname: "/chat", search: location.search }} replace />;
 }
