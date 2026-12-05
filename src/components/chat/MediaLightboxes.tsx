@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -22,6 +23,8 @@ export function MediaLightboxes({
   videoLightboxUrl,
   onCloseVideo,
 }: MediaLightboxesProps) {
+  const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
+  const activeImage = lightboxImages[lightboxIndex];
   return (
     <>
       {/* Lightbox for viewing images */}
@@ -57,12 +60,16 @@ export function MediaLightboxes({
               </Button>
             )}
 
-            {/* Main image */}
-            <img
-              src={lightboxImages[lightboxIndex]}
-              alt={`Image ${lightboxIndex + 1}`}
-              className="max-w-full max-h-[85vh] object-contain"
-            />
+            {/* Main image — hidden until loaded so the alt text never shows */}
+            {activeImage && (
+              <img
+                key={activeImage}
+                src={activeImage}
+                alt={`Image ${lightboxIndex + 1}`}
+                onLoad={() => setLoadedSrc(activeImage)}
+                className={`max-w-full max-h-[85vh] object-contain transition-opacity duration-200 ${loadedSrc === activeImage ? "opacity-100" : "invisible opacity-0"}`}
+              />
+            )}
 
             {/* Next button */}
             {lightboxImages.length > 1 && (

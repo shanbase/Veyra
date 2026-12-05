@@ -5,6 +5,10 @@ import { cn } from "@/lib/utils";
 
 interface ChatImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
+  /** Classes for the shimmer box shown before the image loads. Use when the
+   * image has no fixed CSS size (single-image messages) so users see a
+   * placeholder instead of an empty gap or the alt text. */
+  placeholderClassName?: string;
 }
 
 // Freshly uploaded objects can take a while to become GET-able on the bucket
@@ -22,11 +26,13 @@ const RETRY_MAX_MS = 15_000;
  * uploaded object isn't queryable yet. On error it re-signs the URL and retries
  * with backoff so the user never has to refresh the page. Caching is preserved.
  *
- * While loading or retrying it shows a shimmer placeholder; once retries are
- * exhausted it settles on an "unavailable" tile instead of the browser's
- * broken-image icon + alt text.
+ * The <img> stays invisible until it actually loads — otherwise browsers show
+ * the alt text ("Shared image 1") for the whole loading/retry window, which is
+ * especially visible on slow mobile connections. A shimmer placeholder covers
+ * the area instead; once retries are exhausted it settles on an "unavailable"
+ * tile.
  */
-export function ChatImage({ src, loading = "lazy", className, alt, onLoad, ...rest }: ChatImageProps) {
+export function ChatImage({ src, loading = "lazy", className, alt, onLoad, placeholderClassName, ...rest }: ChatImageProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -50,6 +56,7 @@ export function ChatImage({ src, loading = "lazy", className, alt, onLoad, ...re
     }
     const attempt = retriesRef.current + 1;
     retriesRef.current = attempt;
+    setLoaded(false);
     // Exponential backoff gives storage time to propagate a just-uploaded
     // object before we re-sign and retry.
     const delay = Math.min(RETRY_BASE_MS * 2 ** (attempt - 1), RETRY_MAX_MS);
@@ -83,22 +90,36 @@ export function ChatImage({ src, loading = "lazy", className, alt, onLoad, ...re
   }
 
   return (
-    <span className="relative inline-block max-w-full align-top leading-none">
-      <img
-        src={currentSrc}
-        onError={handleError}
-        onLoad={(event) => {
-          setLoaded(true);
-          onLoad?.(event);
-        }}
-        loading={loading}
-        alt={alt}
-        className={cn("bg-muted/30", className)}
-        {...rest}
-      />
-      {!loaded && (
-        <span className="pointer-events-none absolute inset-0 animate-pulse rounded-[inherit] bg-muted/40" />
+    <>
+      {!loaded && placeholderClassName && (
+        <span
+          aria-hidden="true"
+          className={cn("block animate-pulse rounded-lg bg-muted/40", placeholderClassName)}
+        />
       )}
-    </span>
+      <span className="relative inline-block max-w-full align-top leading-none">
+        <img
+          src={currentSrc}
+          onError={handleError}
+          onLoad={(event) => {
+            setLoaded(true);
+            onLoad?.(event);
+          }}
+          loading={loading}
+          alt={alt}
+          className={cn(
+            "bg-muted/30 transition-opacity duration-300",
+            // Invisible (not just transparent) until loaded so neither the
+            // alt text nor a broken-image glyph can flash during retries.
+            loaded ? "opacity-100" : "invisible opacity-0",
+            className,
+          )}
+          {...rest}
+        />
+        {!loaded && (
+          <span className="pointer-events-none absolute inset-0 animate-pulse rounded-[inherit] bg-muted/40" />
+        )}
+      </span>
+    </>
   );
 }

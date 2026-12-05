@@ -37,7 +37,7 @@ import { MobileActionSheet } from "./MobileActionSheet";
 import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
   Smile, ArrowDown, Reply,
-  Play, Forward,
+  Forward,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/media/mediaUrl";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
@@ -47,6 +47,7 @@ import { parseServerDate, serverDateMs } from "@/lib/chat/dates";
 import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } from "@/lib/media/uploadLimits";
 import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
 import { ChatImage } from "@/components/chat/media/ChatImage";
+import { ChatVideo } from "@/components/chat/media/ChatVideo";
 import { Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
@@ -2440,24 +2441,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                                 {videos.map((url, idx) => {
                                   const videoUrl = url.replace('video:', '');
                                   return (
-                                    <div
+                                    <ChatVideo
                                       key={`video-${idx}`}
-                                      className="relative rounded-lg overflow-hidden cursor-pointer max-w-full"
+                                      src={videoUrl}
                                       onClick={() => setVideoLightboxUrl(videoUrl)}
-                                    >
-                                      <video
-                                        src={videoUrl}
-                                        className="w-full max-w-full max-h-48 rounded-lg object-contain"
-                                        muted
-                                        playsInline
-                                        preload="metadata"
-                                      />
-                                      <div className="absolute inset-0 flex items-center justify-center bg-black/30 hover:bg-black/20 transition-colors">
-                                        <div className="bg-white/90 rounded-full p-3">
-                                          <Play className="h-6 w-6 text-black fill-black" />
-                                        </div>
-                                      </div>
-                                    </div>
+                                    />
                                   );
                                 })}
 
@@ -2471,6 +2459,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                                         <ChatImage
                                           src={url}
                                           alt={`Shared image ${idx + 1}`}
+                                          placeholderClassName={images.length === 1
+                                            ? "h-48 w-full max-w-md"
+                                            : getImageSizeClass(images.length, idx, isMobile)}
                                           className={`cursor-pointer hover:opacity-90 transition-opacity ${getImageSizeClass(images.length, idx, isMobile)}`}
                                           onClick={() => {
                                             setLightboxImages(images);
