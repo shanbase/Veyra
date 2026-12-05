@@ -24,6 +24,7 @@ const REALTIME_CONSUMER = process.env.REALTIME_CONSUMER_NAME || 'hub';
 // deploys first, and so a failed XADD doesn't drop events.
 const REDIS_CHANNEL = 'veyra:realtime:events';
 const STALE_CLIENT_MS = 60_000;
+const PRESENCE_STALE_MS = 90_000;
 const REDIS_RETRY_MS = 30_000;
 const STREAM_BLOCK_MS = 5000;
 const AUTOCLAIM_EVERY = 12; // ~once a minute inside the read loop
@@ -32,8 +33,9 @@ const AUTOCLAIM_EVERY = 12; // ~once a minute inside the read loop
 // on content — excluding the per-transport timestamp — for a short window.
 const REALTIME_DEDUPE_MS = 5_000;
 
-const clients = new Map(); // clientId -> { ws, userId, topics, lastSeen }
+const clients = new Map(); // clientId -> { ws, userId, topics, presenceChannels, lastSeen }
 const topicSubscribers = new Map(); // topic -> Set<clientId>
+const presenceChannels = new Map(); // channel -> Map<clientId, {userId, state, lastSeen}>
 // Positive conversation-membership cache for subscribe authorization —
 // topics are HMAC'd so they can't be forged, but a member could share their
 // topic name; the DB check keeps non-members out even then.
@@ -266,8 +268,78 @@ function handleClientMessage(clientId, client, message) {
     case 'ping':
       if (client.ws.readyState === 1) client.ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
       break;
+    case 'presence-join':
+      presenceJoin(clientId, client, message.channel, message.state);
+      break;
+    case 'presence-update':
+      presenceUpdate(clientId, client, message.channel, message.state);
+      break;
+    case 'presence-leave':
+      presenceLeave(clientId, message.channel);
+      break;
+    case 'broadcast':
+      handleBroadcast(clientId, message);
+      break;
     default:
       break;
+  }
+}
+
+// Presence mirrors the shanbase/postgresql relay protocol: each channel maps
+// clientId -> {userId, state, lastSeen}; joins/updates/leaves broadcast a full
+// presence-sync to every member. Entries expire when the client goes silent
+// (mobile WebViews throttle timers hard, so don't trust the socket alone).
+function broadcastPresenceSync(channel) {
+  const entries = presenceChannels.get(channel);
+  if (!entries) return;
+  const presences = [];
+  for (const [cid, entry] of entries) {
+    presences.push({ clientId: cid, user_id: entry.userId, ...entry.state });
+  }
+  const message = JSON.stringify({ type: 'presence-sync', channel, presences, timestamp: Date.now() });
+  for (const cid of entries.keys()) {
+    const client = clients.get(cid);
+    if (client && client.ws.readyState === 1) client.ws.send(message);
+  }
+}
+
+function presenceJoin(clientId, client, channel, state) {
+  if (typeof channel !== 'string' || !channel || channel.length > 200) return;
+  if (!presenceChannels.has(channel)) presenceChannels.set(channel, new Map());
+  presenceChannels.get(channel).set(clientId, {
+    userId: client.userId,
+    state: state && typeof state === 'object' ? state : {},
+    lastSeen: client.lastSeen,
+  });
+  broadcastPresenceSync(channel);
+}
+
+function presenceUpdate(clientId, client, channel, state) {
+  const entries = presenceChannels.get(channel);
+  const entry = entries?.get(clientId);
+  if (!entry) { presenceJoin(clientId, client, channel, state); return; }
+  entry.state = state && typeof state === 'object' ? state : entry.state;
+  entry.lastSeen = client.lastSeen;
+  broadcastPresenceSync(channel);
+}
+
+function presenceLeave(clientId, channel) {
+  const entries = presenceChannels.get(channel);
+  if (!entries) return;
+  entries.delete(clientId);
+  if (!entries.size) presenceChannels.delete(channel);
+  else broadcastPresenceSync(channel);
+}
+
+function handleBroadcast(clientId, message) {
+  const { topic, event, payload } = message || {};
+  if (typeof topic !== 'string' || !topic || typeof event !== 'string' || !event) return;
+  const subscribers = topicSubscribers.get(topic);
+  if (!subscribers?.size) return;
+  const out = JSON.stringify({ type: 'broadcast', topic, event, payload, timestamp: Date.now() });
+  for (const cid of subscribers) {
+    const client = clients.get(cid);
+    if (client && client.ws.readyState === 1) client.ws.send(out);
   }
 }
 
@@ -354,7 +426,13 @@ function handleClientDisconnect(clientId, client) {
       if (!subscribers.size) topicSubscribers.delete(topic);
     }
   }
+  const touchedChannels = new Set();
+  for (const [channel, entries] of presenceChannels) {
+    if (entries.delete(clientId)) touchedChannels.add(channel);
+    if (!entries.size) presenceChannels.delete(channel);
+  }
   clients.delete(clientId);
+  for (const channel of touchedChannels) broadcastPresenceSync(channel);
 }
 
 function onConnection(ws, req) {
@@ -427,6 +505,20 @@ export function attachRealtimeWebSocket(server, { path = '/ws' } = {}) {
           client.ws.terminate();
         }
       }
+      // Expire silent presence entries (throttled timers on mobile WebViews
+      // can stop pings while the socket stays open).
+      const staleChannels = new Set();
+      for (const [channel, entries] of presenceChannels) {
+        for (const [cid, entry] of entries) {
+          const client = clients.get(cid);
+          if (!client || now - client.lastSeen > PRESENCE_STALE_MS) {
+            entries.delete(cid);
+            staleChannels.add(channel);
+          }
+        }
+        if (!entries.size) presenceChannels.delete(channel);
+      }
+      for (const channel of staleChannels) broadcastPresenceSync(channel);
     }, 30_000);
     cleanupTimer.unref?.();
   }
@@ -456,6 +548,7 @@ export async function closeRealtimeHub() {
     for (const client of clients.values()) client.ws.close(1001, 'Server shutting down');
     clients.clear();
     topicSubscribers.clear();
+    presenceChannels.clear();
     await new Promise((resolve) => wss.close(resolve));
     wss = null;
   }

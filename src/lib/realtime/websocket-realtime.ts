@@ -120,10 +120,14 @@ export class VeyraWebSocketClient {
       this.ws.onclose = (event) => {
         this.isConnecting = false;
         this.stopPing();
-        this.onDisconnect?.();
 
+        // Only surface a disconnect when the socket is really going away —
+        // a transient drop that scheduleReconnect will retry must not flip
+        // callers into their permanent fallback path.
         if (this.shouldReconnect && event.code !== 1000) {
           this.scheduleReconnect();
+        } else {
+          this.onDisconnect?.();
         }
       };
 
@@ -149,6 +153,12 @@ export class VeyraWebSocketClient {
     }
 
     if (this.ws) {
+      // Intentional close: detach handlers first so onclose doesn't report a
+      // disconnect (callers like setMariaDbRealtimeUserId reconnect right
+      // after and must not trip the permanent Supabase fallback).
+      this.ws.onclose = null;
+      this.ws.onmessage = null;
+      this.ws.onerror = null;
       this.ws.close(1000, 'Client disconnect');
       this.ws = null;
     }
