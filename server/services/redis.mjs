@@ -172,6 +172,12 @@ export async function consumeRateLimit(key, limit, windowMs) {
 
 const REALTIME_STREAM = 'veyra:v1:realtime-outbox';
 
+// Durable realtime stream: the API XADDs each publish batch here so WS relays
+// can consume via a Redis consumer group (at-least-once, survives restarts).
+// The legacy pub/sub channel stays for older relay versions during rollout.
+export const REALTIME_EVENTS_STREAM = 'veyra:v1:realtime:events';
+export const REALTIME_EVENTS_STREAM_MAXLEN = 100_000;
+
 export async function enqueueRealtimeBatch(messages) {
   const redis = await readyClient();
   if (!redis) return null;
@@ -387,6 +393,94 @@ export async function ezmsgMoveDueRetries(limit = 200) {
     redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
     return 0;
   }
+}
+
+// --- Sidebar unread counts ---------------------------------------------------
+// Per-user hash `veyra:v1:unread:<userId>` mapping conversation_id -> count of
+// messages from others with read_at IS NULL (same predicate the SQL COUNT
+// subqueries used). `_ready` marks a fully materialized map; hashes created
+// by increments alone lack it and trigger a recompute on next read.
+// Bumps are best-effort: drift self-heals on the 5-minute TTL recompute.
+const UNREAD_TTL_SECONDS = 300;
+const UNREAD_BUMP_LUA = `
+local ttl = tonumber(ARGV[1])
+local conv = ARGV[2]
+for i = 3, #ARGV do
+  local k = 'veyra:v1:unread:' .. ARGV[i]
+  if redis.call('HEXISTS', k, '_ready') == 1 then
+    redis.call('HINCRBY', k, conv, 1)
+    redis.call('EXPIRE', k, ttl)
+  end
+end
+return 1
+`;
+
+// Keys are built inside Lua (standalone Redis/Valkey — not cluster-safe,
+// which matches this deployment's single-node Redis).
+export async function bumpUnreadCounts(memberIds, conversationId) {
+  const redis = await readyClient();
+  if (!redis || !conversationId) return;
+  const ids = [...new Set((memberIds || []).filter(Boolean))].slice(0, 500);
+  if (!ids.length) return;
+  try {
+    await redis.sendCommand(['EVAL', UNREAD_BUMP_LUA, '0', String(UNREAD_TTL_SECONDS), String(conversationId), ...ids]);
+  } catch (error) {
+    console.warn('Unread count bump failed:', error.message);
+    redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
+  }
+}
+
+export async function invalidateUnreadCounts(...userIds) {
+  const ids = [...new Set(userIds.filter(Boolean))];
+  if (ids.length) await redisDel(...ids.map((id) => `veyra:v1:unread:${id}`));
+}
+
+async function computeUnreadCounts(userId) {
+  // Lazy import: keeps scripts/tests that only need Redis helpers off the DB pool.
+  // readPool routes the GROUP BY scan to a replica like the list queries do.
+  const { readPool } = await import('../core/db.mjs');
+  const [rows] = await readPool().execute(
+    `SELECT m.conversation_id AS cid, COUNT(*) AS n
+     FROM messages m
+     JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
+     WHERE cm.user_id = ? AND m.sender_id <> ? AND m.read_at IS NULL
+     GROUP BY m.conversation_id`,
+    [userId, userId],
+  );
+  const counts = {};
+  for (const row of rows) counts[String(row.cid)] = Number(row.n) || 0;
+  return counts;
+}
+
+// Returns { conversationId: unreadCount } — from Redis when warm, otherwise a
+// single GROUP BY query (still far cheaper than per-conversation COUNTs).
+export async function getUnreadCounts(userId) {
+  const redis = await readyClient();
+  if (redis) {
+    const key = `veyra:v1:unread:${userId}`;
+    try {
+      const raw = await redis.hGetAll(key);
+      if (raw && raw._ready) {
+        const counts = {};
+        for (const [field, value] of Object.entries(raw)) {
+          if (field !== '_ready') counts[field] = Number(value) || 0;
+        }
+        return counts;
+      }
+      const counts = await computeUnreadCounts(userId);
+      try {
+        await redis.hSet(key, { ...counts, _ready: '1' });
+        await redis.expire(key, UNREAD_TTL_SECONDS);
+      } catch (error) {
+        console.warn('Unread count cache write failed:', error.message);
+      }
+      return counts;
+    } catch (error) {
+      console.warn('Unread count cache read failed; using database:', error.message);
+      redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);
+    }
+  }
+  return computeUnreadCounts(userId);
 }
 
 export async function ezmsgStats() {

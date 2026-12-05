@@ -1,4 +1,5 @@
 import { createClient } from 'redis';
+import { REALTIME_EVENTS_STREAM, REALTIME_EVENTS_STREAM_MAXLEN } from '../services/redis.mjs';
 
 const REDIS_URL = process.env.REDIS_URL;
 const REDIS_CHANNEL = 'veyra:realtime:events';
@@ -35,6 +36,24 @@ async function connectRedis() {
   }
 }
 
+// Durable copy for stream-consuming relays: one stream entry per publish call
+// (a JSON array of the same event objects sent over pub/sub). Written before
+// the pub/sub fan-out so a relay restart never loses events — the consumer
+// group redelivers anything not yet acked.
+async function enqueueRealtimeStream(events) {
+  if (!events.length) return;
+  if (!await connectRedis()) return;
+  const batch = events.map((event) => ({ type: 'db-change', ...event, timestamp: Date.now() }));
+  try {
+    await redisPublisher.sendCommand([
+      'XADD', REALTIME_EVENTS_STREAM, 'MAXLEN', '~', String(REALTIME_EVENTS_STREAM_MAXLEN),
+      '*', 'batch', JSON.stringify(batch),
+    ]);
+  } catch (error) {
+    console.warn('Realtime stream enqueue failed (pub/sub still delivers):', error?.message || error);
+  }
+}
+
 export async function publishRealtimeEvent(event) {
   if (!await connectRedis()) return false;
 
@@ -45,6 +64,7 @@ export async function publishRealtimeEvent(event) {
       timestamp: Date.now(),
     });
 
+    await enqueueRealtimeStream([event]);
     await redisPublisher.publish(REDIS_CHANNEL, message);
     return true;
   } catch (error) {
@@ -57,6 +77,8 @@ export async function publishRealtimeEvent(event) {
 export async function publishRealtimeEvents(events) {
   if (!events.length) return true;
   if (!await connectRedis()) return false;
+
+  await enqueueRealtimeStream(events);
 
   try {
     const pipeline = redisPublisher.multi();

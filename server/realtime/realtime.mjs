@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
 import { pool } from '../core/db.mjs';
-import { acknowledgeRealtimeBatch, enqueueRealtimeBatch, pendingRealtimeBatches, redisGetJson, redisSetJson } from '../services/redis.mjs';
+import { acknowledgeRealtimeBatch, bumpUnreadCounts, enqueueRealtimeBatch, pendingRealtimeBatches, redisGetJson, redisSetJson } from '../services/redis.mjs';
 import { publishRealtimeEvents } from './websocket-relay.mjs';
 
 const PUBLIC_TOPIC = 'veyra-public-mariadb';
@@ -215,6 +215,14 @@ export async function publishMariaDbChanges(changes, actorId) {
       // else (friend requests, membership, profiles, roles) still fans out to
       // per-user topics so non-members learn about the change.
       const convId = scope.keys.conversation_id;
+      // Sidebar unread badges: bump the Redis counter for every member except
+      // the sender. Best-effort and fire-and-forget — the map recomputes from
+      // SQL on TTL expiry, so a missed bump self-heals.
+      if (change.table === 'messages' && (change.eventType || '').toUpperCase() === 'INSERT' && convId != null) {
+        const senderId = record?.sender_id || actorId;
+        const memberIds = scope.users.filter((id) => id !== senderId);
+        if (memberIds.length) void bumpUnreadCounts(memberIds, String(convId)).catch(() => {});
+      }
       const useConvTopic = !scope.isPublic && convId != null && CONVERSATION_TABLES.has(change.table);
       const topics = scope.isPublic
         ? [PUBLIC_TOPIC]

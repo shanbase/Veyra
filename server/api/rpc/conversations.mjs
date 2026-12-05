@@ -1,6 +1,16 @@
 import { randomUUID } from 'node:crypto';
 import { pool, readPool } from '../../core/db.mjs';
 import { boolParam, groupRole, MAX_GROUP_MEMBERS } from './shared.mjs';
+import { getUnreadCounts } from '../../services/redis.mjs';
+
+// Unread counts come from the Redis map (bumped on message insert, recomputed
+// from a single GROUP BY on TTL expiry) instead of a correlated COUNT(*) per
+// conversation — the sidebar refreshes this on every message burst.
+async function attachUnreadCounts(userId, rows, idField = 'conversation_id') {
+  const unread = await getUnreadCounts(userId);
+  for (const row of rows) row.unread_count = Number(unread[String(row[idField])] || 0);
+  return rows;
+}
 
 export async function userDmList(userId) {
   const [rows] = await readPool().execute(
@@ -11,7 +21,6 @@ export async function userDmList(userId) {
       p.custom_status_text AS other_custom_status_text,
       p.custom_status_emoji AS other_custom_status_emoji,
       p.custom_status_expires_at AS other_custom_status_expires_at,
-      (SELECT COUNT(*) FROM messages um WHERE um.conversation_id = c.id AND um.sender_id <> ? AND um.read_at IS NULL) AS unread_count,
       COALESCE((SELECT MAX(lm.created_at) FROM messages lm WHERE lm.conversation_id = c.id), c.created_at) AS last_message_at,
       (SELECT fr.id FROM friend_requests fr WHERE fr.status = 'accepted' AND ((fr.sender_id = ? AND fr.receiver_id = other.user_id) OR (fr.sender_id = other.user_id AND fr.receiver_id = ?)) LIMIT 1) AS friend_request_id,
       EXISTS(SELECT 1 FROM pinned_conversations pc WHERE pc.user_id = ? AND pc.conversation_id = c.id) AS is_pinned,
@@ -22,16 +31,15 @@ export async function userDmList(userId) {
      JOIN profiles p ON p.id = other.user_id
      WHERE c.is_group = 0
      ORDER BY is_pinned DESC, last_message_at DESC`,
-    [userId, userId, userId, userId, userId, userId],
+    [userId, userId, userId, userId, userId],
   );
-  return rows;
+  return attachUnreadCounts(userId, rows);
 }
 
 export async function userGroupList(userId) {
   const [rows] = await readPool().execute(
     `SELECT c.id AS conversation_id, c.name, mine.role AS my_role,
       (SELECT COUNT(*) FROM conversation_members mc WHERE mc.conversation_id = c.id) AS member_count,
-      (SELECT COUNT(*) FROM messages um WHERE um.conversation_id = c.id AND um.sender_id <> ? AND um.read_at IS NULL) AS unread_count,
       COALESCE((SELECT MAX(lm.created_at) FROM messages lm WHERE lm.conversation_id = c.id), c.created_at) AS last_message_at,
       EXISTS(SELECT 1 FROM pinned_conversations pc WHERE pc.user_id = ? AND pc.conversation_id = c.id) AS is_pinned,
       mine.muted AS muted,
@@ -40,9 +48,10 @@ export async function userGroupList(userId) {
      FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id AND mine.user_id = ?
      WHERE c.is_group = 1
      ORDER BY is_pinned DESC, last_message_at DESC`,
-    [userId, userId, userId],
+    [userId, userId],
   );
-  return rows.map((row) => ({ ...row, member_previews: typeof row.member_previews === 'string' ? JSON.parse(row.member_previews) : row.member_previews || [] }));
+  const mapped = rows.map((row) => ({ ...row, member_previews: typeof row.member_previews === 'string' ? JSON.parse(row.member_previews) : row.member_previews || [] }));
+  return attachUnreadCounts(userId, mapped);
 }
 
 export async function createGroupChat(userId, name, memberIds) {
