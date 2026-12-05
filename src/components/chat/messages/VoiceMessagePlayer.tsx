@@ -1,18 +1,21 @@
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { Play, Pause } from "lucide-react";
+import { signChatUrl } from "@/lib/media/mediaUrl";
 import { cn } from "@/lib/utils";
 
 interface VoiceMessagePlayerProps {
   url: string;
   duration?: number;
+  /** Real waveform peaks (1-10) captured during recording. Falls back to a
+   * seeded approximation for messages sent before waveforms existed. */
+  peaks?: number[];
   isOwn: boolean;
 }
 
 const BAR_COUNT = 48;
 
-// Deterministic pseudo-waveform seeded by the media URL — gives every voice
-// message a stable, organic-looking waveform (like Discord's) without needing
-// real peak data. Same URL always renders the same bars.
+// Deterministic pseudo-waveform seeded by the media URL — stable fallback for
+// voice messages recorded before real peaks were stored.
 function waveformFor(seed: string): number[] {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) {
@@ -24,20 +27,35 @@ function waveformFor(seed: string): number[] {
     h ^= h << 13; h >>>= 0;
     h ^= h >> 17;
     h ^= h << 5; h >>>= 0;
-    // Bias toward mid heights so it looks like speech, not noise.
     bars.push(0.25 + (h / 4294967296) * 0.75);
   }
   return bars;
 }
 
-export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: VoiceMessagePlayerProps) {
+// Signed media URLs expire — re-sign and retry a few times so an old cached
+// message doesn't leave a dead play button.
+const MAX_RETRIES = 5;
+const RETRY_BASE_MS = 600;
+const RETRY_MAX_MS = 8_000;
+
+export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn }: VoiceMessagePlayerProps) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentTime, setCurrentTime] = useState(0);
   const [mediaDuration, setMediaDuration] = useState(0);
+  const [mediaSrc, setMediaSrc] = useState(url);
+  const [failed, setFailed] = useState(false);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const waveformRef = useRef<HTMLDivElement | null>(null);
+  const retriesRef = useRef(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const bars = useMemo(() => waveformFor(url), [url]);
+  const bars = useMemo(() => {
+    if (peaks && peaks.length > 0) {
+      // Real recorded peaks (values 1-10) — normalize to 0..1 bar heights.
+      return peaks.slice(0, BAR_COUNT).map((p) => Math.max(0.15, Math.min(1, p / 10)));
+    }
+    return waveformFor(url);
+  }, [peaks, url]);
 
   // MediaRecorder webm/opus files often carry no (or wrong) duration metadata,
   // so audio.duration can report e.g. 3x the real length. The recording
@@ -45,8 +63,41 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: Voi
   // and only fall back to the container duration for legacy messages.
   const duration = storedDuration && storedDuration > 0 ? storedDuration : mediaDuration;
 
+  const scheduleRetry = useCallback(() => {
+    if (retriesRef.current >= MAX_RETRIES) {
+      setFailed(true);
+      return;
+    }
+    const attempt = retriesRef.current + 1;
+    retriesRef.current = attempt;
+    const delay = Math.min(RETRY_BASE_MS * 2 ** (attempt - 1), RETRY_MAX_MS);
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(async () => {
+      try {
+        const fresh = await signChatUrl(url);
+        setMediaSrc(fresh + (fresh.includes("?") ? "&" : "?") + "r=" + Date.now());
+        setFailed(false);
+      } catch {
+        scheduleRetry();
+      }
+    }, delay);
+  }, [url]);
+
   useEffect(() => {
-    const audio = new Audio(url);
+    setMediaSrc(url);
+    setFailed(false);
+    retriesRef.current = 0;
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setMediaDuration(0);
+    return () => {
+      if (timerRef.current) clearTimeout(timerRef.current);
+    };
+  }, [url]);
+
+  useEffect(() => {
+    if (!mediaSrc || failed) return;
+    const audio = new Audio(mediaSrc);
     audio.preload = "metadata";
     audioRef.current = audio;
 
@@ -63,12 +114,14 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: Voi
       setCurrentTime(0);
       audio.currentTime = 0;
     };
+    const onError = () => scheduleRetry();
 
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("play", onPlay);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("ended", onEnded);
+    audio.addEventListener("error", onError);
 
     return () => {
       audio.pause();
@@ -77,19 +130,20 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: Voi
       audio.removeEventListener("play", onPlay);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("ended", onEnded);
+      audio.removeEventListener("error", onError);
       audio.src = "";
     };
-  }, [url]);
+  }, [mediaSrc, failed, scheduleRetry]);
 
   const togglePlayback = useCallback(() => {
     const audio = audioRef.current;
-    if (!audio) return;
+    if (!audio || failed) return;
     if (audio.paused) {
-      void audio.play().catch(() => setIsPlaying(false));
+      void audio.play().catch(() => scheduleRetry());
     } else {
       audio.pause();
     }
-  }, []);
+  }, [failed, scheduleRetry]);
 
   const seekTo = useCallback((clientX: number) => {
     const audio = audioRef.current;
@@ -111,19 +165,28 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: Voi
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
   const activeBars = Math.floor(progress * BAR_COUNT);
 
-  const colors = isOwn
-    ? {
-        button: "bg-primary-foreground/15 text-primary-foreground hover:bg-primary-foreground/25",
-        barPlayed: "bg-primary-foreground",
-        barIdle: "bg-primary-foreground/35",
-        time: "text-primary-foreground/70",
-      }
-    : {
-        button: "bg-primary/10 text-primary hover:bg-primary/20",
-        barPlayed: "bg-primary",
-        barIdle: "bg-primary/30",
-        time: "text-muted-foreground",
-      };
+  // Theme-adaptive colors: messages are flat (no bubble), so primary-alpha
+  // bars wash out on dark backgrounds. Idle bars use foreground at low alpha
+  // (always visible), played bars use the accent primary.
+  const colors = {
+    button: isOwn
+      ? "bg-primary/15 text-primary hover:bg-primary/25"
+      : "bg-muted text-foreground hover:bg-muted/70",
+    barPlayed: "bg-primary",
+    barIdle: "bg-foreground/30",
+    time: "text-muted-foreground",
+  };
+
+  if (failed) {
+    return (
+      <div className="flex w-full min-w-0 items-center gap-2 sm:min-w-[200px]">
+        <div className="flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
+          <Play className="ml-0.5 h-4 w-4" />
+        </div>
+        <span className="text-xs text-muted-foreground">Voice message unavailable</span>
+      </div>
+    );
+  }
 
   return (
     <div className="flex w-full min-w-0 items-center gap-2 sm:min-w-[200px]">
@@ -134,7 +197,10 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: Voi
           "flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-colors",
           colors.button,
         )}
-        onClick={togglePlayback}
+        onClick={(e) => {
+          e.stopPropagation();
+          togglePlayback();
+        }}
       >
         {isPlaying ? (
           <Pause className="h-4 w-4 fill-current" />
@@ -152,7 +218,10 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, isOwn }: Voi
           aria-valuemax={Math.round(duration)}
           aria-valuenow={Math.round(currentTime)}
           className="flex h-6 w-full cursor-pointer items-center gap-[2px]"
-          onClick={(e) => seekTo(e.clientX)}
+          onClick={(e) => {
+            e.stopPropagation();
+            seekTo(e.clientX);
+          }}
         >
           {bars.map((v, i) => (
             <span

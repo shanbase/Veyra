@@ -40,6 +40,7 @@ import {
   Forward,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic } from "@/lib/media/mediaUrl";
+import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
 import { MessageListSkeleton } from "@/components/Skeletons";
@@ -627,7 +628,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     toast({ title: newPinned ? "Message pinned" : "Message unpinned" });
   };
 
-  const handleVoiceRecordingComplete = useCallback(async (blob: Blob, duration: number) => {
+  const handleVoiceRecordingComplete = useCallback(async (blob: Blob, duration: number, waveform?: number[]) => {
     if (!user || !conversationId) return;
     if (!canPost) return;
     if (exceedsChatUploadSize(blob, "chat-voice")) {
@@ -643,7 +644,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     const stillActive = activeConversationRef.current === conversationId;
     const localBlobUrl = URL.createObjectURL(blob);
     const roundedDuration = Math.round(duration);
-    const localJson = JSON.stringify([`audio:${localBlobUrl}:${roundedDuration}`]);
+    const localJson = JSON.stringify([`audio:${buildAudioBody(localBlobUrl, roundedDuration, waveform)}`]);
 
     // Show the voice message instantly with a local blob preview; the remote
     // storage URL replaces it once the upload + insert finish.
@@ -682,7 +683,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       const fileName = `${user.id}/${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${extension}`;
 
       const publicUrl = await uploadChatMedia("chat-voice", fileName, blob);
-      const remoteJson = JSON.stringify([`audio:${publicUrl}:${roundedDuration}`]);
+      const remoteJson = JSON.stringify([`audio:${buildAudioBody(publicUrl, roundedDuration, waveform)}`]);
       const signedJson = await signMessageMedia(remoteJson).catch(() => remoteJson);
 
       const insertPayload: any = {
@@ -2428,15 +2429,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                             return (
                               <div className="mb-2 space-y-2 w-full max-w-full md:max-w-md overflow-hidden">
                                 {audioMessages.map((audioData, idx) => {
-                                  const withoutPrefix = audioData.slice(6);
-                                  const lastColonIndex = withoutPrefix.lastIndexOf(':');
-                                  const audioUrl = lastColonIndex > 0 ? withoutPrefix.slice(0, lastColonIndex) : withoutPrefix;
-                                  const duration = lastColonIndex > 0 ? parseInt(withoutPrefix.slice(lastColonIndex + 1)) : undefined;
+                                  const audioBody = parseAudioBody(audioData.slice(6));
                                   return (
                                     <VoiceMessagePlayer
                                       key={`audio-${idx}`}
-                                      url={audioUrl}
-                                      duration={duration}
+                                      url={audioBody.url}
+                                      duration={audioBody.duration}
+                                      peaks={audioBody.peaks}
                                       isOwn={message.sender_id === user?.id}
                                     />
                                   );

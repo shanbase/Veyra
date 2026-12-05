@@ -1,6 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 
 import { apiFetch } from '@/lib/api/nativeSession';
+import { parseAudioBody, buildAudioBody } from "@/lib/media/voiceMessage";
 
 const CHAT_BUCKETS = ["chat-images", "chat-videos", "chat-voice"];
 const DEFAULT_EXPIRES_IN_SECONDS = 60 * 60 * 6; // 6 hours
@@ -237,12 +238,9 @@ export async function signMessageMedia(
   const signed = await Promise.all(
     arr.map(async (item) => {
       if (item.startsWith("audio:")) {
-        const without = item.slice(6);
-        const lastColon = without.lastIndexOf(":");
-        const rawUrl = lastColon > 0 ? without.slice(0, lastColon) : without;
-        const tail = lastColon > 0 ? without.slice(lastColon + 1) : "";
-        const newUrl = await signChatUrl(rawUrl);
-        return tail ? `audio:${newUrl}:${tail}` : `audio:${newUrl}`;
+        const parsed = parseAudioBody(item.slice(6));
+        const newUrl = await signChatUrl(parsed.url);
+        return `audio:${buildAudioBody(newUrl, parsed.duration, parsed.peaks)}`;
       }
       if (item.startsWith("video:")) {
         const rawUrl = item.slice(6);

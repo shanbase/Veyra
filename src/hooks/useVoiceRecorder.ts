@@ -2,7 +2,7 @@ import { useState, useRef, useCallback } from "react";
 import { Capacitor } from "@capacitor/core";
 
 interface UseVoiceRecorderOptions {
-  onRecordingComplete?: (blob: Blob, duration: number) => void;
+  onRecordingComplete?: (blob: Blob, duration: number, waveform?: number[]) => void;
   onError?: (error: Error) => void;
   onPermissionNeeded?: () => void;
 }
@@ -61,6 +61,8 @@ export function useVoiceRecorder({ onRecordingComplete, onError, onPermissionNee
   const animationFrameRef = useRef<number | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const audioContextRef = useRef<AudioContext | null>(null);
+  const peaksRef = useRef<number[]>([]);
+  const lastPeakAtRef = useRef(0);
 
   const cleanup = useCallback(() => {
     if (timerRef.current) {
@@ -91,7 +93,15 @@ export function useVoiceRecorder({ onRecordingComplete, onError, onPermissionNee
       const dataArray = new Uint8Array(analyserRef.current.frequencyBinCount);
       analyserRef.current.getByteFrequencyData(dataArray);
       const average = dataArray.reduce((a, b) => a + b, 0) / dataArray.length;
-      setAudioLevel(Math.min(1, average / 128));
+      const level = Math.min(1, average / 128);
+      setAudioLevel(level);
+      // Sample a peak roughly every 80ms — the raw series is downsampled to
+      // the waveform bar count when the recording stops.
+      const now = performance.now();
+      if (now - lastPeakAtRef.current >= 80) {
+        lastPeakAtRef.current = now;
+        peaksRef.current.push(level);
+      }
       animationFrameRef.current = requestAnimationFrame(updateAudioLevel);
     }
   }, []);
@@ -180,17 +190,37 @@ export function useVoiceRecorder({ onRecordingComplete, onError, onPermissionNee
 
       mediaRecorder.onstop = () => {
         const duration = (Date.now() - startTimeRef.current) / 1000;
-        
+
         if (chunksRef.current.length > 0) {
-          const blob = new Blob(chunksRef.current, { 
+          const blob = new Blob(chunksRef.current, {
             type: mediaRecorder.mimeType || 'audio/mp4'
           });
-          
+
           if (blob.size > 0) {
-            onRecordingComplete?.(blob, duration);
+            // Downsample the captured peaks to WAVEFORM_BARS values (0-10)
+            // so the player can render the real waveform instead of a
+            // generated approximation.
+            const WAVEFORM_BARS = 48;
+            const samples = peaksRef.current;
+            let waveform: number[] | undefined;
+            if (samples.length > 0) {
+              waveform = [];
+              for (let i = 0; i < WAVEFORM_BARS; i++) {
+                const start = Math.floor((i * samples.length) / WAVEFORM_BARS);
+                const end = Math.max(start + 1, Math.floor(((i + 1) * samples.length) / WAVEFORM_BARS));
+                let max = 0;
+                for (let j = start; j < end && j < samples.length; j++) {
+                  if (samples[j] > max) max = samples[j];
+                }
+                waveform.push(Math.max(1, Math.min(10, Math.round(max * 10))));
+              }
+            }
+            onRecordingComplete?.(blob, duration, waveform);
           }
         }
-        
+
+        peaksRef.current = [];
+        lastPeakAtRef.current = 0;
         cleanup();
       };
 
@@ -206,6 +236,8 @@ export function useVoiceRecorder({ onRecordingComplete, onError, onPermissionNee
       // Start recording
       mediaRecorder.start(1000);
       startTimeRef.current = Date.now();
+      peaksRef.current = [];
+      lastPeakAtRef.current = 0;
       setIsRecording(true);
       setRecordingDuration(0);
 
@@ -264,6 +296,7 @@ export function useVoiceRecorder({ onRecordingComplete, onError, onPermissionNee
     }
     
     chunksRef.current = [];
+    peaksRef.current = [];
     cleanup();
     setIsRecording(false);
     setRecordingDuration(0);
