@@ -7,10 +7,9 @@ const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const crypto = require('node:crypto');
 
-// Vercel primary, Altare as fallback. Both serve the same app and backend;
-// the window retries the next URL when the current one fails to load, and
-// the API/update checks try each origin in order.
-const APP_URLS = ['https://veyra-pink-mu.vercel.app', 'https://veyra.go.altare.global'];
+// Vercel is the only app host — no failover origin. The API/update checks
+// still iterate APP_ORIGINS so adding a mirror later needs no other changes.
+const APP_URLS = ['https://veyra-pink-mu.vercel.app'];
 const APP_ORIGINS = new Set(APP_URLS.map((url) => new URL(url).origin));
 // Proxied through the Veyra API so the check works even when GitHub release
 // downloads are unreachable or redirect in ways fetch cannot follow.
@@ -303,9 +302,10 @@ function createWindow() {
     if (url.startsWith('https://')) void shell.openExternal(url);
     return { action: 'deny' };
   });
-  // Ordered failover: load the primary deployment and hop to the next URL on
-  // a main-frame load failure. If every URL fails, retry the primary after a
-  // short delay so a transient outage self-heals.
+  // Ordered failover (currently a single URL): load the primary deployment
+  // and hop to the next URL on a main-frame load failure. If every URL
+  // fails, retry the primary after a short delay so a transient outage
+  // self-heals.
   let appUrlIndex = 0;
   let failoverRetryTimer = null;
   const loadAppUrl = (index) => {

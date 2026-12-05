@@ -97,7 +97,7 @@ Chat media uploads use per-bucket limits enforced by `/api/storage/chat-upload` 
 
 Create a Web application OAuth client and configure its consent screen in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), following [Google's web server OAuth flow](https://developers.google.com/identity/protocols/oauth2/web-server). Add the public `APP_URL` origin to Authorized JavaScript origins and `APP_URL/api/auth/google/callback` to Authorized redirect URIs. For this Vercel deployment, use `https://veyra-pink-mu.vercel.app/api/auth/google/callback`. Put the client ID and secret in the API runtime environment. Google identities are stored by Google's stable `sub` identifier in the database. Run `npm run db:migrate` before enabling Google sign-in. Supabase Auth is not involved.
 
-The project uses one function for all `/api/*` requests on serverless hosts, and the same Express app runs directly under `npm start` on a Node server or Altare App Hosting. Add the `MARIADB_*`/`POSTGRES_*` (per `USE_MARIADB`), `APP_URL`, Google, Sequenzy, and other server-only settings to the hosting environment. `MARIADB_POOL_SIZE`/`POSTGRES_POOL_SIZE` are capped at two per instance and idle connections are released quickly to stay within small managed-database connection limits.
+The project uses one function for all `/api/*` requests on serverless hosts, and the same Express app runs directly under `npm start` on a Node server. Vercel (`veyra-pink-mu.vercel.app`) is the only web/app host; the former Altare App Hosting deployment is retired for web traffic (Altare still runs the database and bucket API). Add the `MARIADB_*`/`POSTGRES_*` (per `USE_MARIADB`), `APP_URL`, Google, Sequenzy, and other server-only settings to the hosting environment. `MARIADB_POOL_SIZE`/`POSTGRES_POOL_SIZE` are capped at two per instance and idle connections are released quickly to stay within small managed-database connection limits.
 
 ### Native app sign-in and account sync
 
@@ -146,7 +146,7 @@ npm run db:migrate
 npm start
 ```
 
-The Node server can host the compiled frontend and API on `PORT` (default `3001`). On Vercel, a single function runs the same Express API for all API paths; on Altare App Hosting the repo deploys automatically and `altr env set` manages runtime variables. Set the pooled database connection and server secrets in the host's environment settings. `MARIADB_POOL_SIZE`/`POSTGRES_POOL_SIZE` is capped at two per instance and idle connections are released quickly to reduce pressure on small managed-database connection limits.
+The Node server can host the compiled frontend and API on `PORT` (default `3001`). On Vercel, a single function runs the same Express API for all API paths. Set the pooled database connection and server secrets in the host's environment settings. `MARIADB_POOL_SIZE`/`POSTGRES_POOL_SIZE` is capped at two per instance and idle connections are released quickly to reduce pressure on small managed-database connection limits.
 
 ## Attachment cleanup and notifications
 

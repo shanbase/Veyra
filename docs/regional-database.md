@@ -134,12 +134,12 @@ Supabase broadcast regardless, so clients don't miss messages during brief lag.
 
 | Frontend | API location | Read path |
 | --- | --- | --- |
-| `veyra.go.altare.global` (Altare) | Singapore, next to primary | Primary directly (~1 ms) — no geo header, default pool |
-| `veyra-pink-mu.vercel.app` (Vercel) | Edge function near each user | `x-vercel-ip-country` → nearest region pair (~10–30 ms) |
+| `veyra-pink-mu.vercel.app` (Vercel — the only host) | Edge function near each user | `x-vercel-ip-country` → nearest region pair (~10–30 ms) |
+| Self-hosted `npm start` near the primary | Singapore | Primary directly (~1 ms) — no geo header, default pool |
 
-Native Android/desktop apps default to the Vercel deployment
+Native Android/desktop apps also load the Vercel deployment
 (`capacitor.config.ts`, `desktop/main.cjs` `APP_URLS`), so global users get
-the regional path automatically; Altare remains the failover origin.
+the regional path automatically.
 
 ## Security notes
 

@@ -6,8 +6,7 @@ const config: CapacitorConfig = {
   webDir: 'dist',
   server: {
     // The APK is a native shell around the deployed Veyra web app and API.
-    // Primary host; FailoverWebViewClient retries the Altare deployment if
-    // the primary fails to load (see scripts/configure-android-updater.mjs).
+    // Vercel is the only host — there is no failover origin.
     url: 'https://veyra-pink-mu.vercel.app',
     cleartext: false,
   },
