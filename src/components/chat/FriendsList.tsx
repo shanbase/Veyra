@@ -29,7 +29,8 @@ import { useNavigate } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
-import { getCachedDmList, setCachedDmList } from "@/lib/chat/chatCache";
+import { getCachedDmList, setCachedDmList, cachedGet, cachedSet } from "@/lib/chat/chatCache";
+import { prefetchConversationMessages } from "@/components/chat/messages/messagePrefetch";
 import { isStatusActive } from "@/lib/chat/customStatus";
 import { CreateGroupDialog } from "@/components/chat/dialogs/CreateGroupDialog";
 import { GroupAvatar, type GroupAvatarMember } from "@/components/chat/GroupAvatar";
@@ -158,6 +159,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
     const { count } = await query;
     setUnreadAnnouncementCount(count || 0);
+    if (user) cachedSet(`anncount:${user.id}`, count || 0);
   };
 
   const mapDmRows = (rows: any[]): Conversation[] => (rows || []).map((row: any) => ({
@@ -201,7 +203,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       console.error("Error fetching groups:", error);
       return;
     }
-    setGroups(mapGroupRows(data));
+    const mapped = mapGroupRows(data);
+    setGroups(mapped);
+    if (user) cachedSet(`groups:${user.id}`, mapped);
   };
 
   // DM + group lists always refresh together — one RPC instead of two keeps
@@ -216,7 +220,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     const dms = mapDmRows(data.dms);
     setConversations(dms);
     if (user) setCachedDmList(user.id, dms);
-    setGroups(mapGroupRows(data.groups));
+    const mappedGroups = mapGroupRows(data.groups);
+    setGroups(mappedGroups);
+    cachedSet(`groups:${user.id}`, mappedGroups);
   };
 
   useEffect(() => {
@@ -225,6 +231,12 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       // on the network, then refresh in the background.
       const cached = getCachedDmList<Conversation>(user.id);
       if (cached && cached.length > 0) setConversations(cached);
+      const cachedGroups = cachedGet<GroupEntry[]>(`groups:${user.id}`);
+      if (cachedGroups && cachedGroups.length > 0) setGroups(cachedGroups);
+      const cachedRequests = cachedGet<FriendRequest[]>(`friendreq:${user.id}`);
+      if (cachedRequests) setFriendRequests(cachedRequests);
+      const cachedAnnCount = cachedGet<number>(`anncount:${user.id}`);
+      if (typeof cachedAnnCount === "number") setUnreadAnnouncementCount(cachedAnnCount);
       void (async () => {
         await Promise.allSettled([
           fetchFriendRequests(),
@@ -243,6 +255,29 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     const h = setTimeout(() => setCachedDmList(user.id, conversations), 300);
     return () => clearTimeout(h);
   }, [user, conversations]);
+
+  // Same write-through for the group list so it also paints instantly.
+  useEffect(() => {
+    if (!user) return;
+    const h = setTimeout(() => cachedSet(`groups:${user.id}`, groups), 300);
+    return () => clearTimeout(h);
+  }, [user, groups]);
+
+  // Warm the message cache when the user shows intent to open a chat, so the
+  // first paint of ChatView hydrates from localStorage instead of the network.
+  const prefetchMessages = (conversationId: string, showReceipts = true) => {
+    if (!user) return;
+    const username = user.username || user.user_metadata?.username || user.email?.split("@")[0] || "You";
+    prefetchConversationMessages(conversationId, {
+      userId: user.id,
+      ownSenderProfile: {
+        username,
+        display_name: user.display_name || user.user_metadata?.display_name || username,
+        avatar_url: user.avatar_url || null,
+      },
+      showReceipts,
+    });
+  };
 
   // Subscribe to new announcements
   useEffect(() => {
@@ -301,6 +336,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     }));
 
     setFriendRequests(requestsWithProfiles);
+    cachedSet(`friendreq:${user.id}`, requestsWithProfiles);
   };
 
   const fetchFriendRequestsRef = useRef(fetchFriendRequests);
@@ -796,6 +832,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                     key={g.id}
                     type="button"
                     onClick={() => onSelectConversation(g.id)}
+                    onMouseEnter={() => prefetchMessages(g.id, false)}
+                    onTouchStart={() => prefetchMessages(g.id, false)}
+                    onFocus={() => prefetchMessages(g.id, false)}
                     className={`flex items-center gap-3 p-3 rounded-lg transition-colors w-full text-left ${
                       selectedConversationId === g.id
                         ? "bg-sidebar-accent"
@@ -847,6 +886,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                 >
                   <button
                     onClick={() => onSelectConversation(conv.id)}
+                    onMouseEnter={() => prefetchMessages(conv.id)}
+                    onTouchStart={() => prefetchMessages(conv.id)}
+                    onFocus={() => prefetchMessages(conv.id)}
                     className="flex items-center gap-3 flex-1 min-w-0"
                   >
                     <div className="relative flex-shrink-0">

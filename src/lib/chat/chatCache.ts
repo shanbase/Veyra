@@ -138,6 +138,18 @@ export function setCachedDmList<T = unknown>(
   write(`dms:${userId}`, list);
 }
 
+// ---------- Generic JSON entries ----------
+// For small per-user UI state (group list, friend requests, badge counts)
+// that should paint instantly from cache and refresh in the background.
+
+export function cachedGet<T = unknown>(key: string): T | null {
+  return read<T>(key);
+}
+
+export function cachedSet<T = unknown>(key: string, value: T): void {
+  write(key, value);
+}
+
 // ---------- Maintenance ----------
 
 export function clearChatCache(): void {
