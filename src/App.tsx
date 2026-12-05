@@ -10,6 +10,7 @@ import { MaintenanceGate } from "@/components/MaintenanceGate";
 import { BootGate, BootScreen } from "@/components/BootScreen";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
+import { useGlobalPresence } from "@/hooks/usePresence";
 
 const Index = lazy(() => import("./pages/Index"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -25,6 +26,15 @@ const queryClient = new QueryClient();
 
 function RouteLoading() {
   return <BootScreen />;
+}
+
+// Keeps the user in the global-presence channel for the whole signed-in
+// session. Without this, presence was tied to FriendsList mounting — mobile
+// users dropped offline whenever they opened a chat, settings, or any page
+// where the sidebar unmounts.
+function GlobalPresenceAnchor() {
+  useGlobalPresence();
+  return null;
 }
 
 // First-load crashes (stale chunk hashes, mixed cached modules) are almost
@@ -85,6 +95,7 @@ const App = () => (
         <BrowserRouter>
           <BootGate>
           <MaintenanceGate>
+          <GlobalPresenceAnchor />
           <CrashRecoveryBoundary>
           <Suspense fallback={<RouteLoading />}>
             <Routes>

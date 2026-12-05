@@ -10,7 +10,7 @@ import { authenticateRequest, registerAuthRoutes } from '../api/auth.mjs';
 import { requestSessionToken, hashToken } from '../api/auth/shared.mjs';
 import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbConversationTopic, publishMariaDbChanges } from '../realtime/realtime.mjs';
 import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
-import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis } from '../services/redis.mjs';
+import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis, cachedRead } from '../services/redis.mjs';
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
 import { bucketStorageEnabled, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
 import { issueWsTicket } from '../realtime/ws-ticket.mjs';
@@ -379,12 +379,17 @@ export function createApp() {
       if (conversationId) {
         // Conversation topics are only handed to actual members — the topic
         // name itself is an HMAC, but membership is still verified so a leaked
-        // id cannot subscribe a non-member to live message traffic.
-        const [members] = await pool.execute(
-          'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
-          [conversationId, req.user.id],
-        );
-        if (!members.length) return res.status(403).json({ error: 'Not a member of this conversation.' });
+        // id cannot subscribe a non-member to live message traffic. Cached via
+        // the epoch-validated read cache: conversation_members writes bump the
+        // epoch, so revocations propagate on the next request.
+        const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: conversationId }, async () => {
+          const [members] = await pool.execute(
+            'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+            [conversationId, req.user.id],
+          );
+          return members.length > 0;
+        });
+        if (!isMember) return res.status(403).json({ error: 'Not a member of this conversation.' });
         return res.json({ topic: mariaDbConversationTopic(conversationId) });
       }
       res.json({ topic: mariaDbRealtimeTopic(req.user.id) });
@@ -446,11 +451,14 @@ export function createApp() {
     // conversation the uploader actually belongs to.
     const scope = pathParts[1];
     if (scope !== 'global' && scope !== 'announcements') {
-      const [members] = await pool.execute(
-        'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
-        [scope, req.user.id],
-      );
-      if (!members.length) return res.status(403).json({ error: 'You cannot upload media to this conversation.' });
+      const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: scope }, async () => {
+        const [members] = await pool.execute(
+          'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+          [scope, req.user.id],
+        );
+        return members.length > 0;
+      });
+      if (!isMember) return res.status(403).json({ error: 'You cannot upload media to this conversation.' });
     }
     const limited = await consumeRequestRateLimit(`chat-upload:${req.user.id}`, 120, 60_000);
     if (limited && !limited.allowed) {
@@ -514,11 +522,17 @@ export function createApp() {
       const scopes = [...new Set(validated.map((item) => item.scope))]
         .filter((scope) => scope !== 'global' && scope !== 'announcements');
       for (const scope of scopes) {
-        const [members] = await pool.execute(
-          'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
-          [scope, req.user.id],
-        );
-        if (!members.length) return res.status(403).json({ error: 'You cannot access this conversation media.' });
+        // Membership is epoch-cached: media-heavy scrolling re-checks the
+        // same conversations constantly, and conversation_members writes
+        // invalidate via the read-cache epoch.
+        const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: scope }, async () => {
+          const [members] = await pool.execute(
+            'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+            [scope, req.user.id],
+          );
+          return members.length > 0;
+        });
+        if (!isMember) return res.status(403).json({ error: 'You cannot access this conversation media.' });
       }
       if (bucketStorageEnabled()) {
         // Bucket mode: chat buckets stay private — membership was verified
