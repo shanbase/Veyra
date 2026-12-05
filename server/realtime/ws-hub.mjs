@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 // Shared WebSocket realtime hub. The API publishes db-change events to the
 // Redis channel `veyra:realtime:events` (see websocket-relay.mjs); this hub
 // fans them out to connected clients by topic. Used by both the standalone
-// Altare process (realtime/websocket-server.mjs) and the /ws endpoint on the
+// Altare process (server/realtime/websocket-server.mjs) and the /ws endpoint on the
 // Node API server (server/core/index.mjs). Vercel serverless functions cannot
 // terminate WebSockets — clients there use Supabase Realtime instead.
 

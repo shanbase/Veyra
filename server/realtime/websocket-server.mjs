@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { attachRealtimeWebSocket, closeRealtimeHub, realtimeHubStats } from '../server/realtime/ws-hub.mjs';
+import { attachRealtimeWebSocket, closeRealtimeHub, realtimeHubStats } from './ws-hub.mjs';
 
 // Standalone realtime WebSocket server for Altare Processes deployment
 // (Procfile `realtime:` line / `npm run realtime`). The API publishes db-change

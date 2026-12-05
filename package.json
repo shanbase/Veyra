@@ -11,9 +11,9 @@
   "type": "module",
   "main": "desktop/main.cjs",
   "scripts": {
-    "dev": "concurrently -k -n vite,api,realtime \"vite --host 0.0.0.0\" \"node --watch server/core/index.mjs\" \"node --watch realtime/websocket-server.mjs\"",
+    "dev": "concurrently -k -n vite,api,realtime \"vite --host 0.0.0.0\" \"node --watch server/core/index.mjs\" \"node --watch server/realtime/websocket-server.mjs\"",
     "start": "node server/scripts/start.mjs",
-    "realtime": "node realtime/websocket-server.mjs",
+    "realtime": "node server/realtime/websocket-server.mjs",
     "db:migrate": "node server/scripts/migrate.mjs",
     "db:encrypt:messages": "node server/scripts/encrypt-messages.mjs",
     "db:grant-role": "node server/scripts/grant-role.mjs",

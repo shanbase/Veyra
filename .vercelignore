@@ -3,3 +3,4 @@ desktop/
 release/
 capacitor.config.ts
 android/
+secrets/

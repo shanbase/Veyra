@@ -59,7 +59,7 @@ function listen() {
   server = app.listen(port, '0.0.0.0');
 
   // WebSocket realtime endpoint on /ws: fans out Redis realtime events to
-  // subscribed clients (shared hub also used by realtime/websocket-server.mjs).
+  // subscribed clients (shared hub also used by server/realtime/websocket-server.mjs).
   // REALTIME_WS_ENABLED=false disables it — clients then fall back to
   // Supabase Realtime automatically.
   if (!/^(0|false|no)$/i.test(String(process.env.REALTIME_WS_ENABLED ?? 'true').trim())) {

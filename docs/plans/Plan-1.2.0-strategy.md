@@ -1,6 +1,6 @@
 # Veyra 1.2.0 — Implementation Plan
 
-Implementation strategy for [plans/Plan-1.2.0.md](plans/Plan-1.2.0.md).
+Implementation strategy for [Plan-1.2.0.md](Plan-1.2.0.md).
 
 ## Affected components
 

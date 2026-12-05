@@ -291,7 +291,7 @@ Before modifying the project:
 3. Review current database schemas, API endpoints, realtime services, and client integrations.
 4. Identify dependencies between web, desktop, Android, and backend components.
 5. Identify potential breaking changes and migration requirements.
-6. Create or update `Plan.md` with the implementation strategy, affected components, and testing requirements.
+6. Create or update `docs/plans/Plan-1.2.0-strategy.md` with the implementation strategy, affected components, and testing requirements.
 
 Implement the update as a cohesive release rather than making unnecessary isolated changes.
 

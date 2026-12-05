@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Veyra load-test harness (plans/1.2.8.md — scalability workstream).
+// Veyra load-test harness (docs/plans/1.2.8.md — scalability workstream).
 //
 // Covers the API side of the concurrency ladder: N users logging in, sending
 // messages, and reading history against a staging deployment. Realtime
