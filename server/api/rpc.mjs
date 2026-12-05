@@ -1,5 +1,5 @@
 import { adminCheck } from './rpc/shared.mjs';
-import { userDmList, userGroupList, createGroupChat, renameGroup, addGroupMembers, removeGroupMember, setMemberRole, transferOwnership, leaveGroup } from './rpc/conversations.mjs';
+import { userDmList, userGroupList, userConversationLists, createGroupChat, renameGroup, addGroupMembers, removeGroupMember, setMemberRole, transferOwnership, leaveGroup } from './rpc/conversations.mjs';
 import { ensureDirectMessage } from './rpc/dm.mjs';
 import { getOrCreateFriendCode, rotateFriendCode, setFriendCodeAutoAccept, revokeFriendCode, redeemFriendCode } from './rpc/friend-codes.mjs';
 import { createPoll, finalizePoll } from './rpc/polls.mjs';
@@ -12,6 +12,7 @@ export async function callRpc(userId, name, args = {}) {
   switch (name) {
     case 'get_user_dm_list': return userDmList(userId);
     case 'get_user_group_list': return userGroupList(userId);
+    case 'get_user_conversation_lists': return userConversationLists(userId);
     case 'get_user_role_for_admin': return getUserRoleForAdmin(userId, args._target_user_id);
     case 'get_admin_analytics_counts': return getAdminAnalyticsCounts(userId);
     case 'get_admin_daily_stats': return getAdminDailyStats(userId, args.days_count);

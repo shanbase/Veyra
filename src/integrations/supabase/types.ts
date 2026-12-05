@@ -857,6 +857,39 @@ export type Database = {
           unread_count: number
         }[]
       }
+      get_user_conversation_lists: {
+        Args: never
+        Returns: {
+          dms: {
+            conversation_id: string
+            friend_request_id: string
+            is_pinned: boolean
+            last_message_at: string
+            muted: boolean
+            other_avatar_url: string
+            other_custom_status_emoji: string
+            other_custom_status_expires_at: string
+            other_custom_status_text: string
+            other_display_name: string
+            other_status: string
+            other_status_mode: string
+            other_user_id: string
+            other_username: string
+            unread_count: number
+          }[]
+          groups: {
+            conversation_id: string
+            is_pinned: boolean
+            last_message_at: string
+            member_count: number
+            member_previews: Json
+            muted: boolean
+            my_role: string
+            name: string
+            unread_count: number
+          }[]
+        }
+      }
       get_user_group_list: {
         Args: never
         Returns: {

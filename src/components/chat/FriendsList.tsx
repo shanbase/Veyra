@@ -160,6 +160,40 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     setUnreadAnnouncementCount(count || 0);
   };
 
+  const mapDmRows = (rows: any[]): Conversation[] => (rows || []).map((row: any) => ({
+    id: row.conversation_id,
+    is_group: false,
+    unread_count: Number(row.unread_count ?? 0),
+    last_message_at: row.last_message_at,
+    friend_request_id: row.friend_request_id ?? undefined,
+    is_pinned: !!row.is_pinned,
+    muted: !!row.muted,
+    other_user: row.other_user_id
+      ? {
+          id: row.other_user_id,
+          username: row.other_username,
+          display_name: row.other_display_name,
+          avatar_url: row.other_avatar_url,
+          status: row.other_status,
+          custom_status_text: row.other_custom_status_text ?? null,
+          custom_status_emoji: row.other_custom_status_emoji ?? null,
+          custom_status_expires_at: row.other_custom_status_expires_at ?? null,
+        }
+      : undefined,
+  }));
+
+  const mapGroupRows = (rows: any[]): GroupEntry[] => (rows || []).map((row: any) => ({
+    id: row.conversation_id,
+    name: row.name ?? null,
+    member_count: Number(row.member_count ?? 0),
+    my_role: row.my_role,
+    unread_count: Number(row.unread_count ?? 0),
+    last_message_at: row.last_message_at ?? null,
+    is_pinned: !!row.is_pinned,
+    muted: !!row.muted,
+    member_previews: Array.isArray(row.member_previews) ? row.member_previews : [],
+  }));
+
   const fetchGroups = async () => {
     if (!user) return;
     const { data, error } = await supabase.rpc("get_user_group_list");
@@ -167,18 +201,22 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       console.error("Error fetching groups:", error);
       return;
     }
-    const mapped: GroupEntry[] = (data || []).map((row: any) => ({
-      id: row.conversation_id,
-      name: row.name ?? null,
-      member_count: Number(row.member_count ?? 0),
-      my_role: row.my_role,
-      unread_count: Number(row.unread_count ?? 0),
-      last_message_at: row.last_message_at ?? null,
-      is_pinned: !!row.is_pinned,
-      muted: !!row.muted,
-      member_previews: Array.isArray(row.member_previews) ? row.member_previews : [],
-    }));
-    setGroups(mapped);
+    setGroups(mapGroupRows(data));
+  };
+
+  // DM + group lists always refresh together — one RPC instead of two keeps
+  // every realtime burst to a single request.
+  const fetchSidebarLists = async () => {
+    if (!user) return;
+    const { data, error } = await supabase.rpc("get_user_conversation_lists");
+    if (error || !data) {
+      await Promise.allSettled([fetchConversations(), fetchGroups()]);
+      return;
+    }
+    const dms = mapDmRows(data.dms);
+    setConversations(dms);
+    if (user) setCachedDmList(user.id, dms);
+    setGroups(mapGroupRows(data.groups));
   };
 
   useEffect(() => {
@@ -190,8 +228,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       void (async () => {
         await Promise.allSettled([
           fetchFriendRequests(),
-          fetchConversations(),
-          fetchGroups(),
+          fetchSidebarLists(),
           fetchUnreadAnnouncements(),
         ]);
         setListLoaded(true);
@@ -298,27 +335,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       return;
     }
 
-    const mapped: Conversation[] = (data || []).map((row: any) => ({
-      id: row.conversation_id,
-      is_group: false,
-      unread_count: Number(row.unread_count ?? 0),
-      last_message_at: row.last_message_at,
-      friend_request_id: row.friend_request_id ?? undefined,
-      is_pinned: !!row.is_pinned,
-      muted: !!row.muted,
-      other_user: row.other_user_id
-        ? {
-            id: row.other_user_id,
-            username: row.other_username,
-            display_name: row.other_display_name,
-            avatar_url: row.other_avatar_url,
-            status: row.other_status,
-            custom_status_text: row.other_custom_status_text ?? null,
-            custom_status_emoji: row.other_custom_status_emoji ?? null,
-            custom_status_expires_at: row.other_custom_status_expires_at ?? null,
-          }
-        : undefined,
-    }));
+    const mapped = mapDmRows(data);
 
     setConversations(mapped);
     if (user) setCachedDmList(user.id, mapped);
@@ -432,14 +449,15 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
             actor_id?: string;
             columns?: string[];
           };
-          if (change.refresh && change.eventType === 'UPDATE') {
-            if (!change.columns?.includes('read_at') || change.actor_id !== user.id) return;
-          }
+          // The sidebar renders no message content or receipts, so UPDATEs
+          // (edits, read/delivered receipts — which fire constantly in active
+          // chats) can never change a row. Only inserts/deletes move
+          // last_message_at or membership-visible state.
+          if (change.eventType === 'UPDATE') return;
           if (!sidebarRefreshTimerRef.current) {
             sidebarRefreshTimerRef.current = setTimeout(() => {
               sidebarRefreshTimerRef.current = null;
-              fetchConversations();
-              fetchGroups();
+              fetchSidebarLists();
             }, 100);
           }
         }
@@ -463,8 +481,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       if (refreshTimer) return;
       refreshTimer = setTimeout(() => {
         refreshTimer = null;
-        void fetchConversations();
-        void fetchGroups();
+        void fetchSidebarLists();
       }, 150);
     };
     const ch = supabase
@@ -485,6 +502,21 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       supabase.removeChannel(ch);
     };
   }, [user]);
+
+  // Clear a conversation's unread badge the moment the open chat marks it
+  // read — no refetch needed, the badge is the only thing that changes.
+  useEffect(() => {
+    const handler = (event: Event) => {
+      const conversationId = (event as CustomEvent).detail?.conversationId as string | undefined;
+      if (!conversationId) return;
+      setConversations((prev) =>
+        prev.map((conv) => conv.id === conversationId ? { ...conv, unread_count: 0 } : conv));
+      setGroups((prev) =>
+        prev.map((group) => group.id === conversationId ? { ...group, unread_count: 0 } : group));
+    };
+    window.addEventListener("veyra:conversation-read", handler);
+    return () => window.removeEventListener("veyra:conversation-read", handler);
+  }, []);
 
   // Refresh when a friend is removed elsewhere (e.g. UserProfileDialog)
   useEffect(() => {

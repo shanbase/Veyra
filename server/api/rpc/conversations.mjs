@@ -54,6 +54,14 @@ export async function userGroupList(userId) {
   return attachUnreadCounts(userId, mapped);
 }
 
+// One round trip for the sidebar: the DM and group lists always refresh
+// together on every realtime burst, so fetching them separately doubled the
+// request count on the hottest path in the app.
+export async function userConversationLists(userId) {
+  const [dms, groups] = await Promise.all([userDmList(userId), userGroupList(userId)]);
+  return { dms, groups };
+}
+
 export async function createGroupChat(userId, name, memberIds) {
   if (!String(name || '').trim()) throw new Error('Group name is required.');
   const uniqueIds = [...new Set([userId, ...memberIds])];
