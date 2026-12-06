@@ -644,7 +644,7 @@ export default function Settings() {
     <div className="h-[100dvh] bg-background settings-page flex flex-col sm:flex-row">
       {/* Left rail — section nav (full-height on desktop, top strip on mobile) */}
       <div className="sm:w-60 lg:w-64 flex-shrink-0 border-b sm:border-b-0 sm:border-r border-sidebar-border flex flex-col min-h-0">
-        <div className="flex items-center gap-2.5 px-4 h-14 border-b border-sidebar-border flex-shrink-0">
+        <div className="flex items-center gap-2.5 px-4 h-14 pt-[env(safe-area-inset-top)] border-b border-sidebar-border flex-shrink-0">
           <Button
             variant="ghost"
             size="icon"

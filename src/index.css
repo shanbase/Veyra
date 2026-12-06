@@ -21,6 +21,14 @@ input, textarea, [contenteditable="true"], [contenteditable=""] {
   -webkit-touch-callout: default;
 }
 
+/* iOS Safari zooms into any input under 16px font-size; keep form fields at
+   16px on touch devices so focusing never jumps the layout. */
+@media (hover: none) and (pointer: coarse) {
+  input, textarea, select {
+    font-size: 16px !important;
+  }
+}
+
 img, video, a {
   -webkit-user-drag: none;
   -webkit-touch-callout: none;

@@ -179,7 +179,7 @@ export default function ChatLayout() {
             // Channel/DM list: slim server rail + the list pane (servers show
             // ServerSidebar, everything else shows FriendsList)
             <div className="flex-1 min-h-0 flex">
-              <div className="w-16 flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border">
+              <div className="w-[72px] flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border pt-[env(safe-area-inset-top)]">
                 <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
               </div>
               <div className="flex-1 min-w-0">
@@ -197,10 +197,10 @@ export default function ChatLayout() {
               {serverId && channelId && mobileNavOpen && (
                 <>
                   <div
-                    className="fixed inset-0 z-40 bg-black/60"
+                    className="fixed inset-0 z-40 bg-black/60 animate-in fade-in-0 duration-200"
                     onClick={() => setMobileNavOpen(false)}
                   />
-                  <div className="fixed inset-y-0 left-0 z-50 w-64 bg-sidebar border-r border-sidebar-border shadow-xl">
+                  <div className="fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] bg-sidebar border-r border-sidebar-border shadow-xl animate-in slide-in-from-left duration-200 flex flex-col pt-[env(safe-area-inset-top)]">
                     <ServerSidebar
                       serverId={serverId}
                       selectedChannelId={channelId}

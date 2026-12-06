@@ -312,7 +312,7 @@ export function ChatComposer({
               size="icon"
               variant="ghost"
               title="Upload a file"
-              className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
             >
               <CirclePlus className="h-6 w-6" />
@@ -324,7 +324,7 @@ export function ChatComposer({
               <div
                 ref={mirrorRef}
                 aria-hidden="true"
-                className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-relaxed text-foreground"
+                className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-2 text-base sm:text-[15px] leading-relaxed text-foreground"
               >
                 <ComposerEmojiPreview text={value} customEmojis={customEmojis} />
               </div>
@@ -370,7 +370,7 @@ export function ChatComposer({
                   (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
                 }
               }}
-              className="relative z-10 w-full min-h-[40px] px-3 py-2 text-[15px] leading-relaxed text-transparent caret-foreground border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 resize-none placeholder:text-muted-foreground selection:bg-primary/30"
+              className="relative z-10 w-full min-h-[44px] sm:min-h-[40px] px-3 py-2.5 sm:py-2 text-base sm:text-[15px] leading-relaxed text-transparent caret-foreground border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 resize-none placeholder:text-muted-foreground selection:bg-primary/30"
               style={{ WebkitTextFillColor: "transparent" }}
             />
             </div>
@@ -435,7 +435,7 @@ export function ChatComposer({
                       size="icon"
                       variant="ghost"
                       title="Send a GIF"
-                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
                     >
                       <span className="text-[10px] font-bold tracking-wide">GIF</span>
                     </Button>
@@ -455,7 +455,7 @@ export function ChatComposer({
                       variant="ghost"
                       title="Emoji and stickers"
                       aria-label="Emoji and stickers"
-                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
                     >
                       <SmilePlus className="h-6 w-6" />
                     </Button>
@@ -486,7 +486,7 @@ export function ChatComposer({
                       size="icon"
                       variant="ghost"
                       title="Send a GIF"
-                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
                     >
                       <span className="text-[10px] font-bold tracking-wide">GIF</span>
                     </Button>
@@ -507,7 +507,7 @@ export function ChatComposer({
                       variant="ghost"
                       title="Emoji and stickers"
                       aria-label="Emoji and stickers"
-                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
                     >
                       <SmilePlus className="h-6 w-6" />
                     </Button>
@@ -535,7 +535,7 @@ export function ChatComposer({
                 conversationId={conversationIdProp}
                 messagesTable={messagesTable}
                 trigger={
-                  <Button type="button" size="icon" variant="ghost" title="Create poll" className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground">
+                  <Button type="button" size="icon" variant="ghost" title="Create poll" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground">
                     <BarChart3 className="h-5 w-5" />
                   </Button>
                 }
@@ -543,7 +543,7 @@ export function ChatComposer({
             )}
 
             {value.trim() || mediaPreviews.length > 0 ? (
-              <Button type="submit" size="icon" disabled={sending} title="Send" className="h-9 w-9 flex-shrink-0 rounded-full">
+              <Button type="submit" size="icon" disabled={sending} title="Send" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full">
                 <Send className="h-4 w-4" />
               </Button>
             ) : (
@@ -553,7 +553,7 @@ export function ChatComposer({
                 variant="ghost"
                 onClick={voiceRecorder.startRecording}
                 title="Record voice message"
-                className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               >
                 <Mic className="h-5 w-5" />
               </Button>
@@ -578,3 +578,4 @@ export function ChatComposer({
     </form>
   );
 }
+

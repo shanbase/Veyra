@@ -217,7 +217,7 @@ export default function ServerSettings() {
       const meta = SECTIONS.find((s) => s.id === mobileSection)!;
       return (
         <div className="h-[100dvh] bg-background flex flex-col">
-          <div className="flex items-center gap-2 px-3 h-14 border-b border-border flex-shrink-0">
+          <div className="flex items-center gap-2 px-3 h-14 pt-[env(safe-area-inset-top)] border-b border-border flex-shrink-0">
             <button
               type="button"
               onClick={() => setMobileSection(null)}
@@ -236,7 +236,7 @@ export default function ServerSettings() {
     }
     return (
       <div className="h-[100dvh] bg-background flex flex-col">
-        <div className="flex items-center gap-3 px-4 h-14 border-b border-border flex-shrink-0">
+        <div className="flex items-center gap-3 px-4 h-14 pt-[env(safe-area-inset-top)] border-b border-border flex-shrink-0">
           <button
             type="button"
             onClick={goBackToServer}
@@ -271,7 +271,7 @@ export default function ServerSettings() {
   return (
     <div className="h-[100dvh] bg-background flex">
       <div className="w-60 flex-shrink-0 border-r border-sidebar-border flex flex-col">
-        <div className="flex items-center gap-2.5 px-4 h-14 border-b border-sidebar-border flex-shrink-0">
+        <div className="flex items-center gap-2.5 px-4 h-14 pt-[env(safe-area-inset-top)] border-b border-sidebar-border flex-shrink-0">
           <button
             type="button"
             onClick={goBackToServer}

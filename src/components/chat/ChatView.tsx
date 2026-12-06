@@ -2693,7 +2693,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                 <button
                                   key={emoji}
                                   onClick={() => toggleReaction(message.id, emoji)}
-                                  className={`inline-flex items-center justify-center gap-1 min-w-[44px] h-8 px-2 rounded-lg border text-sm font-medium transition-colors ${
+                                  className={`inline-flex items-center justify-center gap-1 min-w-[44px] h-9 sm:h-8 px-2 rounded-lg border text-sm font-medium transition-colors ${
                                     reacted
                                       ? "border-[#5865f2] text-foreground"
                                       : "bg-muted border-border hover:bg-muted/80"
@@ -2725,7 +2725,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                               <PopoverTrigger asChild>
                                 <button
                                   type="button"
-                                  className="inline-flex items-center justify-center min-w-[44px] h-8 px-2 rounded-lg border border-border bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
+                                  className="inline-flex items-center justify-center min-w-[44px] h-9 sm:h-8 px-2 rounded-lg border border-border bg-muted hover:bg-muted/80 text-muted-foreground transition-colors"
                                   title="Add reaction"
                                 >
                                   <SmilePlus className="h-4 w-4" />

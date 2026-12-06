@@ -71,14 +71,14 @@ export function ChatHeader({
   onJumpToMessage,
 }: ChatHeaderProps) {
   return (
-    <div className="mx-2 mt-2 mb-0 p-2 sm:m-3 sm:mb-0 sm:p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex items-center gap-2 sm:gap-3 flex-shrink-0">
+    <div className="mx-2 mt-[max(0.5rem,env(safe-area-inset-top))] mb-0 p-2 sm:m-3 sm:mb-0 sm:p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex items-center gap-2 sm:gap-3 flex-shrink-0">
       {isMobile && isServerChannel && onOpenServerNav && (
-        <Button variant="ghost" size="icon" onClick={onOpenServerNav} className="h-8 w-8 -ml-1 flex-shrink-0" aria-label="Channel list">
+        <Button variant="ghost" size="icon" onClick={onOpenServerNav} className="h-10 w-10 -ml-1 flex-shrink-0" aria-label="Channel list">
           <PanelLeft className="h-5 w-5" />
         </Button>
       )}
       {isMobile && onBack && (
-        <Button variant="ghost" size="icon" onClick={onBack} className="h-8 w-8 -ml-1 flex-shrink-0">
+        <Button variant="ghost" size="icon" onClick={onBack} className="h-10 w-10 -ml-1 flex-shrink-0" aria-label="Back">
           <ArrowLeft className="h-5 w-5" />
         </Button>
       )}
