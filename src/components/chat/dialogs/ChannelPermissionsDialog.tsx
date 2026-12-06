@@ -13,16 +13,21 @@ import { Loader2, ShieldCheck, Plus, Trash2, Check, X, Minus } from "lucide-reac
 import { cn } from "@/lib/utils";
 import {
   listChannelOverwrites, setChannelOverwrite, deleteChannelOverwrite,
-  type ChannelOverwrite, type ServerChannel, type ServerDetail,
+  listCategoryOverwrites, setCategoryOverwrite, deleteCategoryOverwrite,
+  type ChannelOverwrite, type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
 import { PERMISSION_GROUPS, permBits } from "@/lib/chat/permissions";
 
 type TriState = "inherit" | "allow" | "deny";
 
+export type PermissionScope =
+  | { kind: "channel"; channel: ServerChannel }
+  | { kind: "category"; category: ServerCategory };
+
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  channel: ServerChannel;
+  scope: PermissionScope;
   detail: ServerDetail;
   onChanged: () => void;
 }
@@ -35,7 +40,10 @@ interface EditorTarget {
   existing?: ChannelOverwrite;
 }
 
-export function ChannelPermissionsDialog({ open, onOpenChange, channel, detail, onChanged }: Props) {
+export function ChannelPermissionsDialog({ open, onOpenChange, scope, detail, onChanged }: Props) {
+  const isCategory = scope.kind === "category";
+  const scopeId = isCategory ? scope.category.id : scope.channel.id;
+  const scopeLabel = isCategory ? scope.category.name : `#${scope.channel.name}`;
   const [overwrites, setOverwrites] = useState<ChannelOverwrite[]>([]);
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -46,7 +54,11 @@ export function ChannelPermissionsDialog({ open, onOpenChange, channel, detail, 
   const refresh = async () => {
     setLoading(true);
     try {
-      setOverwrites(await listChannelOverwrites(channel.id));
+      setOverwrites(
+        isCategory
+          ? await listCategoryOverwrites(scopeId)
+          : await listChannelOverwrites(scopeId),
+      );
     } catch (error: any) {
       toast({ title: "Couldn't load permissions", description: error.message, variant: "destructive" });
     } finally {
@@ -62,7 +74,7 @@ export function ChannelPermissionsDialog({ open, onOpenChange, channel, detail, 
       void refresh();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, channel.id]);
+  }, [open, scopeId, isCategory]);
 
   const customRoles = useMemo(
     () => detail.roles.filter((r) => !r.is_everyone).sort((a, b) => b.position - a.position),
@@ -116,12 +128,12 @@ export function ChannelPermissionsDialog({ open, onOpenChange, channel, detail, 
     if (!editor || saving) return;
     setSaving(true);
     try {
-      await setChannelOverwrite(
-        channel.id,
-        editor.roleId ? { role_id: editor.roleId } : { member_id: editor.memberId! },
-        allow,
-        deny,
-      );
+      const target = editor.roleId ? { role_id: editor.roleId } : { member_id: editor.memberId! };
+      if (isCategory) {
+        await setCategoryOverwrite(scopeId, target, allow, deny);
+      } else {
+        await setChannelOverwrite(scopeId, target, allow, deny);
+      }
       toast({ title: "Permissions saved" });
       setEditor(null);
       await refresh();
@@ -135,7 +147,11 @@ export function ChannelPermissionsDialog({ open, onOpenChange, channel, detail, 
 
   const handleDelete = async (overwrite: ChannelOverwrite) => {
     try {
-      await deleteChannelOverwrite(overwrite.id);
+      if (isCategory) {
+        await deleteCategoryOverwrite(overwrite.id);
+      } else {
+        await deleteChannelOverwrite(overwrite.id);
+      }
       toast({ title: "Permissions reset" });
       await refresh();
       onChanged();
@@ -158,10 +174,12 @@ export function ChannelPermissionsDialog({ open, onOpenChange, channel, detail, 
       <DialogContent className="sm:max-w-xl max-h-[85vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <ShieldCheck className="h-5 w-5" /> Permissions — #{channel.name}
+            <ShieldCheck className="h-5 w-5" /> Permissions — {scopeLabel}
           </DialogTitle>
           <DialogDescription>
-            Allow or deny specific permissions for roles and members in this channel.
+            {isCategory
+              ? "Allow or deny specific permissions for roles and members in every channel in this category. Channel-level overrides still win."
+              : "Allow or deny specific permissions for roles and members in this channel."}
           </DialogDescription>
         </DialogHeader>
 

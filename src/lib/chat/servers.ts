@@ -283,6 +283,34 @@ export async function deleteChannelOverwrite(overwriteId: string) {
   if (error) throw error;
 }
 
+export type CategoryOverwrite = ChannelOverwrite;
+
+export async function listCategoryOverwrites(categoryId: string): Promise<CategoryOverwrite[]> {
+  const { data, error } = await rpc("list_category_overwrites", { _category_id: categoryId });
+  if (error) throw error;
+  return (data as CategoryOverwrite[]) || [];
+}
+
+export async function setCategoryOverwrite(
+  categoryId: string,
+  target: { role_id?: string; member_id?: string },
+  allow: bigint,
+  deny: bigint,
+) {
+  const { error } = await rpc("set_category_overwrite", {
+    _category_id: categoryId,
+    _target: target,
+    _allow: allow.toString(),
+    _deny: deny.toString(),
+  });
+  if (error) throw error;
+}
+
+export async function deleteCategoryOverwrite(overwriteId: string) {
+  const { error } = await rpc("delete_category_overwrite", { _overwrite_id: overwriteId });
+  if (error) throw error;
+}
+
 export interface ServerEmoji {
   id: string;
   server_id?: string;

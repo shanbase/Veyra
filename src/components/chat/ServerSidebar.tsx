@@ -12,6 +12,11 @@ import {
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter,
 } from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import { Loader2, MoreHorizontal } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
@@ -19,7 +24,7 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import {
   createChannel, deleteChannel,
-  deleteCategory, updateChannel,
+  deleteCategory, updateChannel, updateCategory,
   createServerInvite, leaveServer, type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
 import { useServerBundle } from "@/hooks/useServerBundle";
@@ -49,6 +54,11 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const [renamingChannel, setRenamingChannel] = useState<ServerChannel | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [permsChannel, setPermsChannel] = useState<ServerChannel | null>(null);
+  const [permsCategory, setPermsCategory] = useState<ServerCategory | null>(null);
+  const [renamingCategory, setRenamingCategory] = useState<ServerCategory | null>(null);
+  const [renameCategoryValue, setRenameCategoryValue] = useState("");
+  const [deletingCategory, setDeletingCategory] = useState<ServerCategory | null>(null);
+  const [deletingCategoryBusy, setDeletingCategoryBusy] = useState(false);
   const refreshTimer = useRef<number | null>(null);
 
   const myBits = permBits(detail?.my_permissions);
@@ -261,21 +271,48 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
                     <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground truncate">{cat.name}</span>
                   </button>
                   {canManageChannels && (
-                    <button
-                      type="button"
-                      className="opacity-0 group-hover:opacity-100 h-5 w-5 flex items-center justify-center rounded hover:bg-sidebar-accent"
-                      onClick={async () => {
-                        try {
-                          await createChannel(serverId, `new-channel`, { category_id: cat.id });
-                          await refresh();
-                        } catch (e: any) {
-                          toast({ title: "Couldn't create channel", description: e.message, variant: "destructive" });
-                        }
-                      }}
-                      aria-label={`Add channel to ${cat.name}`}
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        className="opacity-0 group-hover:opacity-100 h-5 w-5 flex items-center justify-center rounded hover:bg-sidebar-accent flex-shrink-0"
+                        onClick={async () => {
+                          try {
+                            await createChannel(serverId, `new-channel`, { category_id: cat.id });
+                            await refresh();
+                          } catch (e: any) {
+                            toast({ title: "Couldn't create channel", description: e.message, variant: "destructive" });
+                          }
+                        }}
+                        aria-label={`Add channel to ${cat.name}`}
+                      >
+                        <Plus className="h-3.5 w-3.5" />
+                      </button>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <button
+                            type="button"
+                            className="opacity-0 group-hover:opacity-100 h-5 w-5 flex items-center justify-center rounded hover:bg-sidebar-accent flex-shrink-0"
+                            aria-label={`Category options for ${cat.name}`}
+                          >
+                            <MoreHorizontal className="h-3.5 w-3.5" />
+                          </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuItem onClick={() => { setRenamingCategory(cat); setRenameCategoryValue(cat.name); }}>
+                            <Pencil className="h-4 w-4 mr-2" /> Edit Category
+                          </DropdownMenuItem>
+                          {canManageRoles && (
+                            <DropdownMenuItem onClick={() => setPermsCategory(cat)}>
+                              <ShieldCheck className="h-4 w-4 mr-2" /> Permissions
+                            </DropdownMenuItem>
+                          )}
+                          <DropdownMenuSeparator />
+                          <DropdownMenuItem className="text-destructive" onClick={() => setDeletingCategory(cat)}>
+                            <Trash2 className="h-4 w-4 mr-2" /> Delete Category
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </>
                   )}
                 </div>
                 {!isCollapsed && <div className="space-y-0.5">{catChannels.map(channelRow)}</div>}
@@ -312,11 +349,111 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         <ChannelPermissionsDialog
           open={!!permsChannel}
           onOpenChange={(open) => !open && setPermsChannel(null)}
-          channel={permsChannel}
+          scope={{ kind: "channel", channel: permsChannel }}
           detail={detail}
           onChanged={refresh}
         />
       )}
+      {permsCategory && detail && (
+        <ChannelPermissionsDialog
+          open={!!permsCategory}
+          onOpenChange={(open) => !open && setPermsCategory(null)}
+          scope={{ kind: "category", category: permsCategory }}
+          detail={detail}
+          onChanged={refresh}
+        />
+      )}
+
+      {/* Rename category dialog */}
+      <Dialog open={!!renamingCategory} onOpenChange={(open) => !open && setRenamingCategory(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Edit Category</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <Label htmlFor="category-name">Name</Label>
+              <Input
+                id="category-name"
+                value={renameCategoryValue}
+                maxLength={100}
+                onChange={(e) => setRenameCategoryValue(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === "Enter" && renamingCategory) {
+                    const name = renameCategoryValue.trim();
+                    if (name && name !== renamingCategory.name) {
+                      try {
+                        await updateCategory(renamingCategory.id, { name });
+                        setRenamingCategory(null);
+                        await refresh();
+                      } catch (err: any) {
+                        toast({ title: "Couldn't rename category", description: err.message, variant: "destructive" });
+                      }
+                    } else {
+                      setRenamingCategory(null);
+                    }
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenamingCategory(null)}>Cancel</Button>
+            <Button
+              onClick={async () => {
+                if (!renamingCategory) return;
+                const name = renameCategoryValue.trim();
+                if (!name) return;
+                try {
+                  await updateCategory(renamingCategory.id, { name });
+                  setRenamingCategory(null);
+                  await refresh();
+                } catch (err: any) {
+                  toast({ title: "Couldn't rename category", description: err.message, variant: "destructive" });
+                }
+              }}
+              disabled={!renameCategoryValue.trim()}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete category confirm */}
+      <AlertDialog open={!!deletingCategory} onOpenChange={(open) => !open && setDeletingCategory(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{deletingCategory?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Channels in this category become uncategorized. They are not deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingCategoryBusy}
+              onClick={async () => {
+                if (!deletingCategory) return;
+                setDeletingCategoryBusy(true);
+                try {
+                  await deleteCategory(deletingCategory.id);
+                  setDeletingCategory(null);
+                  await refresh();
+                } catch (err: any) {
+                  toast({ title: "Couldn't delete category", description: err.message, variant: "destructive" });
+                } finally {
+                  setDeletingCategoryBusy(false);
+                }
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deletingCategoryBusy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Delete Category
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       {/* Rename channel dialog */}
       <Dialog open={!!renamingChannel} onOpenChange={(open) => !open && setRenamingChannel(null)}>

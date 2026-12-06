@@ -597,6 +597,22 @@ CREATE TABLE IF NOT EXISTS channel_overwrites (
 );
 CREATE INDEX IF NOT EXISTS idx_overwrites_conversation ON channel_overwrites (conversation_id);
 
+-- Category permission overwrites: same shape as channel_overwrites, applied
+-- to every channel in the category before channel-level overwrites (Discord
+-- order: server -> category -> channel).
+CREATE TABLE IF NOT EXISTS server_category_overwrites (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  category_id VARCHAR(36) NOT NULL,
+  role_id VARCHAR(36) NULL,
+  member_id VARCHAR(36) NULL,
+  allow BIGINT NOT NULL DEFAULT 0,
+  deny BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_cat_overwrites_category FOREIGN KEY (category_id) REFERENCES server_categories(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cat_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_cat_overwrites_category ON server_category_overwrites (category_id);
+
 -- Custom server emoji: images uploaded by managers, referenced in messages
 -- as :shortcode: (Discord parity).
 CREATE TABLE IF NOT EXISTS server_emojis (

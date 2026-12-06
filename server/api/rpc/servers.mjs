@@ -833,6 +833,98 @@ async function resyncChannelMembers(channelId, serverId, connection = pool) {
   for (const userId of allowed) await addChannelMember(channelId, userId, 'member', connection);
 }
 
+// --- Category overwrites ------------------------------------------------------
+// Same contract as channel overwrites, scoped to a category. Applied to every
+// channel in the category before channel-level overwrites. After any change,
+// channel membership is resynced for every channel in the category so data
+// API policies reflect visibility immediately.
+
+async function resyncCategoryMembers(categoryId, serverId, connection = pool) {
+  const [channels] = await connection.execute(
+    "SELECT id FROM conversations WHERE server_id = ? AND category_id = ? AND kind = 'channel'",
+    [serverId, categoryId],
+  );
+  for (const ch of channels) await resyncChannelMembers(ch.id, serverId, connection);
+}
+
+export async function setCategoryOverwrite(userId, categoryId, target, allow, deny) {
+  const [catRows] = await pool.execute('SELECT server_id, name FROM server_categories WHERE id = ?', [categoryId]);
+  const serverId = catRows[0]?.server_id;
+  if (!serverId) throw new Error('Category not found.');
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to edit permissions.');
+
+  const isRole = !!target.role_id;
+  const targetId = isRole ? target.role_id : target.member_id;
+  if (isRole) {
+    const [role] = await pool.execute('SELECT 1 FROM server_roles WHERE id = ? AND server_id = ? AND is_everyone = FALSE', [targetId, serverId]);
+    if (!role.length) throw new Error('Role not found.');
+  } else {
+    await requireMembership(targetId, serverId);
+  }
+
+  const allowBits = BigInt(allow || 0);
+  const denyBits = BigInt(deny || 0);
+  if (allowBits & denyBits) throw new Error('A permission cannot be both allowed and denied.');
+
+  const [existing] = await pool.execute(
+    'SELECT id FROM server_category_overwrites WHERE category_id = ? AND ' + (isRole ? 'role_id = ?' : 'member_id = ?'),
+    [categoryId, targetId],
+  );
+  if (existing.length) {
+    await pool.execute('UPDATE server_category_overwrites SET allow = ?, deny = ? WHERE id = ?', [String(allowBits), String(denyBits), existing[0].id]);
+  } else {
+    await pool.execute(
+      'INSERT INTO server_category_overwrites (id, category_id, role_id, member_id, allow, deny) VALUES (?, ?, ?, ?, ?, ?)',
+      [newId(), categoryId, isRole ? targetId : null, isRole ? null : targetId, String(allowBits), String(denyBits)],
+    );
+  }
+
+  await resyncCategoryMembers(categoryId, serverId);
+  audit(userId, serverId, 'category.permission_update', 'category', categoryId, { target });
+  return null;
+}
+
+export async function listCategoryOverwrites(userId, categoryId) {
+  const [catRows] = await readPool().execute('SELECT server_id FROM server_categories WHERE id = ?', [categoryId]);
+  const serverId = catRows[0]?.server_id;
+  if (!serverId) throw new Error('Category not found.');
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to view permissions.');
+  const [rows] = await readPool().execute(
+    `SELECT o.id, o.role_id, o.member_id, o.allow, o.deny,
+       r.name AS role_name, r.color AS role_color,
+       p.username AS member_username, p.display_name AS member_display_name, p.avatar_url AS member_avatar_url
+     FROM server_category_overwrites o
+     LEFT JOIN server_roles r ON r.id = o.role_id
+     LEFT JOIN profiles p ON p.id = o.member_id
+     WHERE o.category_id = ?
+     ORDER BY o.created_at ASC`,
+    [categoryId],
+  );
+  return rows.map((r) => ({
+    ...r,
+    allow: String(r.allow),
+    deny: String(r.deny),
+  }));
+}
+
+export async function deleteCategoryOverwrite(userId, overwriteId) {
+  const [rows] = await pool.execute(
+    `SELECT o.category_id, c.server_id FROM server_category_overwrites o
+     JOIN server_categories c ON c.id = o.category_id WHERE o.id = ?`,
+    [overwriteId],
+  );
+  if (!rows.length) throw new Error('Overwrite not found.');
+  const bits = await computeServerPermissions(userId, rows[0].server_id);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to edit permissions.');
+  await pool.execute('DELETE FROM server_category_overwrites WHERE id = ?', [overwriteId]);
+  await resyncCategoryMembers(rows[0].category_id, rows[0].server_id);
+  audit(userId, rows[0].server_id, 'category.permission_update', 'category', rows[0].category_id, { overwrite_id: overwriteId, removed: true });
+  return null;
+}
+
 // --- Threads -----------------------------------------------------------------
 
 // A thread is a kind='thread' conversation hanging off a parent message in a

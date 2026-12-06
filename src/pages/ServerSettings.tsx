@@ -176,6 +176,7 @@ export default function ServerSettings() {
             channels={channels}
             categories={categories}
             canManage={canManageChannels || canManageServer}
+            detail={detail}
             onChanged={() => void refresh()}
           />
         );

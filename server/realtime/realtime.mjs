@@ -35,7 +35,7 @@ export function mariaDbRealtimeTopic(userId) {
 // membership check.
 const CONVERSATION_TABLES = new Set(['messages', 'message_reactions', 'polls', 'poll_options', 'poll_votes']);
 // Server-scoped tables broadcast to server members (resolved in recipientsFor).
-const SERVER_TABLES = new Set(['servers', 'server_members', 'server_roles', 'server_member_roles', 'server_categories', 'server_invites', 'channel_overwrites']);
+const SERVER_TABLES = new Set(['servers', 'server_members', 'server_roles', 'server_member_roles', 'server_categories', 'server_invites', 'channel_overwrites', 'server_category_overwrites']);
 
 export function mariaDbConversationTopic(conversationId) {
   const key = serviceKey();
@@ -136,6 +136,10 @@ async function recipientsFor(change, actorId, membershipCache) {
     let serverId = keys.server_id;
     if (!serverId && change.table === 'channel_overwrites' && keys.conversation_id) {
       const [rows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [keys.conversation_id]);
+      serverId = rows[0]?.server_id;
+    }
+    if (!serverId && change.table === 'server_category_overwrites' && keys.category_id) {
+      const [rows] = await pool.execute('SELECT server_id FROM server_categories WHERE id = ? LIMIT 1', [keys.category_id]);
       serverId = rows[0]?.server_id;
     }
     if (!serverId && keys.id) {

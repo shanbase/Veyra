@@ -63,17 +63,43 @@ export async function serverRole(userId, serverId, connection = pool) {
   return rows.length ? 'member' : null;
 }
 
+// Aggregate one layer of overwrites (category or channel) for a user:
+// @everyone -> role -> member buckets within the layer.
+function aggregateOverwrites(rows, userId, everyoneRoleId, myRoleIds) {
+  let roleAllow = 0n, roleDeny = 0n, memberAllow = 0n, memberDeny = 0n;
+  let everyoneAllow = 0n, everyoneDeny = 0n;
+  for (const ow of rows) {
+    const allow = BigInt(ow.allow || 0), deny = BigInt(ow.deny || 0);
+    if (ow.member_id) {
+      if (ow.member_id === userId) { memberAllow |= allow; memberDeny |= deny; }
+    } else if (ow.role_id) {
+      if (ow.role_id === everyoneRoleId) { everyoneAllow |= allow; everyoneDeny |= deny; }
+      else if (myRoleIds.has(ow.role_id)) { roleAllow |= allow; roleDeny |= deny; }
+    }
+  }
+  return { everyoneAllow, everyoneDeny, roleAllow, roleDeny, memberAllow, memberDeny };
+}
+
+function applyOverwriteLayer(bits, agg) {
+  if (!agg) return bits;
+  bits &= ~agg.everyoneDeny; bits |= agg.everyoneAllow;
+  bits &= ~agg.roleDeny; bits |= agg.roleAllow;
+  bits &= ~agg.memberDeny; bits |= agg.memberAllow;
+  return bits;
+}
+
 // Effective permission bits for a user on a channel: @everyone role perms OR'd
-// with every assigned role's perms, then channel overwrites applied
-// (deny removes, allow adds — member overwrites win over role overwrites).
+// with every assigned role's perms, then category overwrites, then channel
+// overwrites (Discord order: @everyone -> roles -> member, per layer).
 // Returns a BigInt; callers test with `hasPerm(bits, PERMISSIONS.X)`.
 export async function computeChannelPermissions(userId, channelId, connection = pool) {
   const [convRows] = await connection.execute(
-    'SELECT server_id FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
+    'SELECT server_id, category_id FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
     [channelId],
   );
   const serverId = convRows[0]?.server_id;
   if (!serverId) return 0n;
+  const categoryId = convRows[0]?.category_id || null;
 
   if (await isServerOwner(userId, serverId, connection)) return OWNER_PERMISSIONS;
 
@@ -100,28 +126,33 @@ export async function computeChannelPermissions(userId, channelId, connection = 
     `SELECT allow, deny, role_id, member_id FROM channel_overwrites WHERE conversation_id = ?`,
     [channelId],
   );
-  if (overwrites.length) {
-    const [myRoles] = await connection.execute(
-      'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
-      [serverId, userId],
-    );
+  const needsLayers = overwrites.length > 0 || categoryId;
+  if (needsLayers) {
+    const [myRoles, everyoneRows] = await Promise.all([
+      connection.execute(
+        'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
+        [serverId, userId],
+      ).then(([r]) => r),
+      connection.execute(
+        'SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = TRUE LIMIT 1',
+        [serverId],
+      ).then(([r]) => r),
+    ]);
     const myRoleIds = new Set(myRoles.map((r) => r.role_id));
-    let roleAllow = 0n, roleDeny = 0n, memberAllow = 0n, memberDeny = 0n;
-    let everyoneAllow = 0n, everyoneDeny = 0n;
-    for (const ow of overwrites) {
-      const allow = BigInt(ow.allow || 0), deny = BigInt(ow.deny || 0);
-      if (ow.member_id) {
-        if (ow.member_id === userId) { memberAllow |= allow; memberDeny |= deny; }
-      } else if (ow.role_id) {
-        const [role] = await connection.execute('SELECT is_everyone FROM server_roles WHERE id = ?', [ow.role_id]);
-        if (role[0]?.is_everyone) { everyoneAllow |= allow; everyoneDeny |= deny; }
-        else if (myRoleIds.has(ow.role_id)) { roleAllow |= allow; roleDeny |= deny; }
+    const everyoneRoleId = everyoneRows[0]?.id || null;
+    // Category layer first (Discord: category overwrites, then channel).
+    if (categoryId) {
+      const [catOverwrites] = await connection.execute(
+        'SELECT allow, deny, role_id, member_id FROM server_category_overwrites WHERE category_id = ?',
+        [categoryId],
+      );
+      if (catOverwrites.length) {
+        bits = applyOverwriteLayer(bits, aggregateOverwrites(catOverwrites, userId, everyoneRoleId, myRoleIds));
       }
     }
-    // Discord order: @everyone overwrite -> role overwrites -> member overwrite.
-    bits &= ~everyoneDeny; bits |= everyoneAllow;
-    bits &= ~roleDeny; bits |= roleAllow;
-    bits &= ~memberDeny; bits |= memberAllow;
+    if (overwrites.length) {
+      bits = applyOverwriteLayer(bits, aggregateOverwrites(overwrites, userId, everyoneRoleId, myRoleIds));
+    }
   }
   return bits;
 }
@@ -178,6 +209,28 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
      WHERE conversation_id IN (${channelIds.map(() => '?').join(',')})`,
     channelIds,
   );
+
+  // Category layer: one query for every category represented in this batch.
+  const [catRows] = await connection.execute(
+    `SELECT id, category_id FROM conversations WHERE id IN (${channelIds.map(() => '?').join(',')})`,
+    channelIds,
+  );
+  const categoryByChannel = new Map(catRows.map((r) => [r.id, r.category_id || null]));
+  const categoryIds = [...new Set([...categoryByChannel.values()].filter(Boolean))];
+  const catOverwrites = categoryIds.length
+    ? (await connection.execute(
+        `SELECT category_id, allow, deny, role_id, member_id
+         FROM server_category_overwrites
+         WHERE category_id IN (${categoryIds.map(() => '?').join(',')})`,
+        categoryIds,
+      ))[0]
+    : [];
+  const catByCategory = new Map();
+  for (const ow of catOverwrites) {
+    if (!catByCategory.has(ow.category_id)) catByCategory.set(ow.category_id, []);
+    catByCategory.get(ow.category_id).push(ow);
+  }
+
   const byChannel = new Map();
   for (const ow of overwrites) {
     if (!byChannel.has(ow.conversation_id)) {
@@ -194,11 +247,14 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
   }
   for (const id of channelIds) {
     let bits = baseBits;
+    // Category layer first, then channel layer (Discord order).
+    const catId = categoryByChannel.get(id);
+    if (catId && catByCategory.has(catId)) {
+      bits = applyOverwriteLayer(bits, aggregateOverwrites(catByCategory.get(catId), userId, everyoneRoleId, myRoleIds));
+    }
     const agg = byChannel.get(id);
     if (agg) {
-      bits &= ~agg.everyoneDeny; bits |= agg.everyoneAllow;
-      bits &= ~agg.roleDeny; bits |= agg.roleAllow;
-      bits &= ~agg.memberDeny; bits |= agg.memberAllow;
+      bits = applyOverwriteLayer(bits, agg);
     }
     result.set(id, bits);
   }

@@ -555,6 +555,19 @@ CREATE TABLE IF NOT EXISTS channel_overwrites (
   CONSTRAINT fk_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS server_category_overwrites (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  category_id CHAR(36) NOT NULL,
+  role_id CHAR(36) NULL,
+  member_id CHAR(36) NULL,
+  allow BIGINT NOT NULL DEFAULT 0,
+  deny BIGINT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_cat_overwrites_category (category_id),
+  CONSTRAINT fk_cat_overwrites_category FOREIGN KEY (category_id) REFERENCES server_categories(id) ON DELETE CASCADE,
+  CONSTRAINT fk_cat_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS server_emojis (
   id CHAR(36) NOT NULL PRIMARY KEY,
   server_id CHAR(36) NOT NULL,

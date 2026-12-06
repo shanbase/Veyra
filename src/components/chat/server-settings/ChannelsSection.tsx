@@ -4,13 +4,25 @@ import { Input } from "@/components/ui/input";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
+} from "@/components/ui/dialog";
+import {
+  AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
+  AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Hash, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight } from "lucide-react";
+import { Hash, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  createChannel, createCategory, reorderServerLayout,
-  type ServerChannel, type ServerCategory,
+  createChannel, createCategory, updateCategory, deleteCategory, reorderServerLayout,
+  type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
+import { ChannelPermissionsDialog } from "@/components/chat/dialogs/ChannelPermissionsDialog";
+import { permBits, PERMISSIONS, hasPerm } from "@/lib/chat/permissions";
 import {
   DndContext,
   DragOverlay,
@@ -37,6 +49,7 @@ interface ChannelsSectionProps {
   channels: ServerChannel[];
   categories: ServerCategory[];
   canManage: boolean;
+  detail?: ServerDetail;
   onChanged: () => void;
 }
 
@@ -145,7 +158,7 @@ function DroppableGroup({
   );
 }
 
-export function ChannelsSection({ serverId, channels, categories, canManage, onChanged }: ChannelsSectionProps) {
+export function ChannelsSection({ serverId, channels, categories, canManage, detail, onChanged }: ChannelsSectionProps) {
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [channelName, setChannelName] = useState("");
@@ -156,6 +169,13 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
   const [activeChannel, setActiveChannel] = useState<ServerChannel | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [saving, setSaving] = useState(false);
+  const [renamingCategory, setRenamingCategory] = useState<ServerCategory | null>(null);
+  const [renameCategoryValue, setRenameCategoryValue] = useState("");
+  const [deletingCategory, setDeletingCategory] = useState<ServerCategory | null>(null);
+  const [deletingCategoryBusy, setDeletingCategoryBusy] = useState(false);
+  const [permsCategory, setPermsCategory] = useState<ServerCategory | null>(null);
+
+  const canManageRoles = !!detail && (detail.is_owner || hasPerm(permBits(detail.my_permissions), PERMISSIONS.MANAGE_ROLES));
 
   // Local layout wins while dragging; otherwise derive from server props.
   const derived = useMemo(() => buildLayout(categories, channels), [categories, channels]);
@@ -297,6 +317,33 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
               </p>
             )}
             <span className="text-[10px] tabular-nums text-muted-foreground/70">{group.channelIds.length}</span>
+            {cat && canManage && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <button
+                    type="button"
+                    className="ml-auto h-6 w-6 flex items-center justify-center rounded hover:bg-sidebar-accent text-muted-foreground hover:text-foreground flex-shrink-0"
+                    aria-label={`Category options for ${cat.name}`}
+                  >
+                    <MoreHorizontal className="h-4 w-4" />
+                  </button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" className="w-48">
+                  <DropdownMenuItem onClick={() => { setRenamingCategory(cat); setRenameCategoryValue(cat.name); }}>
+                    <Pencil className="h-4 w-4 mr-2" /> Edit Category
+                  </DropdownMenuItem>
+                  {canManageRoles && detail && (
+                    <DropdownMenuItem onClick={() => setPermsCategory(cat)}>
+                      <ShieldCheck className="h-4 w-4 mr-2" /> Permissions
+                    </DropdownMenuItem>
+                  )}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem className="text-destructive" onClick={() => setDeletingCategory(cat)}>
+                    <Trash2 className="h-4 w-4 mr-2" /> Delete Category
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
           {!isCollapsed && (
             <div className="px-1 pb-1">
@@ -427,6 +474,108 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
             </Button>
           </div>
         </div>
+      )}
+
+      {/* Rename category */}
+      <Dialog open={!!renamingCategory} onOpenChange={(open) => !open && setRenamingCategory(null)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>Edit Category</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-3 py-2">
+            <div className="space-y-1.5">
+              <label htmlFor="channel-category-name" className="text-sm font-medium">Name</label>
+              <Input
+                id="channel-category-name"
+                value={renameCategoryValue}
+                maxLength={100}
+                onChange={(e) => setRenameCategoryValue(e.target.value)}
+                onKeyDown={async (e) => {
+                  if (e.key === "Enter" && renamingCategory) {
+                    const name = renameCategoryValue.trim();
+                    if (name && name !== renamingCategory.name) {
+                      try {
+                        await updateCategory(renamingCategory.id, { name });
+                        setRenamingCategory(null);
+                        onChanged();
+                      } catch (err: any) {
+                        toast({ title: "Couldn't rename category", description: err.message, variant: "destructive" });
+                      }
+                    } else {
+                      setRenamingCategory(null);
+                    }
+                  }
+                }}
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRenamingCategory(null)}>Cancel</Button>
+            <Button
+              onClick={async () => {
+                if (!renamingCategory) return;
+                const name = renameCategoryValue.trim();
+                if (!name) return;
+                try {
+                  await updateCategory(renamingCategory.id, { name });
+                  setRenamingCategory(null);
+                  onChanged();
+                } catch (err: any) {
+                  toast({ title: "Couldn't rename category", description: err.message, variant: "destructive" });
+                }
+              }}
+              disabled={!renameCategoryValue.trim()}
+            >
+              Save
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete category confirm */}
+      <AlertDialog open={!!deletingCategory} onOpenChange={(open) => !open && setDeletingCategory(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Delete “{deletingCategory?.name}”?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Channels in this category become uncategorized. They are not deleted.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={deletingCategoryBusy}
+              onClick={async () => {
+                if (!deletingCategory) return;
+                setDeletingCategoryBusy(true);
+                try {
+                  await deleteCategory(deletingCategory.id);
+                  setDeletingCategory(null);
+                  setLayout(null);
+                  onChanged();
+                } catch (err: any) {
+                  toast({ title: "Couldn't delete category", description: err.message, variant: "destructive" });
+                } finally {
+                  setDeletingCategoryBusy(false);
+                }
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {deletingCategoryBusy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+              Delete Category
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {permsCategory && detail && (
+        <ChannelPermissionsDialog
+          open={!!permsCategory}
+          onOpenChange={(open) => !open && setPermsCategory(null)}
+          scope={{ kind: "category", category: permsCategory }}
+          detail={detail}
+          onChanged={onChanged}
+        />
       )}
     </div>
   );
