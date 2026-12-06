@@ -564,7 +564,7 @@ WHERE conv.server_id = c.server_id
   AND c.name = 'Text Channels'
   AND conv.kind = 'channel'
   AND conv.category_id IS NULL
-  AND EXISTS (SELECT 1 FROM server_categories only WHERE only.server_id = conv.server_id AND only.name = 'Text Channels');
+  AND EXISTS (SELECT 1 FROM server_categories tc WHERE tc.server_id = conv.server_id AND tc.name = 'Text Channels');
 
 CREATE TABLE IF NOT EXISTS server_invites (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
