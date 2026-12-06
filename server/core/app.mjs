@@ -113,6 +113,9 @@ export function createApp() {
   // trusting one hop makes req.ip (used by auth rate limits) the client IP.
   app.set('trust proxy', 1);
   app.use(compression());
+  // Byte-upload fallback route needs a raw body — mounted before the 1mb JSON
+  // parser so file payloads (up to the 25MB chat cap) aren't rejected/truncated.
+  app.use('/api/storage/chat-upload-put', express.raw({ type: () => true, limit: '35mb' }));
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
@@ -519,6 +522,67 @@ export function createApp() {
     } catch (error) {
       console.error('Chat media upload link failed:', error);
       res.status(503).json({ error: 'Chat media storage is not configured.' });
+    }
+  });
+  // CORS-free upload fallback: the browser PUTs chat media straight to the
+  // bucket API, but that edge sometimes drops CORS headers on the preflight.
+  // When the direct PUT fails client-side, the bytes come through here and
+  // the server performs the presigned PUT itself — no browser CORS involved.
+  app.post('/api/storage/chat-upload-put', async (req, res) => {
+    const bucket = req.get('x-upload-bucket');
+    const path = req.get('x-upload-path');
+    const contentType = (req.get('content-type') || 'application/octet-stream').split(';')[0].trim();
+    const pathParts = typeof path === 'string' ? path.split('/') : [];
+    if (!bucketStorageEnabled()) return res.status(503).json({ error: 'Bucket storage is not configured.' });
+    if (!CHAT_UPLOAD_BUCKETS.has(bucket) || typeof path !== 'string' || path.length > 512
+      || pathParts[0] !== req.user.id || pathParts.length < 3 || pathParts.length > 8
+      || pathParts.some((part) => !part || part === '.' || part === '..')) {
+      return res.status(400).json({ error: 'Invalid chat upload path.' });
+    }
+    const scope = pathParts[1];
+    if (scope !== 'global' && scope !== 'announcements') {
+      const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: scope }, async () => {
+        const [members] = await pool.execute(
+          'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+          [scope, req.user.id],
+        );
+        return members.length > 0;
+      });
+      if (!isMember) return res.status(403).json({ error: 'You cannot upload media to this conversation.' });
+    }
+    const limited = await consumeRequestRateLimit(`chat-upload-put:${req.user.id}`, 60, 60_000);
+    if (limited && !limited.allowed) {
+      return res.status(429).json({ error: 'Too many uploads. Please slow down and try again.' });
+    }
+    const body = req.body;
+    const size = Buffer.isBuffer(body) ? body.length : 0;
+    const maxBytes = Math.min(CHAT_UPLOAD_LIMITS[bucket] ?? MAX_CHAT_UPLOAD_BYTES, MAX_CHAT_UPLOAD_BYTES);
+    if (!size || size > maxBytes) {
+      return res.status(413).json({ error: `Maximum file size is ${chatUploadLimitLabel(maxBytes)}.` });
+    }
+    if (!/^[\w.+-]+\/[\w.+-]+$/.test(contentType)) {
+      return res.status(400).json({ error: 'Invalid content type.' });
+    }
+    if (bucket === 'chat-voice' && !contentType.startsWith('audio/')) {
+      return res.status(400).json({ error: 'Voice uploads must be audio.' });
+    }
+    try {
+      await bucketEnsureBuckets();
+      const uploadUrl = bucketPresignUpload(bucket, path);
+      const put = await fetch(uploadUrl, {
+        method: 'PUT',
+        body,
+        headers: { 'Content-Type': contentType },
+      });
+      if (!put.ok) {
+        const errorText = await put.text().catch(() => '');
+        console.error('Proxied bucket upload failed:', { status: put.status, errorText });
+        return res.status(502).json({ error: `Upload failed (${put.status}).` });
+      }
+      res.json({ publicUrl: bucketObjectUrl(bucket, path) });
+    } catch (error) {
+      console.error('Proxied chat upload failed:', error);
+      res.status(502).json({ error: 'Upload failed.' });
     }
   });
   app.post('/api/storage/chat-read', async (req, res) => {

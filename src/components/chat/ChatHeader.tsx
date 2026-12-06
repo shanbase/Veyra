@@ -30,6 +30,7 @@ interface ChatHeaderProps {
   isServerChannel?: boolean;
   channelTopic?: string | null;
   typingUsers: Set<string>;
+  typingLabel?: string | null;
   isOtherUserTyping: boolean;
   messages: Message[];
   pinnedMessages: Message[];
@@ -56,6 +57,7 @@ export function ChatHeader({
   isServerChannel,
   channelTopic,
   typingUsers,
+  typingLabel,
   isOtherUserTyping,
   messages,
   pinnedMessages,
@@ -80,9 +82,13 @@ export function ChatHeader({
           </div>
           <div className="flex-1 min-w-0">
             <p className="font-semibold truncate">#{groupInfo.name || "channel"}</p>
-            <p className="text-xs text-muted-foreground truncate">
-              {channelTopic || `${groupMembers.length} members`}
-            </p>
+            {typingLabel ? (
+              <p className="text-xs text-primary animate-pulse truncate">{typingLabel}</p>
+            ) : (
+              <p className="text-xs text-muted-foreground truncate">
+                {channelTopic || `${groupMembers.length} members`}
+              </p>
+            )}
           </div>
         </div>
       ) : isDM && isGroupConv ? (
@@ -158,6 +164,9 @@ export function ChatHeader({
       ) : (
         <div className="flex-1 min-w-0">
           <p className="font-semibold truncate">{channelTitle}</p>
+          {typingLabel && (
+            <p className="text-xs text-primary animate-pulse truncate">{typingLabel}</p>
+          )}
         </div>
       )}
       <ChatSearch messages={messages} onJump={onJumpToMessage} currentUserId={userId} />

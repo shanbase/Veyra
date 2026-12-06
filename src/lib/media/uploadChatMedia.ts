@@ -44,17 +44,43 @@ export async function uploadChatMedia(bucket: ChatUploadBucket, path: string, fi
     // Self-hosted bucket API: plain presigned PUT — no SDK needed.
     if (!signed.uploadUrl) throw new Error("Could not prepare the media upload.");
     await withUploadRetry(async () => {
-      const put = await fetch(signed.uploadUrl!, {
-        method: "PUT",
-        body: file,
-        headers: { "Content-Type": contentType },
-      });
-      if (!put.ok) {
-        const errorText = await put.text().catch(() => "");
-        console.error("Bucket upload failed:", { status: put.status, errorText });
-        const err = new Error(`Upload failed (${put.status})`) as Error & { noRetry?: boolean };
-        if (put.status < 500 && put.status !== 429) err.noRetry = true;
-        throw err;
+      try {
+        const put = await fetch(signed.uploadUrl!, {
+          method: "PUT",
+          body: file,
+          headers: { "Content-Type": contentType },
+        });
+        if (!put.ok) {
+          const errorText = await put.text().catch(() => "");
+          console.error("Bucket upload failed:", { status: put.status, errorText });
+          const err = new Error(`Upload failed (${put.status})`) as Error & { noRetry?: boolean };
+          if (put.status < 500 && put.status !== 429) err.noRetry = true;
+          throw err;
+        }
+        return;
+      } catch (error) {
+        // TypeError = network failure or a CORS-blocked response (the bucket
+        // edge intermittently drops Access-Control-* headers). Both are
+        // invisible to retry logic, so fall back to the server-side proxy
+        // which performs the PUT without browser CORS.
+        if (!(error instanceof TypeError)) throw error;
+        console.warn("Direct bucket PUT failed (likely CORS) — retrying via API proxy.");
+        const proxy = await apiFetch("/api/storage/chat-upload-put", {
+          method: "POST",
+          headers: {
+            "Content-Type": contentType,
+            "X-Upload-Bucket": bucket,
+            "X-Upload-Path": path,
+          },
+          body: file,
+        });
+        if (!proxy.ok) {
+          const errBody = await proxy.json().catch(() => ({})) as { error?: string };
+          console.error("Proxied upload failed:", { status: proxy.status, errBody });
+          const err = new Error(errBody.error || `Upload failed (${proxy.status})`) as Error & { noRetry?: boolean };
+          if (proxy.status < 500 && proxy.status !== 429) err.noRetry = true;
+          throw err;
+        }
       }
     });
     return signed.publicUrl;
