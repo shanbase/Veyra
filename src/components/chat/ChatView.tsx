@@ -76,6 +76,9 @@ import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
 import { createThread } from "@/lib/chat/servers";
 import { getCachedBundle, loadServerBundle, subscribeServer } from "@/lib/chat/serverCache";
 import { buildServerMemberRoleInfo, type ServerMemberRoleInfo } from "@/lib/chat/serverRoleInfo";
+import {
+  SPAM_WINDOW_MS, spamRemainingSeconds, spamUnlockAt,
+} from "@/lib/chat/spamBrake";
 
 
 
@@ -183,9 +186,6 @@ interface ChatViewProps {
   isActive?: boolean;
 }
 
-// Spam brake: this many sends inside the window triggers the blocking notice.
-const SPAM_WINDOW_MS = 10_000;
-const SPAM_MAX_MESSAGES = 8;
 // Max files (images/videos/etc.) attachable to a single message.
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 
@@ -551,7 +551,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const receiptWriteTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const swipeStateRef = useRef<{ messageId: string; startX: number; active: boolean } | null>(null);
   const sendTimestampsRef = useRef<number[]>([]);
-  const [showSpamWarning, setShowSpamWarning] = useState(false);
+  // Spam brake: epoch ms when sending unlocks again (null = no brake).
+  // spamNow ticks while the notice is up so the countdown stays live;
+  // reaching the unlock time dismisses the notice automatically.
+  const [spamRetryAt, setSpamRetryAt] = useState<number | null>(null);
+  const [spamNow, setSpamNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (spamRetryAt === null) return;
+    setSpamNow(Date.now());
+    const timer = setInterval(() => setSpamNow(Date.now()), 250);
+    return () => clearInterval(timer);
+  }, [spamRetryAt]);
+  useEffect(() => {
+    if (spamRetryAt !== null && spamNow >= spamRetryAt) setSpamRetryAt(null);
+  }, [spamNow, spamRetryAt]);
 
   const scrollToMessage = useCallback((messageId: string) => {
     const element = messageRefs.current.get(messageId);
@@ -1386,11 +1399,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (!canPost) return;
 
     // Client-side spam brake: too many sends in a short window locks the
-    // composer behind a blocking notice until the user acknowledges it.
+    // composer behind a blocking notice showing the remaining cooldown
+    // (see spamBrake.ts for the sliding-window math).
     const now = Date.now();
     sendTimestampsRef.current = sendTimestampsRef.current.filter((t) => now - t < SPAM_WINDOW_MS);
-    if (sendTimestampsRef.current.length >= SPAM_MAX_MESSAGES) {
-      setShowSpamWarning(true);
+    const unlockAt = spamUnlockAt(sendTimestampsRef.current, now);
+    if (unlockAt !== null) {
+      setSpamRetryAt(unlockAt);
+      setSpamNow(now);
       return;
     }
     sendTimestampsRef.current.push(now);
@@ -2171,6 +2187,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
     if (files.length > 0) addFilesToPreview(files);
   };
+
+  const spamSecondsLeft =
+    spamRetryAt !== null ? spamRemainingSeconds(spamRetryAt, spamNow) : 0;
+  const spamProgressPct = Math.min(
+    100,
+    Math.max(0, ((spamRetryAt !== null ? spamRetryAt - spamNow : 0) / SPAM_WINDOW_MS) * 100),
+  );
 
   return (
     <div
@@ -3124,18 +3147,33 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onSaveMedia={(media) => void saveMediaAttachment(media)}
       />
 
-      {/* Spam brake notice — blocks all interaction until acknowledged.
-          Portaled like the action menu: inside the backdrop-blur chat
-          pane, `fixed inset-0` would only cover that pane. */}
-      {showSpamWarning && createPortal(
+      {/* Spam brake notice — blocks all interaction until the cooldown
+          expires, then dismisses itself. Portaled like the action menu:
+          inside the backdrop-blur chat pane, `fixed inset-0` would only
+          cover that pane. */}
+      {spamRetryAt !== null && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl text-center">
             <h2 className="text-lg font-semibold mb-2">Take a rest</h2>
-            <p className="text-sm text-muted-foreground mb-5">
+            <p className="text-sm text-muted-foreground">
               You will kill our server by spamming. Please slow down and try again in a moment.
             </p>
-            <Button className="w-full" onClick={() => setShowSpamWarning(false)}>
-              OK
+            <div className="my-5">
+              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                You can send again in
+              </p>
+              <p className="mt-1 text-4xl font-semibold tabular-nums" aria-live="polite">
+                {spamSecondsLeft}s
+              </p>
+              <div className="mx-auto mt-3 h-1.5 w-full max-w-[220px] overflow-hidden rounded-full bg-muted">
+                <div
+                  className="h-full rounded-full bg-primary transition-[width] duration-250 ease-linear"
+                  style={{ width: `${spamProgressPct}%` }}
+                />
+              </div>
+            </div>
+            <Button disabled={spamSecondsLeft > 0} onClick={() => setSpamRetryAt(null)}>
+              {spamSecondsLeft > 0 ? "Please wait..." : "OK"}
             </Button>
           </div>
         </div>,
