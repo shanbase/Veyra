@@ -175,18 +175,21 @@ export default function ChatLayout() {
       <UsernameSetupGate />
       {isMobile ? (
         <div className="h-[100dvh] flex flex-col">
-          {active === "list" && serverId ? (
-            // Server channel list: slim rail + channel sidebar
+          {active === "list" ? (
+            // Channel/DM list: slim server rail + the list pane (servers show
+            // ServerSidebar, everything else shows FriendsList)
             <div className="flex-1 min-h-0 flex">
               <div className="w-14 flex-shrink-0 border-r border-sidebar-border overflow-y-auto">
                 <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
               </div>
               <div className="flex-1 min-w-0">
-                <ServerSidebar serverId={serverId} selectedChannelId={channelId} onSelectChannel={handleSelectChannel} />
+                {serverId ? (
+                  <ServerSidebar serverId={serverId} selectedChannelId={channelId} onSelectChannel={handleSelectChannel} />
+                ) : (
+                  sidebar
+                )}
               </div>
             </div>
-          ) : active === "list" ? (
-            sidebar
           ) : (
             <div className="flex-1 min-h-0 relative">
               {channelPanes}
