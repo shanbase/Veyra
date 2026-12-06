@@ -1,0 +1,600 @@
+import { randomUUID } from 'node:crypto';
+import { pool, readPool, isPostgres } from '../../core/db.mjs';
+import { boolParam } from './shared.mjs';
+import { PERMISSIONS, DEFAULT_EVERYONE_PERMISSIONS, OWNER_PERMISSIONS, computeChannelPermissions, hasPerm, isServerOwner, computeServerPermissions } from './permissions.mjs';
+import { getUnreadCounts } from '../../services/redis.mjs';
+
+const newId = () => randomUUID();
+const INVITE_CODE_ALPHABET = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function inviteCode() {
+  let code = '';
+  for (let i = 0; i < 10; i++) code += INVITE_CODE_ALPHABET[Math.floor(Math.random() * INVITE_CODE_ALPHABET.length)];
+  return code;
+}
+
+// Channel conversations need a conversation_members row per server member or
+// the data API policies, media auth, unread counts, and notifications all
+// treat the channel as inaccessible.
+async function addChannelMember(channelId, userId, role = 'member', connection = pool) {
+  await connection.execute(
+    'INSERT IGNORE INTO conversation_members (id, conversation_id, user_id, role) VALUES (?, ?, ?, ?)',
+    [newId(), channelId, userId, role],
+  );
+}
+
+async function syncChannelMembers(channelId, serverId, connection = pool) {
+  const [members] = await connection.execute('SELECT user_id FROM server_members WHERE server_id = ?', [serverId]);
+  for (const m of members) await addChannelMember(channelId, m.user_id, 'member', connection);
+}
+
+async function addMemberToAllChannels(serverId, userId, connection = pool) {
+  const [channels] = await connection.execute(
+    "SELECT id FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    [serverId],
+  );
+  for (const ch of channels) await addChannelMember(ch.id, userId, 'member', connection);
+}
+
+async function removeMemberFromAllChannels(serverId, userId, connection = pool) {
+  const [channels] = await connection.execute(
+    "SELECT id FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    [serverId],
+  );
+  for (const ch of channels) {
+    await connection.execute('DELETE FROM conversation_members WHERE conversation_id = ? AND user_id = ?', [ch.id, userId]);
+  }
+}
+
+async function requireMembership(userId, serverId, connection = pool) {
+  const [rows] = await connection.execute(
+    'SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
+    [serverId, userId],
+  );
+  if (!rows.length) throw new Error('You are not a member of this server.');
+}
+
+// --- Server CRUD -------------------------------------------------------------
+
+export async function createServer(userId, name, iconUrl = null) {
+  const cleanName = String(name || '').trim();
+  if (!cleanName) throw new Error('Server name is required.');
+  if (cleanName.length > 100) throw new Error('Server name is too long.');
+
+  const connection = await pool.getConnection();
+  const serverId = newId();
+  const channelId = newId();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(
+      'INSERT INTO servers (id, name, icon_url, owner_id) VALUES (?, ?, ?, ?)',
+      [serverId, cleanName, iconUrl, userId],
+    );
+    await connection.execute(
+      'INSERT INTO server_members (id, server_id, user_id) VALUES (?, ?, ?)',
+      [newId(), serverId, userId],
+    );
+    // @everyone role seeded with the chat baseline; the owner bypasses checks.
+    await connection.execute(
+      `INSERT INTO server_roles (id, server_id, name, permissions, position, is_everyone)
+       VALUES (?, ?, '@everyone', ?, 0, TRUE)`,
+      [newId(), serverId, String(DEFAULT_EVERYONE_PERMISSIONS)],
+    );
+    // Default #general channel.
+    await connection.execute(
+      `INSERT INTO conversations (id, is_group, name, created_by, server_id, kind, position, topic)
+       VALUES (?, FALSE, 'general', ?, ?, 'channel', 0, 'General discussion')`,
+      [channelId, userId, serverId],
+    );
+    await addChannelMember(channelId, userId, 'owner', connection);
+    await connection.commit();
+    return { server_id: serverId, channel_id: channelId };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function listMyServers(userId) {
+  const [rows] = await readPool().execute(
+    `SELECT s.id, s.name, s.icon_url, s.banner_url, s.owner_id, s.created_at,
+       sm.joined_at, sm.nickname,
+       (SELECT COUNT(*) FROM server_members om WHERE om.server_id = s.id) AS member_count
+     FROM servers s
+     JOIN server_members sm ON sm.server_id = s.id AND sm.user_id = ?
+     ORDER BY s.created_at ASC`,
+    [userId],
+  );
+  return rows;
+}
+
+export async function getServer(userId, serverId) {
+  await requireMembership(userId, serverId);
+  const [servers] = await readPool().execute('SELECT * FROM servers WHERE id = ?', [serverId]);
+  const [members] = await readPool().execute(
+    `SELECT sm.user_id, sm.nickname, sm.joined_at, p.username, p.display_name, p.avatar_url
+     FROM server_members sm JOIN profiles p ON p.id = sm.user_id
+     WHERE sm.server_id = ? ORDER BY sm.joined_at ASC`,
+    [serverId],
+  );
+  const [roles] = await readPool().execute(
+    'SELECT * FROM server_roles WHERE server_id = ? ORDER BY position ASC',
+    [serverId],
+  );
+  const [myRoles] = await readPool().execute(
+    'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
+    [serverId, userId],
+  );
+  const isOwner = await isServerOwner(userId, serverId);
+  return {
+    server: servers[0],
+    members,
+    roles: roles.map((r) => ({ ...r, permissions: String(r.permissions) })),
+    my_role_ids: myRoles.map((r) => r.role_id),
+    is_owner: isOwner,
+    my_permissions: String(isOwner ? OWNER_PERMISSIONS : await computeServerPermissions(userId, serverId)),
+  };
+}
+
+export async function updateServer(userId, serverId, fields) {
+  const isOwner = await isServerOwner(userId, serverId);
+  if (!isOwner) throw new Error('Only the server owner can update the server.');
+  const sets = [];
+  const args = [];
+  if (fields.name !== undefined) {
+    const name = String(fields.name || '').trim();
+    if (!name || name.length > 100) throw new Error('Invalid server name.');
+    sets.push('name = ?'); args.push(name);
+  }
+  if (fields.icon_url !== undefined) { sets.push('icon_url = ?'); args.push(fields.icon_url); }
+  if (fields.banner_url !== undefined) { sets.push('banner_url = ?'); args.push(fields.banner_url); }
+  if (!sets.length) return null;
+  sets.push('updated_at = CURRENT_TIMESTAMP(3)');
+  args.push(serverId);
+  await pool.execute(`UPDATE servers SET ${sets.join(', ')} WHERE id = ?`, args);
+  return null;
+}
+
+export async function deleteServer(userId, serverId) {
+  const isOwner = await isServerOwner(userId, serverId);
+  if (!isOwner) throw new Error('Only the server owner can delete the server.');
+  // Channel conversations cascade to messages/members/overwrites via FK.
+  await pool.execute("DELETE FROM conversations WHERE server_id = ?", [serverId]);
+  await pool.execute('DELETE FROM servers WHERE id = ?', [serverId]);
+  return null;
+}
+
+// --- Channels & categories ---------------------------------------------------
+
+export async function listServerChannels(userId, serverId) {
+  await requireMembership(userId, serverId);
+  const [categories] = await readPool().execute(
+    'SELECT * FROM server_categories WHERE server_id = ? ORDER BY position ASC, created_at ASC',
+    [serverId],
+  );
+  const [channels] = await readPool().execute(
+    `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id,
+       COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_message_at
+     FROM conversations c
+     WHERE c.server_id = ? AND c.kind IN ('channel','thread')
+     ORDER BY c.position ASC, c.created_at ASC`,
+    [serverId],
+  );
+  const unread = await getUnreadCounts(userId);
+  // Attach the caller's effective permissions per channel so the client can
+  // hide/disable actions without a second round trip per channel.
+  const withPerms = await Promise.all(channels.map(async (ch) => ({
+    ...ch,
+    unread_count: Number(unread[String(ch.id)] || 0),
+    permissions: String(await computeChannelPermissions(userId, ch.id)),
+  })));
+  return { categories, channels: withPerms };
+}
+
+export async function createChannel(userId, serverId, name, options = {}) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to create channels.');
+  const cleanName = String(name || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_]/g, '');
+  if (!cleanName) throw new Error('Channel name is required.');
+  if (cleanName.length > 100) throw new Error('Channel name is too long.');
+
+  const connection = await pool.getConnection();
+  const id = newId();
+  try {
+    await connection.beginTransaction();
+    const [posRows] = await connection.execute(
+      'SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM conversations WHERE server_id = ? AND kind = \'channel\'',
+      [serverId],
+    );
+    await connection.execute(
+      `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic)
+       VALUES (?, FALSE, ?, ?, ?, ?, 'channel', ?, ?)`,
+      [id, cleanName, userId, serverId, options.category_id || null, Number(posRows[0].next_pos), options.topic ? String(options.topic).slice(0, 1024) : null],
+    );
+    await syncChannelMembers(id, serverId, connection);
+    await connection.commit();
+    return id;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
+export async function updateChannel(userId, channelId, fields) {
+  const [convRows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
+  const serverId = convRows[0]?.server_id;
+  if (!serverId) throw new Error('Channel not found.');
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to edit channels.');
+
+  const sets = [];
+  const args = [];
+  if (fields.name !== undefined) {
+    const name = String(fields.name || '').trim().toLowerCase().replace(/\s+/g, '-').replace(/[^a-z0-9\-_]/g, '');
+    if (!name || name.length > 100) throw new Error('Invalid channel name.');
+    sets.push('name = ?'); args.push(name);
+  }
+  if (fields.topic !== undefined) { sets.push('topic = ?'); args.push(fields.topic ? String(fields.topic).slice(0, 1024) : null); }
+  if (fields.category_id !== undefined) { sets.push('category_id = ?'); args.push(fields.category_id || null); }
+  if (fields.position !== undefined) { sets.push('position = ?'); args.push(Number(fields.position) || 0); }
+  if (!sets.length) return null;
+  sets.push('updated_at = CURRENT_TIMESTAMP(3)');
+  args.push(channelId);
+  await pool.execute(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`, args);
+  return null;
+}
+
+export async function deleteChannel(userId, channelId) {
+  const [convRows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
+  const serverId = convRows[0]?.server_id;
+  if (!serverId) throw new Error('Channel not found.');
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to delete channels.');
+  const [countRows] = await pool.execute(
+    "SELECT COUNT(*) AS n FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    [serverId],
+  );
+  if (Number(countRows[0].n) <= 1) throw new Error('A server needs at least one channel.');
+  await pool.execute('DELETE FROM conversations WHERE id = ?', [channelId]);
+  return null;
+}
+
+export async function createCategory(userId, serverId, name) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to create categories.');
+  const cleanName = String(name || '').trim();
+  if (!cleanName || cleanName.length > 100) throw new Error('Invalid category name.');
+  const [posRows] = await pool.execute(
+    'SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM server_categories WHERE server_id = ?',
+    [serverId],
+  );
+  const id = newId();
+  await pool.execute(
+    'INSERT INTO server_categories (id, server_id, name, position) VALUES (?, ?, ?, ?)',
+    [id, serverId, cleanName, Number(posRows[0].next_pos)],
+  );
+  return id;
+}
+
+export async function updateCategory(userId, categoryId, fields) {
+  const [catRows] = await pool.execute('SELECT server_id FROM server_categories WHERE id = ?', [categoryId]);
+  if (!catRows.length) throw new Error('Category not found.');
+  const bits = await computeServerPermissions(userId, catRows[0].server_id);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to edit categories.');
+  const sets = [];
+  const args = [];
+  if (fields.name !== undefined) {
+    const name = String(fields.name || '').trim();
+    if (!name || name.length > 100) throw new Error('Invalid category name.');
+    sets.push('name = ?'); args.push(name);
+  }
+  if (fields.position !== undefined) { sets.push('position = ?'); args.push(Number(fields.position) || 0); }
+  if (!sets.length) return null;
+  args.push(categoryId);
+  await pool.execute(`UPDATE server_categories SET ${sets.join(', ')} WHERE id = ?`, args);
+  return null;
+}
+
+export async function deleteCategory(userId, categoryId) {
+  const [catRows] = await pool.execute('SELECT server_id FROM server_categories WHERE id = ?', [categoryId]);
+  if (!catRows.length) throw new Error('Category not found.');
+  const bits = await computeServerPermissions(userId, catRows[0].server_id);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to delete categories.');
+  // Channels fall back to uncategorized rather than being deleted.
+  await pool.execute('UPDATE conversations SET category_id = NULL WHERE category_id = ?', [categoryId]);
+  await pool.execute('DELETE FROM server_categories WHERE id = ?', [categoryId]);
+  return null;
+}
+
+// --- Invites & membership ----------------------------------------------------
+
+export async function createInvite(userId, serverId, channelId = null, options = {}) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.CREATE_INSTANT_INVITE)) throw new Error('You need Create Invite to make invites.');
+  if (channelId) {
+    const [ch] = await pool.execute("SELECT 1 FROM conversations WHERE id = ? AND server_id = ? AND kind = 'channel'", [channelId, serverId]);
+    if (!ch.length) throw new Error('Channel not found in this server.');
+  }
+  let code = inviteCode();
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const [existing] = await pool.execute('SELECT 1 FROM server_invites WHERE code = ? LIMIT 1', [code]);
+    if (!existing.length) break;
+    code = inviteCode();
+  }
+  const id = newId();
+  const maxUses = options.max_uses != null ? Math.max(1, Math.min(1000, Number(options.max_uses))) : null;
+  const expiresAt = options.expires_in_hours != null
+    ? new Date(Date.now() + Math.max(1, Math.min(8760, Number(options.expires_in_hours))) * 3600_000)
+    : null;
+  await pool.execute(
+    `INSERT INTO server_invites (id, server_id, channel_id, code, max_uses, expires_at, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [id, serverId, channelId, code, maxUses, expiresAt, userId],
+  );
+  return { id, code, channel_id: channelId, max_uses: maxUses, expires_at: expiresAt };
+}
+
+export async function listInvites(userId, serverId) {
+  await requireMembership(userId, serverId);
+  const [rows] = await readPool().execute(
+    `SELECT i.id, i.code, i.channel_id, i.uses, i.max_uses, i.expires_at, i.created_at, c.name AS channel_name
+     FROM server_invites i LEFT JOIN conversations c ON c.id = i.channel_id
+     WHERE i.server_id = ? ORDER BY i.created_at DESC`,
+    [serverId],
+  );
+  return rows;
+}
+
+export async function revokeInvite(userId, inviteId) {
+  const [rows] = await pool.execute('SELECT server_id, created_by FROM server_invites WHERE id = ?', [inviteId]);
+  if (!rows.length) throw new Error('Invite not found.');
+  const { server_id: serverId, created_by: createdBy } = rows[0];
+  const isOwner = await isServerOwner(userId, serverId);
+  if (!isOwner && createdBy !== userId) throw new Error('You cannot revoke this invite.');
+  await pool.execute('DELETE FROM server_invites WHERE id = ?', [inviteId]);
+  return null;
+}
+
+export async function joinServerByCode(userId, code, channelId = null) {
+  const clean = String(code || '').trim();
+  if (!clean) throw new Error('Invite code is required.');
+  const [invites] = await pool.execute('SELECT * FROM server_invites WHERE code = ?', [clean]);
+  const invite = invites[0];
+  if (!invite) throw new Error('Invite not found or expired.');
+  if (invite.max_uses != null && invite.uses >= invite.max_uses) throw new Error('This invite has reached its use limit.');
+  if (invite.expires_at && new Date(invite.expires_at) < new Date()) throw new Error('This invite has expired.');
+
+  const serverId = invite.server_id;
+  const [existing] = await pool.execute(
+    'SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
+    [serverId, userId],
+  );
+  if (existing.length) return { server_id: serverId, already_member: true };
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute(
+      'INSERT INTO server_members (id, server_id, user_id) VALUES (?, ?, ?)',
+      [newId(), serverId, userId],
+    );
+    await connection.execute('UPDATE server_invites SET uses = uses + 1 WHERE id = ?', [invite.id]);
+    await addMemberToAllChannels(serverId, userId, connection);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+  const targetChannel = channelId || invite.channel_id;
+  return { server_id: serverId, channel_id: targetChannel, already_member: false };
+}
+
+export async function leaveServer(userId, serverId) {
+  const isOwner = await isServerOwner(userId, serverId);
+  if (isOwner) {
+    const [countRows] = await pool.execute('SELECT COUNT(*) AS n FROM server_members WHERE server_id = ?', [serverId]);
+    if (Number(countRows[0].n) > 1) throw new Error('Transfer ownership before leaving the server.');
+    await pool.execute('DELETE FROM servers WHERE id = ?', [serverId]);
+    return null;
+  }
+  await requireMembership(userId, serverId);
+  await removeMemberFromAllChannels(serverId, userId);
+  await pool.execute('DELETE FROM server_member_roles WHERE server_id = ? AND user_id = ?', [serverId, userId]);
+  await pool.execute('DELETE FROM server_members WHERE server_id = ? AND user_id = ?', [serverId, userId]);
+  return null;
+}
+
+// --- Roles & members ---------------------------------------------------------
+
+export async function createRole(userId, serverId, name, options = {}) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to create roles.');
+  const cleanName = String(name || '').trim();
+  if (!cleanName || cleanName.length > 100) throw new Error('Invalid role name.');
+  const [posRows] = await pool.execute(
+    'SELECT COALESCE(MAX(position), 0) + 1 AS next_pos FROM server_roles WHERE server_id = ? AND is_everyone = FALSE',
+    [serverId],
+  );
+  const id = newId();
+  await pool.execute(
+    `INSERT INTO server_roles (id, server_id, name, color, permissions, position, hoist, mentionable)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, serverId, cleanName, options.color || null, String(options.permissions || 0), Number(posRows[0].next_pos),
+     boolParam(!!options.hoist), boolParam(!!options.mentionable)],
+  );
+  return id;
+}
+
+export async function updateRole(userId, roleId, fields) {
+  const [roleRows] = await pool.execute('SELECT server_id FROM server_roles WHERE id = ?', [roleId]);
+  if (!roleRows.length) throw new Error('Role not found.');
+  const bits = await computeServerPermissions(userId, roleRows[0].server_id);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to edit roles.');
+  const sets = [];
+  const args = [];
+  if (fields.name !== undefined) {
+    const name = String(fields.name || '').trim();
+    if (!name || name.length > 100) throw new Error('Invalid role name.');
+    sets.push('name = ?'); args.push(name);
+  }
+  if (fields.color !== undefined) { sets.push('color = ?'); args.push(fields.color || null); }
+  if (fields.permissions !== undefined) { sets.push('permissions = ?'); args.push(String(BigInt(fields.permissions || 0))); }
+  if (fields.hoist !== undefined) { sets.push('hoist = ?'); args.push(boolParam(!!fields.hoist)); }
+  if (fields.mentionable !== undefined) { sets.push('mentionable = ?'); args.push(boolParam(!!fields.mentionable)); }
+  if (fields.position !== undefined) { sets.push('position = ?'); args.push(Number(fields.position) || 0); }
+  if (!sets.length) return null;
+  args.push(roleId);
+  await pool.execute(`UPDATE server_roles SET ${sets.join(', ')} WHERE id = ?`, args);
+  return null;
+}
+
+export async function deleteRole(userId, roleId) {
+  const [roleRows] = await pool.execute('SELECT server_id, is_everyone FROM server_roles WHERE id = ?', [roleId]);
+  if (!roleRows.length) throw new Error('Role not found.');
+  if (roleRows[0].is_everyone) throw new Error('The @everyone role cannot be deleted.');
+  const bits = await computeServerPermissions(userId, roleRows[0].server_id);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to delete roles.');
+  await pool.execute('DELETE FROM server_roles WHERE id = ?', [roleId]);
+  return null;
+}
+
+export async function setMemberRoles(userId, serverId, targetUserId, roleIds) {
+  await requireMembership(userId, serverId);
+  const actorBits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(actorBits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to change roles.');
+  if (!(await isServerOwner(userId, serverId)) && targetUserId !== userId) {
+    // Non-owners cannot modify the owner's roles.
+    if (await isServerOwner(targetUserId, serverId)) throw new Error('Cannot change the owner\'s roles.');
+  }
+  const ids = [...new Set(roleIds || [])];
+  if (ids.length) {
+    const [valid] = await pool.execute(
+      `SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = FALSE AND id IN (${ids.map(() => '?').join(',')})`,
+      [serverId, ...ids],
+    );
+    if (valid.length !== ids.length) throw new Error('One or more roles are invalid for this server.');
+  }
+  await pool.execute('DELETE FROM server_member_roles WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+  for (const roleId of ids) {
+    await pool.execute(
+      'INSERT INTO server_member_roles (id, server_id, user_id, role_id) VALUES (?, ?, ?, ?)',
+      [newId(), serverId, targetUserId, roleId],
+    );
+  }
+  return null;
+}
+
+export async function kickMember(userId, serverId, targetUserId) {
+  if (await isServerOwner(targetUserId, serverId)) throw new Error('Cannot kick the server owner.');
+  const actorBits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(actorBits, PERMISSIONS.KICK_MEMBERS) && !(await isServerOwner(userId, serverId))) {
+    throw new Error('You need Kick Members to remove members.');
+  }
+  await requireMembership(targetUserId, serverId);
+  await removeMemberFromAllChannels(serverId, targetUserId);
+  await pool.execute('DELETE FROM server_member_roles WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+  await pool.execute('DELETE FROM server_members WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+  return null;
+}
+
+export async function setMemberNickname(userId, serverId, targetUserId, nickname) {
+  const bits = await computeServerPermissions(userId, serverId);
+  const canManage = hasPerm(bits, PERMISSIONS.MANAGE_NICKNAMES);
+  if (targetUserId !== userId && !canManage) throw new Error('You cannot change this nickname.');
+  await requireMembership(userId, serverId);
+  if (targetUserId !== userId) await requireMembership(targetUserId, serverId);
+  const clean = nickname == null ? null : String(nickname).trim().slice(0, 80) || null;
+  await pool.execute(
+    'UPDATE server_members SET nickname = ? WHERE server_id = ? AND user_id = ?',
+    [clean, serverId, targetUserId],
+  );
+  return null;
+}
+
+export async function transferOwnership(userId, serverId, targetUserId) {
+  if (!(await isServerOwner(userId, serverId))) throw new Error('Only the owner can transfer ownership.');
+  await requireMembership(targetUserId, serverId);
+  await pool.execute('UPDATE servers SET owner_id = ? WHERE id = ?', [targetUserId, serverId]);
+  return null;
+}
+
+// --- Channel overwrites -------------------------------------------------------
+
+export async function setChannelOverwrite(userId, channelId, target, allow, deny) {
+  const [convRows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
+  const serverId = convRows[0]?.server_id;
+  if (!serverId) throw new Error('Channel not found.');
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to edit permissions.');
+
+  const isRole = !!target.role_id;
+  const targetId = isRole ? target.role_id : target.member_id;
+  if (isRole) {
+    const [role] = await pool.execute('SELECT 1 FROM server_roles WHERE id = ? AND server_id = ? AND is_everyone = FALSE', [targetId, serverId]);
+    if (!role.length) throw new Error('Role not found.');
+  } else {
+    await requireMembership(targetId, serverId);
+  }
+
+  const allowBits = BigInt(allow || 0);
+  const denyBits = BigInt(deny || 0);
+  if (allowBits & denyBits) throw new Error('A permission cannot be both allowed and denied.');
+
+  const [existing] = await pool.execute(
+    'SELECT id FROM channel_overwrites WHERE conversation_id = ? AND ' + (isRole ? 'role_id = ?' : 'member_id = ?'),
+    isRole ? [channelId, targetId] : [channelId, targetId],
+  );
+  if (existing.length) {
+    await pool.execute('UPDATE channel_overwrites SET allow = ?, deny = ? WHERE id = ?', [String(allowBits), String(denyBits), existing[0].id]);
+  } else {
+    await pool.execute(
+      'INSERT INTO channel_overwrites (id, conversation_id, role_id, member_id, allow, deny) VALUES (?, ?, ?, ?, ?, ?)',
+      [newId(), channelId, isRole ? targetId : null, isRole ? null : targetId, String(allowBits), String(denyBits)],
+    );
+  }
+
+  // Re-sync conversation_members for this channel so the data-API policies
+  // reflect the new visibility immediately.
+  await resyncChannelMembers(channelId, serverId);
+  return null;
+}
+
+export async function deleteChannelOverwrite(userId, overwriteId) {
+  const [rows] = await pool.execute(
+    `SELECT o.conversation_id, c.server_id FROM channel_overwrites o
+     JOIN conversations c ON c.id = o.conversation_id WHERE o.id = ?`,
+    [overwriteId],
+  );
+  if (!rows.length) throw new Error('Overwrite not found.');
+  const bits = await computeServerPermissions(userId, rows[0].server_id);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to edit permissions.');
+  await pool.execute('DELETE FROM channel_overwrites WHERE id = ?', [overwriteId]);
+  await resyncChannelMembers(rows[0].conversation_id, rows[0].server_id);
+  return null;
+}
+
+async function resyncChannelMembers(channelId, serverId, connection = pool) {
+  const [members] = await connection.execute('SELECT user_id FROM server_members WHERE server_id = ?', [serverId]);
+  const allowed = new Set();
+  for (const m of members) {
+    const bits = await computeChannelPermissions(m.user_id, channelId, connection);
+    if (hasPerm(bits, PERMISSIONS.VIEW_CHANNEL)) allowed.add(m.user_id);
+  }
+  const [existing] = await connection.execute('SELECT user_id FROM conversation_members WHERE conversation_id = ?', [channelId]);
+  for (const row of existing) {
+    if (!allowed.has(row.user_id)) {
+      await connection.execute('DELETE FROM conversation_members WHERE conversation_id = ? AND user_id = ?', [channelId, row.user_id]);
+    }
+  }
+  for (const userId of allowed) await addChannelMember(channelId, userId, 'member', connection);
+}

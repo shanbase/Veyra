@@ -335,7 +335,7 @@ export function createApp() {
       const name = req.body?.name;
       const args = req.body?.args || {};
       const data = await callRpc(req.user.id, name, args);
-      const changes = changesFromRpc(name, args, data);
+      const changes = changesFromRpc(name, { ...args, _user_id: req.user.id }, data);
       if (changes.length) {
         await Promise.all([...new Set(changes.map((change) => change.table))].map(invalidateReadCache));
         await publishMariaDbChanges(changes, req.user.id);

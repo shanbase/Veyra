@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/api-realtime";
-import { apiFetch } from "@/lib/api/nativeSession";
+import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
 import { usePresence } from "@/hooks/usePresence";
@@ -69,70 +69,6 @@ import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
 
 
 const EXPIRED_ATTACHMENT_IMG = "/expired-attachment.png";
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// The bucket API sits behind a flaky edge — a single transient reset/502
-// shouldn't fail the whole send. Both steps are idempotent (prep creates no
-// state, PUT overwrites the same key), so retrying is safe.
-async function withUploadRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      return await fn();
-    } catch (error) {
-      lastError = error;
-      // (error as any).noRetry marks permanent failures (4xx) — don't waste
-      // attempts on those; only transient network/5xx errors get retried.
-      if ((error as { noRetry?: boolean })?.noRetry) break;
-      if (attempt < attempts - 1) await sleep(400 * (attempt + 1));
-    }
-  }
-  throw lastError;
-}
-
-async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voice", path: string, file: Blob) {
-  // MediaRecorder blobs carry parameters like "audio/webm;codecs=opus" — the
-  // API validates content types against a strict type/subtype pattern, so
-  // strip parameters before sending (and use the same value for the PUT).
-  const contentType = (file.type || "application/octet-stream").split(";")[0].trim() || "application/octet-stream";
-  const signed = await withUploadRetry(async () => {
-    const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType, size: file.size }) });
-    const body = await response.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
-    if (!response.ok || !body.publicUrl) {
-      console.error("Chat upload prep failed:", { status: response.status, body });
-      const err = new Error(body.error || `Upload prep failed (${response.status})`) as Error & { noRetry?: boolean };
-      if (response.status < 500 && response.status !== 429) err.noRetry = true;
-      throw err;
-    }
-    return body;
-  });
-  if (signed.mode === "bucket") {
-    // Self-hosted bucket API: plain presigned PUT — no SDK needed.
-    if (!signed.uploadUrl) throw new Error("Could not prepare the media upload.");
-    await withUploadRetry(async () => {
-      const put = await fetch(signed.uploadUrl!, {
-        method: "PUT",
-        body: file,
-        headers: { "Content-Type": contentType },
-      });
-      if (!put.ok) {
-        const errorText = await put.text().catch(() => "");
-        console.error("Bucket upload failed:", { status: put.status, errorText });
-        const err = new Error(`Upload failed (${put.status})`) as Error & { noRetry?: boolean };
-        if (put.status < 500 && put.status !== 429) err.noRetry = true;
-        throw err;
-      }
-    });
-    return signed.publicUrl;
-  }
-  if (!signed.path || !signed.token) throw new Error("Could not prepare the media upload.");
-  const { error } = await supabase.storage.from(bucket).uploadToSignedUrl(signed.path, signed.token, file, { contentType, cacheControl: "31536000, immutable" });
-  if (error) {
-    console.error("Supabase upload failed:", error);
-    throw error;
-  }
-  return signed.publicUrl;
-}
 
 // Preloads remote media into the browser cache so swapping a message's
 // image_url from local blob: previews to signed https URLs renders instantly
@@ -271,6 +207,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const [groupInfo, setGroupInfo] = useState<{ name: string | null; my_role: "owner" | "admin" | "member" | null }>({ name: null, my_role: null });
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
+  // Server channel state — set when the conversation row is a server channel.
+  const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
   const showReceipts = isDM && !isGroupConv;
   const supportsPinning = isDM || isAnnouncements;
   const canPost = isAnnouncements ? (isAdmin || isSuperAdmin) : true;
@@ -1184,18 +1122,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     // header / mention candidates / read-receipt behavior.
     const { data: conv } = await supabase
       .from("conversations")
-      .select("id, is_group, name")
+      .select("id, is_group, name, kind, server_id, topic")
       .eq("id", conversationId)
       .maybeSingle();
 
-    const isGroup = !!conv?.is_group;
+    const isChannel = conv?.kind === "channel" || !!conv?.server_id;
+    const isGroup = !!conv?.is_group || isChannel;
 
     if (isGroup) {
       const { data: rows } = await supabase
         .from("conversation_members")
         .select("user_id, role, joined_at")
         .eq("conversation_id", conversationId)
-        .order("joined_at", { ascending: true });
+        .order("joined_at", { ascending: true })
+        .limit(500);
 
       const ids = (rows ?? []).map((r: any) => r.user_id);
       const { data: profiles } = ids.length > 0
@@ -1215,11 +1155,18 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       setIsGroupConv(true);
       setGroupMembers(orderedMembers);
       setGroupInfo({ name: conv?.name ?? null, my_role: myRole as any });
+      setChannelInfo(
+        isChannel
+          ? { name: conv?.name ?? "channel", topic: conv?.topic ?? null }
+          : null,
+      );
       setOtherUser(null);
-      // Mention candidates: every other group member
+      // Mention candidates: every other group member (channels cap at 100 —
+      // server channels can have far more members than a group chat).
       setDmMembers(
         orderedMembers
           .filter((p) => p.id !== user.id)
+          .slice(0, isChannel ? 100 : undefined)
           .map((p) => ({
             id: p.id,
             username: p.username,
@@ -1234,6 +1181,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     setIsGroupConv(false);
     setGroupMembers([]);
     setGroupInfo({ name: null, my_role: null });
+    setChannelInfo(null);
 
     const { data: members } = await supabase
       .from("conversation_members")
@@ -2041,6 +1989,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         otherUser={otherUser}
         groupMembers={groupMembers}
         groupInfo={groupInfo}
+        isServerChannel={!!channelInfo}
+        channelTopic={channelInfo?.topic ?? null}
         typingUsers={typingUsers}
         isOtherUserTyping={isOtherUserTyping}
         messages={messages}

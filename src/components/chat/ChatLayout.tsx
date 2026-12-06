@@ -1,19 +1,22 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { FriendsList } from "@/components/chat/FriendsList";
+import { ServerRail } from "@/components/chat/ServerRail";
+import { ServerSidebar } from "@/components/chat/ServerSidebar";
 import { ChatView } from "@/components/chat/ChatView";
 import { registerNativePush } from "@/lib/api/pushNotifications";
 import { BootScreen } from "@/components/BootScreen";
 import UsernameSetupGate from "@/components/UsernameSetupGate";
 
-type ActivePane = "global" | "announcements" | "dm" | "list";
+type ActivePane = "global" | "announcements" | "dm" | "server" | "list";
 
 export default function ChatLayout() {
   const { user, loading } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
 
@@ -34,11 +37,17 @@ export default function ChatLayout() {
 
   const path = location.pathname;
   const conversationId = searchParams.get("c");
+  const serverId = params.serverId || null;
+  const channelId = searchParams.get("ch");
 
   const active: ActivePane = path.startsWith("/global-chat")
     ? "global"
     : path.startsWith("/announcements")
     ? "announcements"
+    : serverId
+    ? channelId
+      ? "server"
+      : "list"
     : conversationId
     ? "dm"
     : "list";
@@ -78,7 +87,17 @@ export default function ChatLayout() {
     }
   };
 
+  const handleSelectChannel = (id: string) => {
+    if (!serverId) return;
+    if (searchParams.get("ch") === id) return;
+    setSearchParams({ ch: id }, { replace: true });
+  };
+
   const handleBack = () => {
+    if (serverId) {
+      setSearchParams({}, { replace: true });
+      return;
+    }
     if (path === "/chat") {
       setSearchParams({}, { replace: true });
     } else {
@@ -119,7 +138,31 @@ export default function ChatLayout() {
           />
         </div>
       )}
+      {serverId && channelId && (
+        <div className={`h-full ${active === "server" ? "block" : "hidden"}`}>
+          <ChatView
+            key={channelId}
+            conversationId={channelId}
+            isActive={active === "server"}
+            isMobile={isMobile}
+            onBack={isMobile ? handleBack : undefined}
+          />
+        </div>
+      )}
     </>
+  );
+
+  const sidebar = serverId ? (
+    <ServerSidebar
+      serverId={serverId}
+      selectedChannelId={channelId}
+      onSelectChannel={handleSelectChannel}
+    />
+  ) : (
+    <FriendsList
+      onSelectConversation={handleSelectConversation}
+      selectedConversationId={active === "dm" ? activeConversationId : null}
+    />
   );
 
   return (
@@ -128,30 +171,36 @@ export default function ChatLayout() {
           (/chat, /global-chat, /announcements) is covered, not just "/". */}
       <UsernameSetupGate />
       {isMobile ? (
-        <div className="h-[100dvh]">
-          <div className={active === "list" ? "h-full" : "hidden"}>
-            <FriendsList
-              onSelectConversation={handleSelectConversation}
-              selectedConversationId={active === "dm" ? activeConversationId : null}
-            />
-          </div>
-          <div className={active !== "list" ? "h-full" : "hidden"}>
-            {channelPanes}
-          </div>
+        <div className="h-[100dvh] flex flex-col">
+          {active === "list" && serverId ? (
+            // Server channel list: slim rail + channel sidebar
+            <div className="flex-1 min-h-0 flex">
+              <div className="w-14 flex-shrink-0 border-r border-sidebar-border overflow-y-auto">
+                <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
+              </div>
+              <div className="flex-1 min-w-0">
+                <ServerSidebar serverId={serverId} selectedChannelId={channelId} onSelectChannel={handleSelectChannel} />
+              </div>
+            </div>
+          ) : active === "list" ? (
+            sidebar
+          ) : (
+            <div className="flex-1 min-h-0">{channelPanes}</div>
+          )}
         </div>
       ) : (
         <div className="flex h-[100dvh] gap-3 p-3 bg-background">
-          <div className="w-80 flex-shrink-0 float-panel overflow-hidden">
-            <FriendsList
-              onSelectConversation={handleSelectConversation}
-              selectedConversationId={active === "dm" ? activeConversationId : null}
-            />
+          <div className="w-[72px] flex-shrink-0 float-panel overflow-hidden">
+            <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
+          </div>
+          <div className="w-60 flex-shrink-0 float-panel overflow-hidden">
+            {sidebar}
           </div>
           <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
             {active === "list" && (
               <div className="flex h-full items-center justify-center">
                 <p className="text-lg text-muted-foreground">
-                  Select a conversation to start chatting
+                  {serverId ? "Pick a channel to start chatting" : "Select a conversation to start chatting"}
                 </p>
               </div>
             )}

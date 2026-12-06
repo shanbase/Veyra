@@ -5,6 +5,15 @@ import { getOrCreateFriendCode, rotateFriendCode, setFriendCodeAutoAccept, revok
 import { createPoll, finalizePoll } from './rpc/polls.mjs';
 import { markMessage, markConversationRead, markConversationDelivered, markGlobalMentionsRead } from './rpc/receipts.mjs';
 import { getUserRoleForAdmin, getAdminAnalyticsCounts, getAdminDailyStats, getAdminTopUsers, adminSetProfileBadges } from './rpc/admin.mjs';
+import {
+  createServer, listMyServers, getServer, updateServer, deleteServer,
+  listServerChannels, createChannel, updateChannel, deleteChannel,
+  createCategory, updateCategory, deleteCategory,
+  createInvite, listInvites, revokeInvite, joinServerByCode, leaveServer,
+  createRole, updateRole, deleteRole, setMemberRoles, kickMember,
+  setMemberNickname, transferOwnership as transferServerOwnership,
+  setChannelOverwrite, deleteChannelOverwrite,
+} from './rpc/servers.mjs';
 
 export { ensureDirectMessage };
 
@@ -38,6 +47,33 @@ export async function callRpc(userId, name, args = {}) {
     case 'revoke_friend_code': return revokeFriendCode(userId);
     case 'redeem_friend_code': return redeemFriendCode(userId, args._code);
     case 'admin_set_profile_badges': return adminSetProfileBadges(userId, args._target_user_id, args._badges);
+    // --- Servers ---
+    case 'create_server': return createServer(userId, args._name, args._icon_url || null);
+    case 'list_my_servers': return listMyServers(userId);
+    case 'get_server': return getServer(userId, args._server_id);
+    case 'update_server': return updateServer(userId, args._server_id, args._fields || {});
+    case 'delete_server': return deleteServer(userId, args._server_id);
+    case 'list_server_channels': return listServerChannels(userId, args._server_id);
+    case 'create_channel': return createChannel(userId, args._server_id, args._name, args._options || {});
+    case 'update_channel': return updateChannel(userId, args._channel_id, args._fields || {});
+    case 'delete_channel': return deleteChannel(userId, args._channel_id);
+    case 'create_category': return createCategory(userId, args._server_id, args._name);
+    case 'update_category': return updateCategory(userId, args._category_id, args._fields || {});
+    case 'delete_category': return deleteCategory(userId, args._category_id);
+    case 'create_server_invite': return createInvite(userId, args._server_id, args._channel_id || null, args._options || {});
+    case 'list_server_invites': return listInvites(userId, args._server_id);
+    case 'revoke_server_invite': return revokeInvite(userId, args._invite_id);
+    case 'join_server_by_code': return joinServerByCode(userId, args._code, args._channel_id || null);
+    case 'leave_server': return leaveServer(userId, args._server_id);
+    case 'create_server_role': return createRole(userId, args._server_id, args._name, args._options || {});
+    case 'update_server_role': return updateRole(userId, args._role_id, args._fields || {});
+    case 'delete_server_role': return deleteRole(userId, args._role_id);
+    case 'set_server_member_roles': return setMemberRoles(userId, args._server_id, args._user_id, args._role_ids || []);
+    case 'kick_server_member': return kickMember(userId, args._server_id, args._user_id);
+    case 'set_server_member_nickname': return setMemberNickname(userId, args._server_id, args._user_id, args._nickname ?? null);
+    case 'transfer_server_ownership': return transferServerOwnership(userId, args._server_id, args._user_id);
+    case 'set_channel_overwrite': return setChannelOverwrite(userId, args._channel_id, args._target || {}, args._allow || 0, args._deny || 0);
+    case 'delete_channel_overwrite': return deleteChannelOverwrite(userId, args._overwrite_id);
     case 'get_user_sessions':
     case 'revoke_user_session':
       throw new Error('Session management is not available through the data RPC API.');

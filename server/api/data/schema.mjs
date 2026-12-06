@@ -8,6 +8,8 @@ export const TABLES = new Set([
   'notification_preferences', 'pinned_conversations',
   'poll_options', 'poll_votes', 'polls', 'profiles', 'user_roles',
   'profile_links', 'profile_friend_codes',
+  'servers', 'server_members', 'server_roles', 'server_member_roles',
+  'server_categories', 'server_invites', 'channel_overwrites',
 ]);
 
 const columnCache = new Map();

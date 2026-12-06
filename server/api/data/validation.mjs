@@ -1,5 +1,6 @@
 import { pool } from '../../core/db.mjs';
 import { isAdmin, isSuperAdmin } from './policies.mjs';
+import { computeChannelPermissions, hasPerm, PERMISSIONS } from '../rpc/permissions.mjs';
 
 export const MESSAGE_TABLES = new Set(['messages', 'global_messages', 'announcement_messages']);
 
@@ -235,13 +236,21 @@ export async function canInsert(table, row, userId, access) {
   if (table === 'messages') {
     if (row.sender_id !== userId) return false;
     const [members] = await pool.execute(
-      'SELECT c.is_group FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id WHERE cm.conversation_id = ? AND cm.user_id = ? LIMIT 1',
+      'SELECT c.is_group, c.server_id FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id WHERE cm.conversation_id = ? AND cm.user_id = ? LIMIT 1',
       [row.conversation_id, userId],
     );
     if (!members.length) return false;
+    // Server channels enforce the Discord-style permission bitfield — a
+    // channel overwrite denying SEND_MESSAGES must actually block posting.
+    if (members[0].server_id) {
+      const bits = await computeChannelPermissions(userId, row.conversation_id);
+      if (!hasPerm(bits, PERMISSIONS.SEND_MESSAGES)) return false;
+    }
     // 1:1 DMs enforce blocks in both directions — being in a shared
-    // conversation must not let a blocked user keep messaging.
-    if (!members[0].is_group) {
+    // conversation must not let a blocked user keep messaging. Groups and
+    // server channels are exempt: blocking is a DM relationship, and a
+    // channel has too many members for pairwise checks anyway.
+    if (!members[0].is_group && !members[0].server_id) {
       const [others] = await pool.execute('SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ?', [row.conversation_id, userId]);
       for (const other of others) {
         const [blocked] = await pool.execute('SELECT 1 FROM blocked_users WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?) LIMIT 1', [userId, other.user_id, other.user_id, userId]);
@@ -280,15 +289,24 @@ export async function canInsert(table, row, userId, access) {
   }
   if (table === 'conversation_members') {
     if (row.role && row.role !== 'member') return false;
+    // Server channel membership is managed exclusively by the server RPCs.
+    const [targetConv] = await pool.execute('SELECT server_id, created_by FROM conversations WHERE id = ? LIMIT 1', [row.conversation_id]);
+    if (targetConv[0]?.server_id) return false;
     if (admin) return true;
     if (row.user_id === userId) {
-      const [created] = await pool.execute('SELECT 1 FROM conversations WHERE id = ? AND created_by = ? LIMIT 1', [row.conversation_id, userId]);
-      if (created.length) return true;
+      if (targetConv[0]?.created_by === userId) return true;
     }
     const [member] = await pool.execute("SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? AND role IN ('owner','admin') LIMIT 1", [row.conversation_id, userId]);
     return member.length > 0;
   }
-  if (table === 'conversations') return row.created_by === userId;
+  if (table === 'conversations') {
+    // Server channels/categories are created only through the server RPCs —
+    // a generic insert must not mint kind='channel' rows without membership
+    // sync or permission checks.
+    if (row.server_id) return false;
+    if (row.kind && !['dm', 'group'].includes(row.kind)) return false;
+    return row.created_by === userId;
+  }
   if (table === 'profile_links') {
     if (row.user_id !== userId || !isValidProfileLink(row)) return false;
     const [countRows] = await pool.execute('SELECT COUNT(*) AS total FROM profile_links WHERE user_id = ?', [userId]);

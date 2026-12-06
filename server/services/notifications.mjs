@@ -162,6 +162,13 @@ function mentionsUser(content, username) {
 export async function notifyNewMessage(table, row) {
   const channel = table === 'messages' ? 'dm' : table === 'global_messages' ? 'global' : table === 'announcement_messages' ? 'announcement' : null;
   if (!channel || !row?.sender_id) return;
+  // Server channels share the `messages` table with DMs. A channel message
+  // must never fan out a push to every member — only direct @mentions notify.
+  let isChannelConv = false;
+  if (channel === 'dm' && row.conversation_id) {
+    const [kindRows] = await pool.execute("SELECT kind FROM conversations WHERE id = ? LIMIT 1", [row.conversation_id]);
+    isChannelConv = kindRows[0]?.kind === 'channel';
+  }
   const content = typeof row.content === 'string' ? row.content : '';
   const [senderRows] = await pool.execute('SELECT username, display_name FROM profiles WHERE id = ? LIMIT 1', [row.sender_id]);
   const sender = senderRows[0]?.display_name || senderRows[0]?.username || 'Someone';
@@ -217,7 +224,9 @@ export async function notifyNewMessage(table, row) {
     if (mode === 'off') continue;
     // A direct @mention (or @everyone) overrides the channel's default mode so
     // people actually see they were called out.
-    const mentioned = channel !== 'dm' && (mentionAll || mentionsUser(content, usernameById.get(userId)));
+    const mentioned = (channel !== 'dm' || isChannelConv) && (mentionAll || mentionsUser(content, usernameById.get(userId)));
+    // Channel chatter never notifies unless you were @mentioned.
+    if (isChannelConv && !mentioned) continue;
     // do_not_disturb suppresses push/ntfy delivery but the user still shows as
     // online; direct @mentions break through since they are explicit calls.
     if (statusModeById.get(userId) === 'do_not_disturb' && !mentioned) continue;
