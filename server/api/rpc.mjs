@@ -14,6 +14,7 @@ import {
   setMemberNickname, transferOwnership as transferServerOwnership,
   setChannelOverwrite, deleteChannelOverwrite, createThread, listChannelOverwrites,
   listServerEmojis, createServerEmoji, deleteServerEmoji, listServerAuditLog,
+  listServerStickers, createServerSticker, deleteServerSticker, listMyExpressions,
 } from './rpc/servers.mjs';
 
 export { ensureDirectMessage };
@@ -80,6 +81,10 @@ export async function callRpc(userId, name, args = {}) {
     case 'list_server_emojis': return listServerEmojis(userId, args._server_id);
     case 'create_server_emoji': return createServerEmoji(userId, args._server_id, args._name, args._url);
     case 'delete_server_emoji': return deleteServerEmoji(userId, args._emoji_id);
+    case 'list_server_stickers': return listServerStickers(userId, args._server_id);
+    case 'create_server_sticker': return createServerSticker(userId, args._server_id, args._name, args._url);
+    case 'delete_server_sticker': return deleteServerSticker(userId, args._sticker_id);
+    case 'list_my_expressions': return listMyExpressions(userId);
     case 'list_server_audit_log': return listServerAuditLog(userId, args._server_id, args._limit);
     case 'get_user_sessions':
     case 'revoke_user_session':

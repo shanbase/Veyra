@@ -81,6 +81,30 @@ export function decodeMusic(item: string): MusicMeta | null {
   }
 }
 
+export interface StickerMeta {
+  url: string;
+  name: string;
+  server_id: string;
+}
+
+// Stickers are server expressions sent as attachments: the canonical object
+// URL rides in a `sticker:` ref so anyone with server access can re-validate
+// membership server-side, and the client signs it like other chat media.
+export function encodeSticker(meta: StickerMeta): string {
+  return `sticker:${b64urlEncode(JSON.stringify(meta))}`;
+}
+
+export function decodeSticker(item: string): StickerMeta | null {
+  if (!item.startsWith("sticker:")) return null;
+  try {
+    const meta = JSON.parse(b64urlDecode(item.slice(8))) as StickerMeta;
+    if (!meta || typeof meta.url !== "string" || typeof meta.name !== "string" || typeof meta.server_id !== "string") return null;
+    return sanitizeMetaUrl(meta);
+  } catch {
+    return null;
+  }
+}
+
 function parseStorageUrl(url: string): { bucket: string; path: string } | null {
   try {
     const u = new URL(url);
@@ -187,6 +211,9 @@ export function collectMediaUrls(serialized: string | null | undefined): string[
     } else if (item.startsWith("file:")) {
       const meta = decodeFile(item);
       if (meta) urls.push(meta.url);
+    } else if (item.startsWith("sticker:")) {
+      const meta = decodeSticker(item);
+      if (meta) urls.push(meta.url);
     } else if (!item.startsWith("expired:")) {
       urls.push(item);
     }
@@ -258,6 +285,11 @@ export async function signMessageMedia(
         const meta = decodeFile(item);
         if (!meta) return item;
         return encodeFile({ ...meta, url: await signChatUrl(meta.url) });
+      }
+      if (item.startsWith("sticker:")) {
+        const meta = decodeSticker(item);
+        if (!meta) return item;
+        return encodeSticker({ ...meta, url: await signChatUrl(meta.url) });
       }
       if (item.startsWith("expired:")) {
         return item;

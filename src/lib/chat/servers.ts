@@ -264,6 +264,7 @@ export async function deleteChannelOverwrite(overwriteId: string) {
 
 export interface ServerEmoji {
   id: string;
+  server_id?: string;
   name: string;
   url: string;
   created_by: string | null;
@@ -285,6 +286,39 @@ export async function createServerEmoji(serverId: string, name: string, url: str
 export async function deleteServerEmoji(emojiId: string) {
   const { error } = await rpc("delete_server_emoji", { _emoji_id: emojiId });
   if (error) throw error;
+}
+
+export interface ServerSticker {
+  id: string;
+  server_id: string;
+  name: string;
+  url: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export async function listServerStickers(serverId: string): Promise<ServerSticker[]> {
+  const { data, error } = await rpc("list_server_stickers", { _server_id: serverId });
+  if (error) throw error;
+  return (data as ServerSticker[]) || [];
+}
+
+export async function createServerSticker(serverId: string, name: string, url: string) {
+  const { data, error } = await rpc("create_server_sticker", { _server_id: serverId, _name: name, _url: url });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function deleteServerSticker(stickerId: string) {
+  const { error } = await rpc("delete_server_sticker", { _sticker_id: stickerId });
+  if (error) throw error;
+}
+
+/** Every custom emoji + sticker across all servers the caller belongs to. */
+export async function listMyExpressions() {
+  const { data, error } = await rpc("list_my_expressions");
+  if (error) throw error;
+  return (data as { emojis: ServerEmoji[]; stickers: ServerSticker[] }) || { emojis: [], stickers: [] };
 }
 
 export interface ServerAuditEntry {

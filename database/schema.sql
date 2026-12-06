@@ -552,6 +552,19 @@ CREATE TABLE IF NOT EXISTS server_emojis (
   CONSTRAINT fk_server_emojis_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS server_stickers (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  name VARCHAR(32) NOT NULL,
+  url TEXT NOT NULL,
+  created_by CHAR(36) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_server_sticker_name (server_id, name),
+  KEY idx_server_stickers_server (server_id),
+  CONSTRAINT fk_server_stickers_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_stickers_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS server_audit_log (
   id CHAR(36) NOT NULL PRIMARY KEY,
   server_id CHAR(36) NOT NULL,

@@ -16,11 +16,54 @@ export function messagePayloadAllowed(row) {
   return true;
 }
 
+// Sticker refs are just URLs to the sync validator — but a sender could
+// attach ANY server's sticker (or a forged URL) by hand-crafting the ref.
+// The async check below re-validates each sticker: ref against the
+// server_stickers table and the sender's membership, run on every
+// message insert/update before the row lands.
+export async function validateStickerRefs(userId, imageUrl) {
+  if (typeof imageUrl !== 'string' || !imageUrl.includes('sticker:')) return;
+  let items;
+  try {
+    const parsed = JSON.parse(imageUrl);
+    items = Array.isArray(parsed) ? parsed : [imageUrl];
+  } catch {
+    items = [imageUrl];
+  }
+  const refs = items.filter((it) => typeof it === 'string' && it.startsWith('sticker:'));
+  if (!refs.length) return;
+  for (const item of refs) {
+    let meta;
+    try {
+      meta = decodeMediaMetaJson(item, 8);
+    } catch {
+      throw new Error('Invalid sticker attachment.');
+    }
+    const serverId = meta?.server_id;
+    const url = meta?.url;
+    if (typeof serverId !== 'string' || !serverId || typeof url !== 'string' || !url) {
+      throw new Error('Invalid sticker attachment.');
+    }
+    const [mem] = await pool.execute(
+      'SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
+      [serverId, userId],
+    );
+    if (!mem.length) throw new Error('You can only send stickers from servers you belong to.');
+    const [rows] = await pool.execute(
+      'SELECT 1 FROM server_stickers WHERE server_id = ? AND url = ? LIMIT 1',
+      [serverId, url],
+    );
+    if (!rows.length) throw new Error('Sticker not found in this server.');
+  }
+}
+
 // image_url holds a JSON array (or bare string) of media references:
 // plain URLs, video:URL, audio:URL:tail, file:<b64url JSON>, music:<b64url JSON>,
-// expired:.... Clients render file:/music: meta.url inside href/src, so the
-// API must reject non-web schemes (javascript:, data:, file:, vbscript:) that
-// would execute in the app origin on click.
+// sticker:<b64url JSON>, expired:.... Clients render file:/music:/sticker:
+// meta.url inside href/src, so the API must reject non-web schemes
+// (javascript:, data:, file:, vbscript:) that would execute in the app
+// origin on click. sticker: refs additionally carry server_id and are
+// re-validated against server_stickers + membership below (async path).
 function storedMediaUrlSafe(url) {
   if (typeof url !== 'string' || !url) return false;
   if (url.startsWith('/')) return true; // local asset paths can't execute script
@@ -49,8 +92,8 @@ function messageImageUrlAllowed(imageUrl) {
   for (const item of items) {
     if (typeof item !== 'string') return false;
     if (item.startsWith('expired:')) continue; // server-written placeholder, content unused
-    if (item.startsWith('file:') || item.startsWith('music:')) {
-      const prefixLength = item.startsWith('file:') ? 5 : 6;
+    if (item.startsWith('file:') || item.startsWith('music:') || item.startsWith('sticker:')) {
+      const prefixLength = item.startsWith('file:') ? 5 : item.startsWith('music:') ? 6 : 8;
       let meta;
       try {
         meta = decodeMediaMetaJson(item, prefixLength);

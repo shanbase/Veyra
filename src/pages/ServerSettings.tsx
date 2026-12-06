@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft, Settings2, Link2, Users, ShieldCheck, Hash, AlertTriangle, Smile, ScrollText,
+  ArrowLeft, Settings2, Link2, Users, ShieldCheck, Hash, AlertTriangle, Smile, ScrollText, Sticker as StickerNavIcon,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -20,9 +20,10 @@ import { RolesSection } from "@/components/chat/server-settings/RolesSection";
 import { ChannelsSection } from "@/components/chat/server-settings/ChannelsSection";
 import { DangerZoneSection } from "@/components/chat/server-settings/DangerZoneSection";
 import { EmojiSection } from "@/components/chat/server-settings/EmojiSection";
+import { StickerSection } from "@/components/chat/server-settings/StickerSection";
 import { AuditLogSection } from "@/components/chat/server-settings/AuditLogSection";
 
-type SectionId = "overview" | "invites" | "members" | "roles" | "emoji" | "audit" | "channels" | "danger";
+type SectionId = "overview" | "invites" | "members" | "roles" | "emoji" | "stickers" | "audit" | "channels" | "danger";
 
 const SECTIONS: { id: SectionId; label: string; icon: typeof Settings2; desc: string; danger?: boolean }[] = [
   { id: "overview", label: "Overview", icon: Settings2, desc: "Server name, icon and banner" },
@@ -30,6 +31,7 @@ const SECTIONS: { id: SectionId; label: string; icon: typeof Settings2; desc: st
   { id: "members", label: "Members", icon: Users, desc: "Member list, nicknames and roles" },
   { id: "roles", label: "Roles", icon: ShieldCheck, desc: "Roles and permissions" },
   { id: "emoji", label: "Emoji", icon: Smile, desc: "Custom server emoji" },
+  { id: "stickers", label: "Stickers", icon: StickerNavIcon, desc: "Custom server stickers" },
   { id: "audit", label: "Audit Log", icon: ScrollText, desc: "Server activity history" },
   { id: "channels", label: "Channels", icon: Hash, desc: "Channels and categories" },
   { id: "danger", label: "Danger Zone", icon: AlertTriangle, desc: "Delete or leave this server", danger: true },
@@ -168,6 +170,8 @@ export default function ServerSettings() {
         return <RolesSection detail={detail} canManage={canManageRoles || canManageServer} onChanged={() => void refresh()} />;
       case "emoji":
         return <EmojiSection serverId={serverId} canManage={canManageExpressions || canManageServer} />;
+      case "stickers":
+        return <StickerSection serverId={serverId} canManage={canManageExpressions || canManageServer} />;
       case "audit":
         return <AuditLogSection serverId={serverId} />;
       case "channels":
