@@ -17,6 +17,7 @@ import {
   type ServerDetail, type ServerChannel, type ServerCategory,
 } from "@/lib/chat/servers";
 import { hasPerm, permBits, PERMISSIONS } from "@/lib/chat/permissions";
+import { useAuth } from "@/hooks/useAuth";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
 import {
@@ -33,6 +34,7 @@ interface ServerSettingsDialogProps {
 }
 
 export function ServerSettingsDialog({ open, onOpenChange, detail, onUpdated, onDeleted }: ServerSettingsDialogProps) {
+  const { user } = useAuth();
   const [name, setName] = useState(detail.server.name);
   const [iconUrl, setIconUrl] = useState<string | null>(detail.server.icon_url);
   const [iconPreview, setIconPreview] = useState<string | null>(detail.server.icon_url);
@@ -107,7 +109,10 @@ export function ServerSettingsDialog({ open, onOpenChange, detail, onUpdated, on
     try {
       const compressed = await compressImageForUpload(file);
       const ext = compressed.name.split(".").pop() || "webp";
-      const fileName = `server-icons/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      // chat-upload requires paths shaped <user_id>/<scope>/<file> where the
+      // scope is 'global', 'announcements', or a conversation — 'global' keeps
+      // server icons world-readable like Discord CDN links.
+      const fileName = `${user?.id}/global/server-icons/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
       const url = await uploadChatMedia("chat-images", fileName, compressed);
       setIconUrl(url);
     } catch (error: any) {

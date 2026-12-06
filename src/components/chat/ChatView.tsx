@@ -168,6 +168,7 @@ import { classifyFile } from "./composer/attachments";
 interface ChatViewProps {
   conversationId?: string | null;
   onBack?: () => void;
+  onOpenServerNav?: () => void;
   isMobile?: boolean;
   channel?: "dm" | "global" | "announcements";
   isActive?: boolean;
@@ -179,7 +180,7 @@ const SPAM_MAX_MESSAGES = 8;
 // Max files (images/videos/etc.) attachable to a single message.
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 
-export function ChatView({ conversationId: conversationIdProp, onBack, isMobile = false, channel = "dm", isActive = true }: ChatViewProps) {
+export function ChatView({ conversationId: conversationIdProp, onBack, onOpenServerNav, isMobile = false, channel = "dm", isActive = true }: ChatViewProps) {
   const { user } = useAuth();
   const ownSenderProfile = useMemo(() => {
     if (!user) return undefined;
@@ -2060,6 +2061,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       <ChatHeader
         isMobile={isMobile}
         onBack={onBack}
+        onOpenServerNav={onOpenServerNav}
         isDM={isDM}
         isGroupConv={isGroupConv}
         isAnnouncements={isAnnouncements}

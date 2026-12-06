@@ -20,6 +20,7 @@ export default function ChatLayout() {
   const params = useParams();
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
 
   useEffect(() => {
     if (!loading && !user) navigate("/auth");
@@ -147,6 +148,7 @@ export default function ChatLayout() {
             isActive={active === "server"}
             isMobile={isMobile}
             onBack={isMobile ? handleBack : undefined}
+            onOpenServerNav={isMobile ? () => setMobileNavOpen(true) : undefined}
           />
         </div>
       )}
@@ -186,7 +188,28 @@ export default function ChatLayout() {
           ) : active === "list" ? (
             sidebar
           ) : (
-            <div className="flex-1 min-h-0">{channelPanes}</div>
+            <div className="flex-1 min-h-0 relative">
+              {channelPanes}
+              {/* Discord-style channel drawer for server channels on mobile */}
+              {serverId && channelId && mobileNavOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40 bg-black/60"
+                    onClick={() => setMobileNavOpen(false)}
+                  />
+                  <div className="fixed inset-y-0 left-0 z-50 w-64 bg-sidebar border-r border-sidebar-border shadow-xl">
+                    <ServerSidebar
+                      serverId={serverId}
+                      selectedChannelId={channelId}
+                      onSelectChannel={(id) => {
+                        handleSelectChannel(id);
+                        setMobileNavOpen(false);
+                      }}
+                    />
+                  </div>
+                </>
+              )}
+            </div>
           )}
         </div>
       ) : (
