@@ -10,7 +10,7 @@ import {
   listServerChannels, createChannel, updateChannel, deleteChannel,
   createCategory, updateCategory, deleteCategory,
   createInvite, listInvites, revokeInvite, joinServerByCode, leaveServer,
-  createRole, updateRole, deleteRole, setMemberRoles, kickMember,
+  createRole, updateRole, deleteRole, reorderServerRoles, setMemberRoles, kickMember,
   setMemberNickname, transferOwnership as transferServerOwnership,
   setChannelOverwrite, deleteChannelOverwrite, createThread, listChannelOverwrites,
   listServerEmojis, createServerEmoji, deleteServerEmoji, listServerAuditLog,
@@ -70,6 +70,7 @@ export async function callRpc(userId, name, args = {}) {
     case 'create_server_role': return createRole(userId, args._server_id, args._name, args._options || {});
     case 'update_server_role': return updateRole(userId, args._role_id, args._fields || {});
     case 'delete_server_role': return deleteRole(userId, args._role_id);
+    case 'reorder_server_roles': return reorderServerRoles(userId, args._server_id, args._role_ids || []);
     case 'set_server_member_roles': return setMemberRoles(userId, args._server_id, args._user_id, args._role_ids || []);
     case 'kick_server_member': return kickMember(userId, args._server_id, args._user_id);
     case 'set_server_member_nickname': return setMemberNickname(userId, args._server_id, args._user_id, args._nickname ?? null);

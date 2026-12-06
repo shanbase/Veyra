@@ -1,6 +1,7 @@
 import React from "react";
 import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
 import { EmojiImage, EmojiText } from "@/components/chat/messages/EmojiImage";
+import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 
 /**
  * Discord-style markdown renderer.
@@ -150,13 +151,13 @@ function parseInline(
           return {
             length: m[0].length,
             node: (
-              <img
+              <SignedChatImage
                 key={makeKey(keyPrefix + "-emoji", nodeIdx++)}
                 src={custom}
                 alt={`:${m[1]}:`}
                 title={`:${m[1]}:`}
                 className="inline-block h-[1.375em] w-[1.375em] object-contain align-[-0.3em]"
-                loading="lazy"
+                placeholderClassName="inline-block h-[1.375em] w-[1.375em] align-[-0.3em]"
               />
             ),
           };

@@ -3,6 +3,7 @@ import { SmilePlus } from "lucide-react";
 import { useExpressions } from "@/lib/chat/expressionsStore";
 import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
 import { EmojiImage } from "@/components/chat/messages/EmojiImage";
+import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 
 // `:query` autocomplete for emoji shortcodes — Discord behavior. Suggests
 // custom server emoji (from every server you belong to) plus the universal
@@ -129,7 +130,13 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
             >
               <div className="h-7 w-7 rounded-md bg-muted flex items-center justify-center flex-shrink-0">
                 {it.url ? (
-                  <img src={it.url} alt={`:${it.name}:`} className="h-5 w-5 object-contain" loading="lazy" draggable={false} />
+                  <SignedChatImage
+                    src={it.url}
+                    alt={`:${it.name}:`}
+                    className="h-5 w-5 object-contain"
+                    placeholderClassName="h-5 w-5"
+                    draggable={false}
+                  />
                 ) : it.unicode ? (
                   <EmojiImage emoji={it.unicode} size="reaction" />
                 ) : null}

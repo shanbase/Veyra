@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
+import { ComposerEmojiPreview } from "./ComposerEmojiPreview";
 import { VoiceRecordingIndicator } from "./VoiceRecordingIndicator";
 import { MentionAutocomplete, type MentionCandidate } from "./MentionAutocomplete";
 import { EmojiAutocomplete } from "./EmojiAutocomplete";
@@ -54,6 +55,8 @@ interface ChatComposerProps {
   onStickerSelect?: (sticker: ServerSticker) => void;
   dmMembers: MentionCandidate[];
   allowEveryoneMentions: boolean;
+  /** Merged custom-emoji map for live :shortcode: preview while typing. */
+  customEmojis?: Record<string, string>;
   onSubmit: (e: React.FormEvent) => void;
 }
 
@@ -90,6 +93,7 @@ export function ChatComposer({
   onStickerSelect,
   dmMembers,
   allowEveryoneMentions,
+  customEmojis,
   onSubmit,
 }: ChatComposerProps) {
   const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
@@ -97,8 +101,18 @@ export function ChatComposer({
   const [expressionOpen, setExpressionOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const mirrorRef = useRef<HTMLDivElement | null>(null);
   const mentionKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
   const emojiKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
+
+  // Keep the emoji mirror scrolled in lockstep with the textarea.
+  const syncMirrorScroll = () => {
+    const ta = textareaRef.current;
+    const mirror = mirrorRef.current;
+    if (!ta || !mirror) return;
+    mirror.scrollTop = ta.scrollTop;
+    mirror.scrollLeft = ta.scrollLeft;
+  };
 
   const detectTriggers = (text: string, caret: number) => {
     const before = text.slice(0, caret);
@@ -304,11 +318,22 @@ export function ChatComposer({
               <CirclePlus className="h-6 w-6" />
             </Button>
 
+            {/* Live emoji preview: transparent-text textarea over a rendered
+                mirror so :shortcode: shows the emoji image while typing. */}
+            <div className="relative flex-1 min-w-0">
+              <div
+                ref={mirrorRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 overflow-hidden whitespace-pre-wrap break-words px-3 py-2 text-[15px] leading-relaxed text-foreground"
+              >
+                <ComposerEmojiPreview text={value} customEmojis={customEmojis} />
+              </div>
             <AutoResizeTextarea
               ref={textareaRef}
               placeholder={placeholder ?? "Message"}
               value={value}
               maxRows={23}
+              onScroll={syncMirrorScroll}
               onChange={(e) => {
                 const next = unlimitedChars
                   ? e.target.value
@@ -345,8 +370,10 @@ export function ChatComposer({
                   (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
                 }
               }}
-              className="flex-1 min-h-[40px] py-2 border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 resize-none"
+              className="relative z-10 w-full min-h-[40px] px-3 py-2 text-[15px] leading-relaxed text-transparent caret-foreground border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 resize-none placeholder:text-muted-foreground selection:bg-primary/30"
+              style={{ WebkitTextFillColor: "transparent" }}
             />
+            </div>
 
             {mentionState && (
               <MentionAutocomplete

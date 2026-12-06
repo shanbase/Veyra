@@ -510,6 +510,53 @@ export async function deleteRole(userId, roleId) {
   return null;
 }
 
+// roleIdsOrderedHighestFirst: custom roles only, highest priority first.
+// Assigns descending positions (index 0 → N, last → 1); @everyone stays at 0.
+export async function reorderServerRoles(userId, serverId, roleIdsOrderedHighestFirst) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to edit roles.');
+
+  const ids = Array.isArray(roleIdsOrderedHighestFirst)
+    ? roleIdsOrderedHighestFirst.map((id) => String(id || '').trim()).filter(Boolean)
+    : [];
+  if (new Set(ids).size !== ids.length) throw new Error('Role list contains duplicates.');
+
+  const [customRoles] = await pool.execute(
+    'SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = FALSE',
+    [serverId],
+  );
+  const expected = new Set(customRoles.map((r) => r.id));
+  if (ids.length !== expected.size) throw new Error('Role list must include every custom role exactly once.');
+  for (const id of ids) {
+    if (!expected.has(id)) throw new Error('One or more roles are invalid for this server.');
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    for (let i = 0; i < ids.length; i++) {
+      const position = ids.length - i;
+      await connection.execute(
+        'UPDATE server_roles SET position = ? WHERE id = ? AND server_id = ? AND is_everyone = FALSE',
+        [position, ids[i], serverId],
+      );
+    }
+    await connection.execute(
+      'UPDATE server_roles SET position = 0 WHERE server_id = ? AND is_everyone = TRUE',
+      [serverId],
+    );
+    await connection.commit();
+    audit(userId, serverId, 'role.reorder', 'server', serverId, { role_ids: ids });
+    return null;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
+}
+
 export async function setMemberRoles(userId, serverId, targetUserId, roleIds) {
   await requireMembership(userId, serverId);
   const actorBits = await computeServerPermissions(userId, serverId);

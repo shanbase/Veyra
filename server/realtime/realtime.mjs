@@ -455,6 +455,9 @@ const RPC_CHANGES = {
   delete_server_role: (args) => [
     { table: 'server_roles', eventType: 'DELETE', operation: 'rpc', values: { id: args._role_id }, columns: ['id'] },
   ],
+  reorder_server_roles: (args) => [
+    { table: 'server_roles', eventType: 'UPDATE', operation: 'rpc', values: { server_id: args._server_id }, columns: ['position'] },
+  ],
   set_server_member_roles: (args) => [
     { table: 'server_member_roles', eventType: '*', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['server_id', 'user_id', 'role_id'] },
   ],

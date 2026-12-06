@@ -49,6 +49,7 @@ import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } fr
 import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
 import { MessageLinkPreviews } from "@/components/chat/messages/LinkPreviewCard";
 import { ChatImage } from "@/components/chat/media/ChatImage";
+import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 import { ChatVideo } from "@/components/chat/media/ChatVideo";
 import { Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
@@ -2631,13 +2632,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   const meta = decodeSticker(item);
                                   if (!meta) return null;
                                   return (
-                                    <img
+                                    <SignedChatImage
                                       key={`sticker-${idx}`}
                                       src={meta.url}
                                       alt={`:${meta.name}:`}
                                       title={`:${meta.name}:`}
                                       className="max-h-40 w-auto max-w-[220px] object-contain"
-                                      loading="lazy"
+                                      placeholderClassName="max-h-40 w-[220px]"
                                       draggable={false}
                                     />
                                   );
@@ -2700,12 +2701,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   style={reacted ? { backgroundColor: "#1a1d41" } : undefined}
                                 >
                                   {emoji.startsWith(":") && emoji.endsWith(":") && globalEmojiMap[emoji.slice(1, -1)] ? (
-                                    <img
+                                    <SignedChatImage
                                       src={globalEmojiMap[emoji.slice(1, -1)]}
                                       alt={emoji}
                                       title={emoji}
                                       className="h-5 w-5 object-contain"
-                                      loading="lazy"
+                                      placeholderClassName="h-5 w-5"
                                       draggable={false}
                                     />
                                   ) : isSingleEmoji(emoji) ? (
@@ -2883,6 +2884,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onStickerSelect={handleStickerSelect}
         dmMembers={dmMembers}
         allowEveryoneMentions={isAdmin || isSuperAdmin}
+        customEmojis={globalEmojiMap}
         onSubmit={sendMessage}
       />
 

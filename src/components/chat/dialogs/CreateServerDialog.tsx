@@ -10,6 +10,7 @@ import { Loader2, Server, ImagePlus, X } from "lucide-react";
 import { createServer } from "@/lib/chat/servers";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
+import { useAuth } from "@/hooks/useAuth";
 
 interface CreateServerDialogProps {
   open: boolean;
@@ -18,6 +19,7 @@ interface CreateServerDialogProps {
 }
 
 export function CreateServerDialog({ open, onOpenChange, onCreated }: CreateServerDialogProps) {
+  const { user } = useAuth();
   const [name, setName] = useState("");
   const [iconUrl, setIconUrl] = useState<string | null>(null);
   const [iconPreview, setIconPreview] = useState<string | null>(null);
@@ -36,9 +38,11 @@ export function CreateServerDialog({ open, onOpenChange, onCreated }: CreateServ
     setIconPreview(URL.createObjectURL(file));
     setUploading(true);
     try {
+      if (!user?.id) throw new Error("Sign in to upload a server icon");
       const compressed = await compressImageForUpload(file);
       const ext = compressed.name.split(".").pop() || "webp";
-      const fileName = `server-icons/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      // chat-upload requires <user_id>/<scope>/<file>; match OverviewSection.
+      const fileName = `${user.id}/global/server-icons/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
       const url = await uploadChatMedia("chat-images", fileName, compressed);
       setIconUrl(url);
     } catch (error: any) {

@@ -8,6 +8,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/useAuth";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import {
   getServer, listServerChannels,
   type ServerDetail, type ServerChannel, type ServerCategory,
@@ -51,6 +52,7 @@ export default function ServerSettings() {
   const [error, setError] = useState<string | null>(null);
   // Mobile drill-down: null = section list, otherwise the open section.
   const [mobileSection, setMobileSection] = useState<SectionId | null>(null);
+  const signedIconUrl = useSignedChatUrl(detail?.server.icon_url);
 
   const refresh = async () => {
     if (!serverId) return;
@@ -201,19 +203,17 @@ export default function ServerSettings() {
       key={s.id}
       type="button"
       onClick={() => selectSection(s.id)}
+      title={s.desc}
       className={cn(
-        "w-full flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors",
+        "w-full flex items-center gap-2.5 rounded-lg px-3 py-1.5 text-left transition-colors",
         active
           ? "bg-sidebar-accent text-sidebar-accent-foreground"
           : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
         s.danger && !active && "text-destructive/80 hover:text-destructive",
       )}
     >
-      <s.icon className={cn("h-5 w-5 flex-shrink-0", s.danger && "text-destructive")} />
-      <span className="flex-1 min-w-0">
-        <span className="block text-sm font-medium truncate">{s.label}</span>
-        <span className="block text-[11px] text-muted-foreground truncate">{s.desc}</span>
-      </span>
+      <s.icon className={cn("h-[18px] w-[18px] flex-shrink-0", s.danger && "text-destructive")} />
+      <span className="flex-1 min-w-0 text-sm font-medium truncate">{s.label}</span>
     </button>
   );
 
@@ -253,7 +253,7 @@ export default function ServerSettings() {
           </button>
           <div className="flex items-center gap-2.5 min-w-0">
             <Avatar className="h-8 w-8 rounded-lg">
-              <AvatarImage src={server.icon_url || undefined} />
+              {signedIconUrl && <AvatarImage src={signedIconUrl} />}
               <AvatarFallback className="rounded-lg text-xs font-bold bg-primary/20">
                 {server.name.slice(0, 2).toUpperCase()}
               </AvatarFallback>
@@ -265,7 +265,7 @@ export default function ServerSettings() {
           </div>
         </div>
         <div className="flex-1 overflow-y-auto">
-          <div className="p-3 space-y-1 max-w-2xl mx-auto">
+          <div className="p-3 space-y-0.5 max-w-2xl mx-auto">
             {visibleSections.map((s) => navButton(s, false))}
           </div>
         </div>
@@ -286,6 +286,12 @@ export default function ServerSettings() {
           >
             <ArrowLeft className="h-4 w-4" />
           </button>
+          <Avatar className="h-8 w-8 rounded-lg flex-shrink-0">
+            {signedIconUrl && <AvatarImage src={signedIconUrl} />}
+            <AvatarFallback className="rounded-lg text-xs font-bold bg-primary/20">
+              {server.name.slice(0, 2).toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
           <div className="min-w-0">
             <p className="text-sm font-semibold truncate">{server.name}</p>
             <p className="text-[11px] text-muted-foreground">Server Settings</p>

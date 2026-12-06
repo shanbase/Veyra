@@ -8,6 +8,8 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import { CustomStatusBubble } from "@/components/chat/CustomStatusBubble";
 import { stripBioHeadings } from "@/lib/chat/bio";
@@ -157,6 +159,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
   const { user } = useAuth();
   const navigate = useNavigate();
   const [profile, setProfile] = useState<ProfileData | null>(null);
+  const signedAvatarUrl = useSignedChatUrl(profile?.avatar_url);
   const [links, setLinks] = useState<ProfileLinkItem[]>([]);
   const [songPlaying, setSongPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -700,14 +703,14 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
           {profile?.banner_url && profile.banner_media_kind === "video" ? (
             <video src={profile.banner_url} autoPlay muted loop playsInline className="h-full w-full object-cover" />
           ) : profile?.banner_url ? (
-            <img src={profile.banner_url} alt="" className="h-full w-full object-cover" />
+            <SignedChatImage src={profile.banner_url} alt="" className="h-full w-full object-cover" placeholderClassName="h-full w-full" />
           ) : null}
         </div>
 
         <div className="px-4 sm:px-5 pb-5 -mt-10 flex flex-col items-start text-left">
           <div className="relative w-fit">
             <Avatar className="h-20 w-20 sm:h-24 sm:w-24 border-4 border-background shadow-md flex-shrink-0">
-              <AvatarImage src={profile?.avatar_url || undefined} />
+              {signedAvatarUrl && <AvatarImage src={signedAvatarUrl} />}
               <AvatarFallback className="text-2xl">
                 {profile?.username?.[0]?.toUpperCase() || "?"}
               </AvatarFallback>

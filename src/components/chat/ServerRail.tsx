@@ -8,10 +8,30 @@ import { listMyServers, type ServerSummary } from "@/lib/chat/servers";
 import { supabase } from "@/integrations/supabase/client";
 import { CreateServerDialog } from "@/components/chat/dialogs/CreateServerDialog";
 import { JoinServerDialog } from "@/components/chat/dialogs/JoinServerDialog";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 
 interface ServerRailProps {
   selectedServerId: string | null;
   onSelectServer: (serverId: string | null) => void;
+}
+
+function ServerRailIcon({ server }: { server: ServerSummary }) {
+  const signedIcon = useSignedChatUrl(server.icon_url);
+  if (!server.icon_url) {
+    return (
+      <span className="text-lg font-bold">
+        {server.name.slice(0, 2).toUpperCase()}
+      </span>
+    );
+  }
+  return (
+    <Avatar className="h-12 w-12 rounded-2xl">
+      {signedIcon && <AvatarImage src={signedIcon} className="object-cover" />}
+      <AvatarFallback className="rounded-2xl text-sm font-bold bg-primary/20">
+        {server.name.slice(0, 2).toUpperCase()}
+      </AvatarFallback>
+    </Avatar>
+  );
 }
 
 function RailButton({
@@ -122,18 +142,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
             onClick={() => selectServer(server.id)}
             badge={unread}
           >
-            {server.icon_url ? (
-              <Avatar className="h-12 w-12 rounded-2xl">
-                <AvatarImage src={server.icon_url} className="object-cover" />
-                <AvatarFallback className="rounded-2xl text-sm font-bold bg-primary/20">
-                  {server.name.slice(0, 2).toUpperCase()}
-                </AvatarFallback>
-              </Avatar>
-            ) : (
-              <span className="text-lg font-bold">
-                {server.name.slice(0, 2).toUpperCase()}
-              </span>
-            )}
+            <ServerRailIcon server={server} />
           </RailButton>
         );
       })}

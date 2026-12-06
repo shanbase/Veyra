@@ -18,6 +18,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
+import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 
 interface StickerSectionProps {
   serverId: string;
@@ -141,7 +142,7 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
               key={sticker.id}
               className="group relative rounded-lg border border-border bg-sidebar/40 p-2 flex flex-col items-center gap-1 hover:border-primary/40 transition-colors"
             >
-              <img src={sticker.url} alt={`:${sticker.name}:`} className="h-20 w-20 object-contain" loading="lazy" />
+              <SignedChatImage src={sticker.url} alt={`:${sticker.name}:`} className="h-20 w-20 object-contain" placeholderClassName="h-20 w-20" />
               <p className="text-[10px] text-muted-foreground truncate w-full text-center">:{sticker.name}:</p>
               <div className="absolute inset-0 rounded-lg bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-1">
                 <button

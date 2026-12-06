@@ -5,6 +5,9 @@ import { cn } from "@/lib/utils";
 
 interface ChatImageProps extends React.ImgHTMLAttributes<HTMLImageElement> {
   src: string;
+  /** Canonical storage URL used when re-signing after a load failure.
+   * Defaults to `src`. Pass the raw object URL when `src` is already signed. */
+  sourceUrl?: string;
   /** Classes for the shimmer box shown before the image loads. Use when the
    * image has no fixed CSS size (single-image messages) so users see a
    * placeholder instead of an empty gap or the alt text. */
@@ -32,12 +35,13 @@ const RETRY_MAX_MS = 15_000;
  * the area instead; once retries are exhausted it settles on an "unavailable"
  * tile.
  */
-export function ChatImage({ src, loading = "lazy", className, alt, onLoad, placeholderClassName, ...rest }: ChatImageProps) {
+export function ChatImage({ src, sourceUrl, loading = "lazy", className, alt, onLoad, placeholderClassName, ...rest }: ChatImageProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resignUrl = sourceUrl || src;
 
   useEffect(() => {
     setCurrentSrc(src);
@@ -63,7 +67,7 @@ export function ChatImage({ src, loading = "lazy", className, alt, onLoad, place
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(async () => {
       try {
-        const fresh = await signChatUrl(src);
+        const fresh = await signChatUrl(resignUrl);
         // Cache-bust so the browser refetches instead of reusing a failed entry.
         const busted = fresh + (fresh.includes("?") ? "&" : "?") + "r=" + Date.now();
         setCurrentSrc(busted);

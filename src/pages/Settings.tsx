@@ -23,6 +23,8 @@ import { AppearanceCard } from "@/components/settings/AppearanceCard";
 import { SessionCard } from "@/components/settings/SessionCard";
 import { SettingsCardSkeleton } from "@/components/Skeletons";
 import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -131,6 +133,7 @@ export default function Settings() {
   const [shellVersion, setShellVersion] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [activeSection, setActiveSection] = useState("profile");
+  const signedFooterAvatar = useSignedChatUrl(avatarUrl);
 
   // Native shells only: show the installed binary version in the updates card.
   useEffect(() => {
@@ -638,53 +641,67 @@ export default function Settings() {
   ];
 
   return (
-    <div className="min-h-screen bg-background settings-page">
-      <div className="max-w-4xl mx-auto p-3 sm:p-6">
-        <div className="flex items-center gap-3 mb-4 sm:mb-6">
+    <div className="h-[100dvh] bg-background settings-page flex flex-col sm:flex-row">
+      {/* Left rail — section nav (full-height on desktop, top strip on mobile) */}
+      <div className="sm:w-60 lg:w-64 flex-shrink-0 border-b sm:border-b-0 sm:border-r border-sidebar-border flex flex-col min-h-0">
+        <div className="flex items-center gap-2.5 px-4 h-14 border-b border-sidebar-border flex-shrink-0">
           <Button
             variant="ghost"
             size="icon"
             onClick={() => navigate("/")}
-            className="-ml-2"
+            className="h-8 w-8 -ml-1 flex-shrink-0"
             aria-label="Back to chat"
           >
             <ArrowLeft className="h-4 w-4" />
           </Button>
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Settings2 className="h-6 w-6 text-primary" />
-              Settings
+          <div className="min-w-0">
+            <h1 className="text-sm font-semibold truncate flex items-center gap-1.5">
+              <Settings2 className="h-4 w-4 text-primary flex-shrink-0" />
+              User Settings
             </h1>
-            <p className="text-sm text-muted-foreground">Manage your profile, privacy, and preferences</p>
+            <p className="text-[11px] text-muted-foreground truncate">Profile, privacy &amp; preferences</p>
           </div>
         </div>
         <h2 className="sr-only">Account preferences</h2>
-
-        <div className="flex flex-col gap-6 sm:flex-row sm:gap-8">
-          <nav aria-label="Settings sections" className="sm:w-48 lg:w-56 sm:flex-shrink-0">
-            <div className="flex gap-1 overflow-x-auto sm:flex-col sm:overflow-visible sm:sticky sm:top-6">
-              {SECTIONS.map((section) => (
-                <button
-                  key={section.id}
-                  type="button"
-                  onClick={() => setActiveSection(section.id)}
-                  className={cn(
-                    "flex items-center gap-2.5 whitespace-nowrap rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                    activeSection === section.id
-                      ? "bg-primary/10 text-primary"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground"
-                  )}
-                >
-                  <section.icon className="h-4 w-4 flex-shrink-0" />
-                  {section.label}
-                </button>
-              ))}
-            </div>
-          </nav>
-
-          <div className="min-w-0 flex-1">
-            {SECTIONS.find((section) => section.id === activeSection)?.content}
+        <nav aria-label="Settings sections" className="min-h-0 sm:flex-1 sm:overflow-y-auto">
+          <div className="flex gap-1 overflow-x-auto sm:flex-col sm:overflow-visible p-2.5 sm:space-y-0.5">
+            {SECTIONS.map((section) => (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => setActiveSection(section.id)}
+                className={cn(
+                  "flex items-center gap-2.5 whitespace-nowrap sm:w-full rounded-lg px-3 py-1.5 text-sm font-medium transition-colors text-left",
+                  activeSection === section.id
+                    ? "bg-sidebar-accent text-sidebar-accent-foreground"
+                    : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+                )}
+              >
+                <section.icon className="h-[18px] w-[18px] flex-shrink-0" />
+                {section.label}
+              </button>
+            ))}
           </div>
+        </nav>
+        {/* Sticky footer user block (desktop) */}
+        <div className="hidden sm:flex border-t border-sidebar-border p-3 items-center gap-2 flex-shrink-0">
+          <Avatar className="h-8 w-8 flex-shrink-0">
+            {signedFooterAvatar && <AvatarImage src={signedFooterAvatar} />}
+            <AvatarFallback className="text-xs">
+              {(currentUsername || user?.email || "?")[0]?.toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-medium truncate">{currentUsername || user?.email || "Signed in"}</p>
+            <p className="text-[10px] text-muted-foreground truncate">{user?.email ?? ""}</p>
+          </div>
+        </div>
+      </div>
+
+      {/* Content pane */}
+      <div className="flex-1 min-w-0 min-h-0 overflow-y-auto">
+        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          {SECTIONS.find((section) => section.id === activeSection)?.content}
         </div>
       </div>
 

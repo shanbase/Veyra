@@ -3,6 +3,8 @@ import { useEffect, useMemo, useState } from "react";
 import { SmilePlus, Sticker as StickerIcon, Search } from "lucide-react";
 import { useExpressions } from "@/lib/chat/expressionsStore";
 import type { ServerSticker } from "@/lib/chat/servers";
+import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
+import { prefetchChatUrls, signChatUrl } from "@/lib/media/mediaUrl";
 
 export type ExpressionKind = "emoji" | "custom-emoji" | "sticker";
 
@@ -51,7 +53,7 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
-  const customEmojis = useMemo(() => {
+  const customEmojisRaw = useMemo(() => {
     const list: Array<{ id: string; names: string[]; imgUrl: string; group?: string }> = [];
     for (const server of servers) {
       for (const e of emojisByServer[server.id] ?? []) {
@@ -60,6 +62,26 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
     }
     return list;
   }, [servers, emojisByServer]);
+
+  // emoji-picker-react takes imgUrl directly — sign before handing them over
+  // so private chat-images URLs don't 403 in the custom emoji grid.
+  const [customEmojis, setCustomEmojis] = useState<typeof customEmojisRaw>([]);
+  useEffect(() => {
+    let cancelled = false;
+    if (!customEmojisRaw.length) {
+      setCustomEmojis([]);
+      return;
+    }
+    const urls = customEmojisRaw.map((e) => e.imgUrl);
+    void (async () => {
+      await prefetchChatUrls(urls);
+      const signed = await Promise.all(
+        customEmojisRaw.map(async (e) => ({ ...e, imgUrl: (await signChatUrl(e.imgUrl)) || e.imgUrl })),
+      );
+      if (!cancelled) setCustomEmojis(signed);
+    })();
+    return () => { cancelled = true; };
+  }, [customEmojisRaw]);
 
   const categories = useMemo(() => {
     const cats: Array<{ category: Categories; name: string; group?: string }> = [
@@ -185,7 +207,13 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
                         onClick={() => onSelectSticker?.(sticker)}
                         className="flex aspect-square items-center justify-center rounded-lg p-1.5 transition-colors hover:bg-muted"
                       >
-                        <img src={sticker.url} alt={`:${sticker.name}:`} className="max-h-full max-w-full object-contain" loading="lazy" draggable={false} />
+                        <SignedChatImage
+                          src={sticker.url}
+                          alt={`:${sticker.name}:`}
+                          className="max-h-full max-w-full object-contain"
+                          placeholderClassName="h-full w-full"
+                          draggable={false}
+                        />
                       </button>
                     ))}
                   </div>

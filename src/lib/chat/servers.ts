@@ -187,13 +187,19 @@ export async function createServerRole(serverId: string, name: string, options?:
   return data as string;
 }
 
-export async function updateServerRole(roleId: string, fields: { name?: string; color?: string | null; permissions?: number; hoist?: boolean; mentionable?: boolean; position?: number }) {
+export async function updateServerRole(roleId: string, fields: { name?: string; color?: string | null; permissions?: number | string; hoist?: boolean; mentionable?: boolean; position?: number }) {
   const { error } = await rpc("update_server_role", { _role_id: roleId, _fields: fields });
   if (error) throw error;
 }
 
 export async function deleteServerRole(roleId: string) {
   const { error } = await rpc("delete_server_role", { _role_id: roleId });
+  if (error) throw error;
+}
+
+/** Persist a full custom-role hierarchy. `roleIds` is highest-priority first; @everyone is omitted. */
+export async function reorderServerRoles(serverId: string, roleIds: string[]) {
+  const { error } = await rpc("reorder_server_roles", { _server_id: serverId, _role_ids: roleIds });
   if (error) throw error;
 }
 

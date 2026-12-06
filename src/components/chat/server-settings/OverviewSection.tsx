@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -10,6 +10,31 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
+import { cn } from "@/lib/utils";
+
+/** Fill-friendly signed <img> — hides alt text until the bitmap is ready. */
+function SignedFillImage({ src, alt, className }: { src: string; alt: string; className?: string }) {
+  const signed = useSignedChatUrl(src);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setLoaded(false); }, [signed]);
+
+  if (!signed) {
+    return <span aria-hidden="true" className="absolute inset-0 animate-pulse bg-muted/40" />;
+  }
+
+  return (
+    <>
+      {!loaded && <span aria-hidden="true" className="absolute inset-0 animate-pulse bg-muted/40" />}
+      <img
+        src={signed}
+        alt={alt}
+        onLoad={() => setLoaded(true)}
+        className={cn(className, loaded ? "opacity-100" : "invisible opacity-0")}
+      />
+    </>
+  );
+}
 
 interface OverviewSectionProps {
   detail: ServerDetail;
@@ -96,7 +121,7 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
       {/* Banner preview */}
       <div className="relative h-36 rounded-xl overflow-hidden border border-border bg-sidebar-accent">
         {bannerPreview ? (
-          <img src={bannerPreview} alt="Server banner" className="h-full w-full object-cover" />
+          <SignedFillImage src={bannerPreview} alt="Server banner" className="h-full w-full object-cover" />
         ) : (
           <div className="h-full w-full bg-gradient-to-r from-primary/20 via-primary/10 to-transparent" />
         )}
@@ -135,7 +160,7 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
             <div className="flex items-center gap-2">
               <label className="relative h-14 w-14 rounded-2xl bg-sidebar-accent overflow-hidden border border-border flex items-center justify-center cursor-pointer hover:border-primary/50 transition-colors">
                 {iconPreview ? (
-                  <img src={iconPreview} alt="Server icon" className="h-full w-full object-cover" />
+                  <SignedFillImage src={iconPreview} alt="Server icon" className="h-full w-full object-cover" />
                 ) : (
                   <ImagePlus className="h-5 w-5 text-muted-foreground" />
                 )}
