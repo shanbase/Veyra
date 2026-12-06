@@ -8,7 +8,7 @@ import { encryptRowForTable } from '../../services/encryption.mjs';
 import { columnsFor } from './schema.mjs';
 import { filterSql, parseOr, selection, identifier, normalizeRowTemporalValues } from './filters.mjs';
 import { policy } from './policies.mjs';
-import { canInsert, sanitizeProfileFields, validateProfileLinkPatch, messagePayloadAllowed, MESSAGE_TABLES } from './validation.mjs';
+import { canInsert, sanitizeProfileFields, validateProfileLinkPatch, messagePayloadAllowed, validateStickerRefs, MESSAGE_TABLES } from './validation.mjs';
 import { EZMSG_ENABLED, ezmsgEnqueue } from './ezmsg.mjs';
 
 const MAX_WRITE_ROWS = 200;
@@ -61,6 +61,9 @@ export async function queryDataUncached(userId, payload) {
       if (!await canInsert(table, row, userId, access)) throw new Error('Not allowed to insert this row.');
       const normalizedRow = normalizeRowTemporalValues(row, columns);
       if (table === 'profiles') sanitizeProfileFields(normalizedRow);
+      // Sticker refs must point at real stickers of a server the sender
+      // belongs to — checked before any write, including the EZMSG queue.
+      if (MESSAGE_TABLES.has(table)) await validateStickerRefs(userId, normalizedRow.image_url);
       // EZMSG write-behind (REDIS_EZMSG=true): message inserts are queued in
       // Redis and persisted by the drain worker; the API still returns the
       // row shape immediately. Falls through to a direct insert when Redis
@@ -152,6 +155,7 @@ export async function queryDataUncached(userId, payload) {
     for (const column of protectedByTable[table] || []) protectedColumns.add(column);
     if (keys.some((key) => protectedColumns.has(key))) throw new Error('This field cannot be changed.');
     if (MESSAGE_TABLES.has(table) && !messagePayloadAllowed(patch)) throw new Error('Message content is too large.');
+    if (MESSAGE_TABLES.has(table)) await validateStickerRefs(userId, patch.image_url);
     // UPDATE has no LIMIT in the policy-scoped WHERE; cap the blast radius so
     // one request cannot rewrite every row the policy happens to allow.
     const [matched] = await pool.execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs);

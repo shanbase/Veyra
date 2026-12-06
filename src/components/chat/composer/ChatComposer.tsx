@@ -7,14 +7,17 @@ import {
 } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import {
-  Send, X, Reply, Paperclip, Play, Music, FileText, Mic, BarChart3,
+  Send, X, Reply, Paperclip, Play, Music, FileText, Mic, BarChart3, SmilePlus, CirclePlus,
 } from "lucide-react";
 import type { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { VoiceRecordingIndicator } from "./VoiceRecordingIndicator";
 import { MentionAutocomplete, type MentionCandidate } from "./MentionAutocomplete";
+import { EmojiAutocomplete } from "./EmojiAutocomplete";
+import { LazyExpressionPicker } from "./LazyFullEmojiPicker";
 import { GifPicker } from "./GifPicker";
 import type { GifItem } from "@/lib/media/giphy";
+import type { ServerSticker } from "@/lib/chat/servers";
 import { CreatePollDialog } from "@/components/chat/dialogs/CreatePollDialog";
 import type { Message, Profile } from "../messages/types";
 import type { MediaPreview } from "./attachments";
@@ -48,12 +51,14 @@ interface ChatComposerProps {
   gifPickerOpen: boolean;
   onGifPickerOpenChange: (open: boolean) => void;
   onGifSelect: (gif: GifItem) => void;
+  onStickerSelect?: (sticker: ServerSticker) => void;
   dmMembers: MentionCandidate[];
   allowEveryoneMentions: boolean;
   onSubmit: (e: React.FormEvent) => void;
 }
 
 const MENTION_RE = /(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,32})$/;
+const EMOJI_RE = /(?:^|\s):([a-z0-9_]{2,32})$/;
 
 export function ChatComposer({
   canPost,
@@ -82,22 +87,33 @@ export function ChatComposer({
   gifPickerOpen,
   onGifPickerOpenChange,
   onGifSelect,
+  onStickerSelect,
   dmMembers,
   allowEveryoneMentions,
   onSubmit,
 }: ChatComposerProps) {
   const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
+  const [emojiState, setEmojiState] = useState<{ start: number; query: string } | null>(null);
+  const [expressionOpen, setExpressionOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const mentionKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
+  const emojiKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
 
-  const detectMention = (text: string, caret: number) => {
+  const detectTriggers = (text: string, caret: number) => {
     const before = text.slice(0, caret);
-    const m = before.match(MENTION_RE);
-    if (m) {
-      setMentionState({ start: caret - m[1].length - 1, query: m[1] });
+    const mm = before.match(MENTION_RE);
+    if (mm) {
+      setMentionState({ start: caret - mm[1].length - 1, query: mm[1] });
+      setEmojiState(null);
+      return;
+    }
+    setMentionState(null);
+    const em = before.match(EMOJI_RE);
+    if (em) {
+      setEmojiState({ start: caret - em[1].length - 1, query: em[1] });
     } else {
-      setMentionState(null);
+      setEmojiState(null);
     }
   };
 
@@ -132,20 +148,45 @@ export function ChatComposer({
   const mentionScope = isDM ? "dm" : isAnnouncements ? "announcements" : "global";
   const pollChannel = isDM ? "dm" : isAnnouncements ? "announcement" : "global";
 
-  // Clear a stale mention popup when the value is reset externally (e.g. after send).
+  // Clear stale popups when the value is reset externally (e.g. after send).
   useEffect(() => {
-    if (!value) setMentionState(null);
+    if (!value) {
+      setMentionState(null);
+      setEmojiState(null);
+    }
   }, [value]);
 
+  // Insert text at the caret and restore focus (emoji picker / autocomplete).
+  const insertAtCaret = (insert: string, replaceFrom?: number, replaceLen?: number) => {
+    const el = textareaRef.current;
+    if (!el) {
+      onValueChange(value + insert);
+      return;
+    }
+    const start = replaceFrom ?? (el.selectionStart ?? value.length);
+    const len = replaceLen ?? 0;
+    const next = value.slice(0, start) + insert + value.slice(start + len);
+    onValueChange(next);
+    requestAnimationFrame(() => {
+      el.focus();
+      const caret = start + insert.length;
+      el.setSelectionRange(caret, caret);
+    });
+  };
+
+  const placeholder = isAnnouncements
+    ? "Message #announcements"
+    : undefined;
+
   return (
-    <form onSubmit={onSubmit} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex-shrink-0">
+    <form onSubmit={onSubmit} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 flex-shrink-0">
       {!canPost ? (
         <div className="text-center text-sm text-muted-foreground py-2">
           Only admins can post in this channel.
         </div>
       ) : null}
       {canPost && replyingTo && (
-        <div className="flex items-center gap-2 mb-2 p-2 bg-muted rounded-lg">
+        <div className="flex items-center gap-2 mb-1.5 mx-1 p-2 rounded-lg bg-muted/70 border border-border">
           <Reply className="h-4 w-4 text-primary flex-shrink-0" />
           <div className="flex-1 min-w-0">
             <p className="text-xs font-medium text-primary">
@@ -177,7 +218,7 @@ export function ChatComposer({
       ) : (
         <div className="flex flex-col gap-1">
           {mediaPreviews.length > 0 && (
-            <div className="flex gap-2 overflow-x-auto pb-1">
+            <div className="flex gap-2 overflow-x-auto pb-1 px-1">
               {mediaPreviews.map((preview, index) => (
                 <div key={index} className="relative flex-shrink-0">
                   {preview.type === "video" ? (
@@ -222,7 +263,7 @@ export function ChatComposer({
             </div>
           )}
           {isEmpty && !sending && !messagesLoading && showQuickPresets && (
-            <div className="flex flex-wrap gap-2 pb-1">
+            <div className="flex flex-wrap gap-2 pb-1 px-1">
               {[
                 ...(isDM && otherUser
                   ? [`Hey ${otherUser.display_name || otherUser.username}! 👋`]
@@ -241,167 +282,257 @@ export function ChatComposer({
               ))}
             </div>
           )}
-          <div className="flex gap-2">
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept="*/*"
-            multiple
-            onChange={handleFileSelect}
-            className="hidden"
-          />
-          <Button
-            type="button"
-            size="icon"
-            variant="ghost"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <Paperclip className="h-4 w-4" />
-          </Button>
-          {canPost && (isMobile ? (
-            <Sheet open={gifPickerOpen} onOpenChange={onGifPickerOpenChange}>
-              <SheetTrigger asChild>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  title="Send a GIF"
-                  className="px-2"
-                >
-                  <span className="text-[10px] font-bold tracking-wide">GIF</span>
-                </Button>
-              </SheetTrigger>
-              <SheetContent
-                side="bottom"
-                className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
-              >
-                <GifPicker onSelect={(gif) => { setMentionState(null); onGifSelect(gif); }} className="w-full" />
-              </SheetContent>
-            </Sheet>
-          ) : (
-            <Popover open={gifPickerOpen} onOpenChange={onGifPickerOpenChange}>
-              <PopoverTrigger asChild>
-                <Button
-                  type="button"
-                  size="icon"
-                  variant="ghost"
-                  title="Send a GIF"
-                  className="px-2"
-                >
-                  <span className="text-[10px] font-bold tracking-wide">GIF</span>
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                className="w-auto border-border p-0"
-                side="top"
-                align="start"
-              >
-                <GifPicker onSelect={(gif) => { setMentionState(null); onGifSelect(gif); }} />
-              </PopoverContent>
-            </Popover>
-          ))}
-          {canPost && !(isDM && !isGroupConv) && (
-            <CreatePollDialog
-              channel={pollChannel}
-              conversationId={conversationIdProp}
-              messagesTable={messagesTable}
-              trigger={
-                <Button type="button" size="icon" variant="ghost" title="Create poll">
-                  <BarChart3 className="h-4 w-4" />
-                </Button>
-              }
-            />
-          )}
-          <AutoResizeTextarea
-            ref={textareaRef}
-            placeholder="Type a message..."
-            value={value}
-            maxRows={23}
-            onChange={(e) => {
-              const next = unlimitedChars
-                ? e.target.value
-                : e.target.value.slice(0, maxChars);
-              onValueChange(next);
-              // Detect @mention trigger based on caret position
-              const caret = e.target.selectionStart ?? next.length;
-              detectMention(next, caret);
-              if (next.trim()) {
-                onTyping();
-              }
-            }}
-            onKeyUp={(e) => {
-              const el = e.currentTarget;
-              const caret = el.selectionStart ?? el.value.length;
-              detectMention(el.value, caret);
-            }}
-            onPaste={handlePaste}
-            onKeyDown={(e) => {
-              // Forward keys to mention popover when open
-              if (mentionState && mentionKeyHandlerRef.current) {
-                const consumed = mentionKeyHandlerRef.current(e.nativeEvent);
-                if (consumed) return;
-              }
-              if (
-                e.key === "Enter" &&
-                !e.shiftKey &&
-                !isMobile &&
-                !(e.nativeEvent as KeyboardEvent).isComposing
-              ) {
-                e.preventDefault();
-                (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
-              }
-            }}
-            className="flex-1 min-h-[40px] py-2"
-          />
-          {mentionState && (
-            <MentionAutocomplete
-              query={mentionState.query}
-              scope={mentionScope}
-              dmMembers={dmMembers}
-              allowEveryone={allowEveryoneMentions}
-              anchorEl={textareaRef.current}
-              registerKeyHandler={(h) => {
-                mentionKeyHandlerRef.current = h;
-              }}
-              onDismiss={() => setMentionState(null)}
-              onSelect={(mention) => {
-                if (!mentionState) return;
-                const start = mentionState.start;
-                const queryLen = mentionState.query.length;
-                const before = value.slice(0, start);
-                const after = value.slice(start + 1 + queryLen);
-                const insert = `@${mention} `;
-                const next = before + insert + after;
-                onValueChange(next);
-                setMentionState(null);
-                // Restore caret right after the inserted mention
-                requestAnimationFrame(() => {
-                  const el = textareaRef.current;
-                  if (!el) return;
-                  const caret = before.length + insert.length;
-                  el.focus();
-                  el.setSelectionRange(caret, caret);
-                });
-              }}
-            />
-          )}
 
-          {value.trim() || mediaPreviews.length > 0 ? (
-            <Button type="submit" size="icon" disabled={sending}>
-              <Send className="h-4 w-4" />
-            </Button>
-          ) : (
+          {/* Discord-style chat bar: one rounded field, icons inside. */}
+          <div className="flex items-end gap-0.5 rounded-2xl border border-border/60 bg-card/70 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] px-1.5 py-1">
+            <input
+              ref={fileInputRef}
+              type="file"
+              accept="*/*"
+              multiple
+              onChange={handleFileSelect}
+              className="hidden"
+            />
             <Button
               type="button"
               size="icon"
               variant="ghost"
-              onClick={voiceRecorder.startRecording}
-              className="text-primary hover:text-primary hover:bg-primary/10"
+              title="Upload a file"
+              className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              onClick={() => fileInputRef.current?.click()}
             >
-              <Mic className="h-4 w-4" />
+              <CirclePlus className="h-6 w-6" />
             </Button>
-          )}
+
+            <AutoResizeTextarea
+              ref={textareaRef}
+              placeholder={placeholder ?? "Message"}
+              value={value}
+              maxRows={23}
+              onChange={(e) => {
+                const next = unlimitedChars
+                  ? e.target.value
+                  : e.target.value.slice(0, maxChars);
+                onValueChange(next);
+                const caret = e.target.selectionStart ?? next.length;
+                detectTriggers(next, caret);
+                if (next.trim()) {
+                  onTyping();
+                }
+              }}
+              onKeyUp={(e) => {
+                const el = e.currentTarget;
+                const caret = el.selectionStart ?? el.value.length;
+                detectTriggers(el.value, caret);
+              }}
+              onPaste={handlePaste}
+              onKeyDown={(e) => {
+                if (mentionState && mentionKeyHandlerRef.current) {
+                  const consumed = mentionKeyHandlerRef.current(e.nativeEvent);
+                  if (consumed) return;
+                }
+                if (emojiState && emojiKeyHandlerRef.current) {
+                  const consumed = emojiKeyHandlerRef.current(e.nativeEvent);
+                  if (consumed) return;
+                }
+                if (
+                  e.key === "Enter" &&
+                  !e.shiftKey &&
+                  !isMobile &&
+                  !(e.nativeEvent as KeyboardEvent).isComposing
+                ) {
+                  e.preventDefault();
+                  (e.currentTarget.form as HTMLFormElement | null)?.requestSubmit();
+                }
+              }}
+              className="flex-1 min-h-[40px] py-2 border-0 bg-transparent shadow-none focus-visible:ring-0 focus-visible:ring-offset-0 resize-none"
+            />
+
+            {mentionState && (
+              <MentionAutocomplete
+                query={mentionState.query}
+                scope={mentionScope}
+                dmMembers={dmMembers}
+                allowEveryone={allowEveryoneMentions}
+                anchorEl={textareaRef.current}
+                registerKeyHandler={(h) => {
+                  mentionKeyHandlerRef.current = h;
+                }}
+                onDismiss={() => setMentionState(null)}
+                onSelect={(mention) => {
+                  if (!mentionState) return;
+                  const start = mentionState.start;
+                  const queryLen = mentionState.query.length;
+                  const before = value.slice(0, start);
+                  const after = value.slice(start + 1 + queryLen);
+                  const insert = `@${mention} `;
+                  const next = before + insert + after;
+                  onValueChange(next);
+                  setMentionState(null);
+                  requestAnimationFrame(() => {
+                    const el = textareaRef.current;
+                    if (!el) return;
+                    const caret = before.length + insert.length;
+                    el.focus();
+                    el.setSelectionRange(caret, caret);
+                  });
+                }}
+              />
+            )}
+
+            {emojiState && (
+              <EmojiAutocomplete
+                query={emojiState.query}
+                anchorEl={textareaRef.current}
+                registerKeyHandler={(h) => {
+                  emojiKeyHandlerRef.current = h;
+                }}
+                onDismiss={() => setEmojiState(null)}
+                onSelect={(name) => {
+                  if (!emojiState) return;
+                  const start = emojiState.start;
+                  const queryLen = emojiState.query.length;
+                  const insert = `:${name}: `;
+                  insertAtCaret(insert, start, 1 + queryLen);
+                  setEmojiState(null);
+                }}
+              />
+            )}
+
+            {canPost && (isMobile ? (
+              <>
+                <Sheet open={gifPickerOpen} onOpenChange={onGifPickerOpenChange}>
+                  <SheetTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      title="Send a GIF"
+                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
+                    >
+                      <span className="text-[10px] font-bold tracking-wide">GIF</span>
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent
+                    side="bottom"
+                    className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
+                  >
+                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} className="w-full" />
+                  </SheetContent>
+                </Sheet>
+                <Sheet open={expressionOpen} onOpenChange={setExpressionOpen}>
+                  <SheetTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      title="Emoji and stickers"
+                      aria-label="Emoji and stickers"
+                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                    >
+                      <SmilePlus className="h-6 w-6" />
+                    </Button>
+                  </SheetTrigger>
+                  <SheetContent
+                    side="bottom"
+                    className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
+                  >
+                    <LazyExpressionPicker
+                      mode="composer"
+                      onSelectEmoji={(emoji) => {
+                        insertAtCaret(emoji.startsWith(":") ? `${emoji} ` : emoji);
+                      }}
+                      onSelectSticker={(sticker) => {
+                        setExpressionOpen(false);
+                        onStickerSelect?.(sticker);
+                      }}
+                    />
+                  </SheetContent>
+                </Sheet>
+              </>
+            ) : (
+              <>
+                <Popover open={gifPickerOpen} onOpenChange={onGifPickerOpenChange}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      title="Send a GIF"
+                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
+                    >
+                      <span className="text-[10px] font-bold tracking-wide">GIF</span>
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent
+                    className="w-auto border-border p-0"
+                    side="top"
+                    align="end"
+                  >
+                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} />
+                  </PopoverContent>
+                </Popover>
+                <Popover open={expressionOpen} onOpenChange={setExpressionOpen}>
+                  <PopoverTrigger asChild>
+                    <Button
+                      type="button"
+                      size="icon"
+                      variant="ghost"
+                      title="Emoji and stickers"
+                      aria-label="Emoji and stickers"
+                      className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                    >
+                      <SmilePlus className="h-6 w-6" />
+                    </Button>
+                  </PopoverTrigger>
+                  <PopoverContent className="w-auto border-none p-0 bg-transparent shadow-none" side="top" align="end">
+                    <LazyExpressionPicker
+                      mode="composer"
+                      onSelectEmoji={(emoji) => {
+                        insertAtCaret(emoji.startsWith(":") ? `${emoji} ` : emoji);
+                        textareaRef.current?.focus();
+                      }}
+                      onSelectSticker={(sticker) => {
+                        setExpressionOpen(false);
+                        onStickerSelect?.(sticker);
+                      }}
+                    />
+                  </PopoverContent>
+                </Popover>
+              </>
+            ))}
+
+            {canPost && !(isDM && !isGroupConv) && (
+              <CreatePollDialog
+                channel={pollChannel}
+                conversationId={conversationIdProp}
+                messagesTable={messagesTable}
+                trigger={
+                  <Button type="button" size="icon" variant="ghost" title="Create poll" className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground">
+                    <BarChart3 className="h-5 w-5" />
+                  </Button>
+                }
+              />
+            )}
+
+            {value.trim() || mediaPreviews.length > 0 ? (
+              <Button type="submit" size="icon" disabled={sending} title="Send" className="h-9 w-9 flex-shrink-0 rounded-full">
+                <Send className="h-4 w-4" />
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                onClick={voiceRecorder.startRecording}
+                title="Record voice message"
+                className="h-9 w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              >
+                <Mic className="h-5 w-5" />
+              </Button>
+            )}
           </div>
+
           {!unlimitedChars && (
             <div
               className={`text-[10px] self-end pr-1 tabular-nums ${

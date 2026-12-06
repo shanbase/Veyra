@@ -594,6 +594,21 @@ CREATE TABLE IF NOT EXISTS server_emojis (
 );
 CREATE INDEX IF NOT EXISTS idx_server_emojis_server ON server_emojis (server_id);
 
+-- Custom server stickers: large expression images sent as sticker messages.
+-- Usable in any chat by members of the owning server (validated on send).
+CREATE TABLE IF NOT EXISTS server_stickers (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  name VARCHAR(32) NOT NULL,
+  url TEXT NOT NULL,
+  created_by VARCHAR(36) NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_server_sticker_name UNIQUE (server_id, name),
+  CONSTRAINT fk_server_stickers_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_stickers_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_server_stickers_server ON server_stickers (server_id);
+
 -- Audit log: Discord-style record of administrative actions on a server.
 CREATE TABLE IF NOT EXISTS server_audit_log (
   id VARCHAR(36) NOT NULL PRIMARY KEY,

@@ -798,6 +798,80 @@ export async function deleteServerEmoji(userId, emojiId) {
   return null;
 }
 
+// --- Stickers ----------------------------------------------------------------
+// Same permission model as emoji (Manage Expressions to add, creator or
+// managers to delete) and the same membership rule for use: a sticker from
+// any server you belong to can be sent in any chat. Message-send membership
+// + existence is re-validated in server/api/data/validation.mjs.
+
+export async function listServerStickers(userId, serverId) {
+  await requireMembership(userId, serverId);
+  const [rows] = await readPool().execute(
+    'SELECT id, server_id, name, url, created_by, created_at FROM server_stickers WHERE server_id = ? ORDER BY name ASC',
+    [serverId],
+  );
+  return rows;
+}
+
+export async function createServerSticker(userId, serverId, name, url) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_GUILD_EXPRESSIONS)) {
+    throw new Error('You need Manage Expressions to add stickers.');
+  }
+  const clean = String(name || '').trim().toLowerCase();
+  if (!EMOJI_NAME_RE.test(clean)) {
+    throw new Error('Sticker names use lowercase letters, numbers and underscores (2-32 chars).');
+  }
+  const cleanUrl = String(url || '').trim();
+  if (!cleanUrl || cleanUrl.length > 2048) throw new Error('Invalid sticker URL.');
+  const id = newId();
+  try {
+    await pool.execute(
+      'INSERT INTO server_stickers (id, server_id, name, url, created_by) VALUES (?, ?, ?, ?, ?)',
+      [id, serverId, clean, cleanUrl, userId],
+    );
+  } catch (error) {
+    const msg = String(error?.message || error);
+    if (msg.includes('uq_server_sticker_name') || error?.code === '23505') {
+      throw new Error(`A sticker named :${clean}: already exists.`);
+    }
+    throw error;
+  }
+  audit(userId, serverId, 'sticker.create', 'sticker', id, { name: clean });
+  return id;
+}
+
+export async function deleteServerSticker(userId, stickerId) {
+  const [rows] = await pool.execute('SELECT server_id, name, created_by FROM server_stickers WHERE id = ?', [stickerId]);
+  if (!rows.length) throw new Error('Sticker not found.');
+  const { server_id: serverId, name, created_by: createdBy } = rows[0];
+  const bits = await computeServerPermissions(userId, serverId);
+  const canManage = hasPerm(bits, PERMISSIONS.MANAGE_GUILD_EXPRESSIONS);
+  if (!canManage && createdBy !== userId) throw new Error('You cannot delete this sticker.');
+  await pool.execute('DELETE FROM server_stickers WHERE id = ?', [stickerId]);
+  audit(userId, serverId, 'sticker.delete', 'sticker', stickerId, { name });
+  return null;
+}
+
+// Bulk loader for the client expression store: every custom emoji and
+// sticker across all servers the caller belongs to, in two queries.
+export async function listMyExpressions(userId) {
+  const [emojis] = await readPool().execute(
+    `SELECT e.id, e.server_id, e.name, e.url, e.created_by, e.created_at
+     FROM server_emojis e JOIN server_members m ON m.server_id = e.server_id
+     WHERE m.user_id = ? ORDER BY e.name ASC`,
+    [userId],
+  );
+  const [stickers] = await readPool().execute(
+    `SELECT s.id, s.server_id, s.name, s.url, s.created_by, s.created_at
+     FROM server_stickers s JOIN server_members m ON m.server_id = s.server_id
+     WHERE m.user_id = ? ORDER BY s.name ASC`,
+    [userId],
+  );
+  return { emojis, stickers };
+}
+
 export async function listServerAuditLog(userId, serverId, limit = 50) {
   await requireMembership(userId, serverId);
   const isOwner = await isServerOwner(userId, serverId);

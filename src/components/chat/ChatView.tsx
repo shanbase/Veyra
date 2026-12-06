@@ -39,7 +39,7 @@ import {
   Smile, ArrowDown, Reply, MessageSquare,
   Forward,
 } from "lucide-react";
-import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
+import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
@@ -53,7 +53,10 @@ import { ChatVideo } from "@/components/chat/media/ChatVideo";
 import { Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
-import { listServerEmojis } from "@/lib/chat/servers";
+import { type ServerSticker } from "@/lib/chat/servers";
+import { useExpressions } from "@/lib/chat/expressionsStore";
+import { EmojiImage } from "@/components/chat/messages/EmojiImage";
+import { isSingleEmoji } from "@/lib/chat/twemoji";
 import { SmilePlus } from "lucide-react";
 import { messageMentionsMe } from "@/lib/chat/mentions";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
@@ -213,7 +216,15 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   // Server channel state — set when the conversation row is a server channel.
   const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
-  const [serverEmojiMap, setServerEmojiMap] = useState<Record<string, string>>({});
+  // Merged name->url map for every server the signed-in user belongs to.
+  // Loaded once per user via the expressions store and shared with the
+  // pickers, so custom emoji render in DMs/groups/global too — not just
+  // inside the owning server's channels.
+  const globalEmojiMap = useExpressions((s) => s.emojiMap);
+  const ensureExpressions = useExpressions((s) => s.ensureLoaded);
+  useEffect(() => {
+    if (user?.id) void ensureExpressions(user.id);
+  }, [user?.id, ensureExpressions]);
   // Open thread panel — a thread is itself a conversation rendered in a
   // slide-over ChatView (kind='thread', same server permissions).
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
@@ -454,7 +465,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         content={msg.content}
         isOwn={false}
         myUsername={myUsername}
-        customEmojis={Object.keys(serverEmojiMap).length ? serverEmojiMap : undefined}
+        customEmojis={Object.keys(globalEmojiMap).length ? globalEmojiMap : undefined}
         className="text-[13px] sm:text-sm leading-snug whitespace-pre-wrap break-words"
         suffix={suffix}
       />
@@ -1142,18 +1153,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const isChannel = conv?.kind === "channel" || !!conv?.server_id;
     const isGroup = !!conv?.is_group || isChannel;
 
-    // Custom server emoji for :shortcode: rendering — only server channels.
+    // loadServerExpressions warms the shared store for this server; the
+    // merged map it feeds is what actually renders custom emoji everywhere.
     const serverIdForEmoji = conv?.server_id || null;
-    setServerEmojiMap({});
     if (serverIdForEmoji) {
-      listServerEmojis(serverIdForEmoji)
-        .then((emojis) => {
-          if (!isCurrent()) return;
-          const map: Record<string, string> = {};
-          for (const e of emojis) map[e.name] = e.url;
-          setServerEmojiMap(map);
-        })
-        .catch(() => {});
+      void useExpressions.getState().loadServerExpressions(serverIdForEmoji);
     }
 
     if (isGroup) {
@@ -1587,6 +1591,55 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       [...mediaPreviews, gifPreview],
       replyingTo,
     );
+  };
+
+  // Sticker send: attaches a sticker: ref directly (no upload — the image
+  // already lives in the owning server's bucket). The server re-validates
+  // membership + existence in validateStickerRefs before the row lands.
+  const handleStickerSelect = async (sticker: ServerSticker) => {
+    if (!conversationId || !user || !canPost) return;
+    const ref = encodeSticker({ url: sticker.url, name: sticker.name, server_id: sticker.server_id });
+    const tempId = crypto.randomUUID();
+    const stillActive = activeConversationRef.current === conversationId;
+    const optimisticMessage: Message = {
+      id: tempId,
+      content: "",
+      sender_id: user.id,
+      created_at: new Date().toISOString(),
+      read_at: null,
+      edited_at: null,
+      image_url: JSON.stringify([ref]),
+      reply_to_id: replyingTo?.id || null,
+      reactions: [],
+      sender: ownSenderProfile,
+      _status: "sending",
+    };
+    if (stillActive) {
+      stickToBottomRef.current = true;
+      setMessages((prev) => [...prev, optimisticMessage]);
+    }
+    const insertPayload: any = {
+      sender_id: user.id,
+      content: newMessage.trim(),
+      reply_to_id: replyingTo?.id || null,
+      image_url: JSON.stringify([ref]),
+    };
+    if (isDM) insertPayload.conversation_id = conversationIdProp;
+    const { data, error } = await (supabase as any)
+      .from(messagesTable)
+      .insert(insertPayload)
+      .select()
+      .single();
+    if (error) {
+      toast({ title: "Couldn't send sticker", description: error.message, variant: "destructive" });
+      if (stillActive) setMessages((prev) => prev.filter((m) => m.id !== tempId));
+      return;
+    }
+    setNewMessage("");
+    setReplyingTo(null);
+    if (stillActive) {
+      setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, ...data, _status: "sent" } : m)));
+    }
   };
 
   const addFilesToPreview = (files: File[]) => {
@@ -2469,12 +2522,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                             const videos = mediaUrls.filter(url => url.startsWith('video:'));
                             const musicItems = mediaUrls.filter(url => url.startsWith('music:'));
                             const fileItems = mediaUrls.filter(url => url.startsWith('file:'));
+                            const stickerItems = mediaUrls.filter(url => url.startsWith('sticker:'));
                             const expiredItems = mediaUrls.filter(url => url.startsWith('expired:'));
                             const images = mediaUrls.filter(url =>
                               !url.startsWith('video:') &&
                               !url.startsWith('audio:') &&
                               !url.startsWith('music:') &&
                               !url.startsWith('file:') &&
+                              !url.startsWith('sticker:') &&
                               !url.startsWith('expired:')
                             );
 
@@ -2572,6 +2627,22 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   return <MessageFileCard key={`file-${idx}`} meta={meta} />;
                                 })}
 
+                                {stickerItems.map((item, idx) => {
+                                  const meta = decodeSticker(item);
+                                  if (!meta) return null;
+                                  return (
+                                    <img
+                                      key={`sticker-${idx}`}
+                                      src={meta.url}
+                                      alt={`:${meta.name}:`}
+                                      title={`:${meta.name}:`}
+                                      className="max-h-40 w-auto max-w-[220px] object-contain"
+                                      loading="lazy"
+                                      draggable={false}
+                                    />
+                                  );
+                                })}
+
                                 {expiredItems.map((item, idx) => (
                                   <div
                                     key={`expired-${idx}`}
@@ -2628,7 +2699,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   }`}
                                   style={reacted ? { backgroundColor: "#1a1d41" } : undefined}
                                 >
-                                  <span className="text-base leading-none">{emoji}</span>
+                                  {emoji.startsWith(":") && emoji.endsWith(":") && globalEmojiMap[emoji.slice(1, -1)] ? (
+                                    <img
+                                      src={globalEmojiMap[emoji.slice(1, -1)]}
+                                      alt={emoji}
+                                      title={emoji}
+                                      className="h-5 w-5 object-contain"
+                                      loading="lazy"
+                                      draggable={false}
+                                    />
+                                  ) : isSingleEmoji(emoji) ? (
+                                    <EmojiImage emoji={emoji} size="reaction" />
+                                  ) : (
+                                    <span className="text-base leading-none">{emoji}</span>
+                                  )}
                                   <span className="text-xs tabular-nums">{data.count}</span>
                                 </button>
                               );
@@ -2796,6 +2880,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         gifPickerOpen={gifPickerOpen}
         onGifPickerOpenChange={setGifPickerOpen}
         onGifSelect={handleGifSelect}
+        onStickerSelect={handleStickerSelect}
         dmMembers={dmMembers}
         allowEveryoneMentions={isAdmin || isSuperAdmin}
         onSubmit={sendMessage}

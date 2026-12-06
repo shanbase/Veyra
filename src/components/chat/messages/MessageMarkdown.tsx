@@ -1,5 +1,6 @@
 import React from "react";
 import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
+import { EmojiImage, EmojiText } from "@/components/chat/messages/EmojiImage";
 
 /**
  * Discord-style markdown renderer.
@@ -118,7 +119,9 @@ function parseInline(
       if (URL_RE.test(seg)) {
         nodes.push(renderLink(seg, seg, isOwn, makeKey(keyPrefix + "-url", nodeIdx++)));
       } else {
-        nodes.push(seg);
+        // Discord-style: unicode emoji anywhere in plain text render as
+        // Twemoji images (same artwork the picker shows via TWITTER style).
+        nodes.push(<EmojiText key={makeKey(keyPrefix + "-text", nodeIdx++)} text={seg} />);
       }
     });
     buffer = "";
@@ -162,7 +165,7 @@ function parseInline(
         if (unicodeEmoji) {
           return {
             length: m[0].length,
-            node: <React.Fragment key={makeKey(keyPrefix + "-uemoji", nodeIdx++)}>{unicodeEmoji}</React.Fragment>,
+            node: <EmojiImage key={makeKey(keyPrefix + "-uemoji", nodeIdx++)} emoji={unicodeEmoji} title={`:${m[1]}:`} />,
           };
         }
       }

@@ -1,13 +1,26 @@
 import { lazy, Suspense } from "react";
 
-const FullEmojiPicker = lazy(() =>
-  import("@/components/chat/composer/FullEmojiPicker").then(({ FullEmojiPicker: Picker }) => ({ default: Picker })),
+const ExpressionPickerModule = lazy(() =>
+  import("@/components/chat/composer/ExpressionPicker").then((m) => ({ default: m.ExpressionPicker })),
 );
 
-export function LazyFullEmojiPicker({ onSelect }: { onSelect: (emoji: string) => void }) {
+export function LazyExpressionPicker({
+  onSelectEmoji,
+  onSelectSticker,
+  mode = "composer",
+}: {
+  onSelectEmoji: (emoji: string) => void;
+  onSelectSticker?: (sticker: any) => void;
+  mode?: "composer" | "reaction";
+}) {
   return (
     <Suspense fallback={<div className="p-3 text-sm text-muted-foreground">Loading emoji…</div>}>
-      <FullEmojiPicker onSelect={onSelect} />
+      <ExpressionPickerModule onSelectEmoji={onSelectEmoji} onSelectSticker={onSelectSticker} mode={mode} />
     </Suspense>
   );
+}
+
+// Back-compat for the existing reaction popovers.
+export function LazyFullEmojiPicker({ onSelect }: { onSelect: (emoji: string) => void }) {
+  return <LazyExpressionPicker mode="reaction" onSelectEmoji={onSelect} />;
 }
