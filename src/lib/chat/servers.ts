@@ -108,7 +108,7 @@ export async function listServerChannels(serverId: string): Promise<{ categories
 export async function createServer(name: string, iconUrl?: string | null) {
   const { data, error } = await rpc("create_server", { _name: name, _icon_url: iconUrl ?? null });
   if (error) throw error;
-  return data as { server_id: string; channel_id: string };
+  return data as { server_id: string; channel_id: string; server?: ServerSummary };
 }
 
 export async function updateServer(serverId: string, fields: { name?: string; icon_url?: string | null; banner_url?: string | null }) {

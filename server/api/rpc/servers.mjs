@@ -104,7 +104,23 @@ export async function createServer(userId, name, iconUrl = null) {
     await addChannelMember(channelId, userId, 'owner', connection);
     await connection.commit();
     audit(userId, serverId, 'server.create', 'server', serverId, { name: cleanName });
-    return { server_id: serverId, channel_id: channelId };
+    // Include the rail summary so clients can render the new server
+    // immediately instead of refetching listMyServers after creating it.
+    return {
+      server_id: serverId,
+      channel_id: channelId,
+      server: {
+        id: serverId,
+        name: cleanName,
+        icon_url: iconUrl,
+        banner_url: null,
+        owner_id: userId,
+        created_at: new Date().toISOString(),
+        joined_at: new Date().toISOString(),
+        nickname: null,
+        member_count: 1,
+      },
+    };
   } catch (error) {
     await connection.rollback();
     throw error;
@@ -117,9 +133,12 @@ export async function listMyServers(userId) {
   const [rows] = await readPool().execute(
     `SELECT s.id, s.name, s.icon_url, s.banner_url, s.owner_id, s.created_at,
        sm.joined_at, sm.nickname,
-       (SELECT COUNT(*) FROM server_members om WHERE om.server_id = s.id) AS member_count
+       COALESCE(mc.member_count, 0) AS member_count
      FROM servers s
      JOIN server_members sm ON sm.server_id = s.id AND sm.user_id = ?
+     LEFT JOIN (
+       SELECT server_id, COUNT(*) AS member_count FROM server_members GROUP BY server_id
+     ) mc ON mc.server_id = s.id
      ORDER BY s.created_at ASC`,
     [userId],
   );

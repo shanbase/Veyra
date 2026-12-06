@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
 import { Loader2, Server, ImagePlus, X } from "lucide-react";
-import { createServer } from "@/lib/chat/servers";
+import { createServer, type ServerSummary } from "@/lib/chat/servers";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { useAuth } from "@/hooks/useAuth";
@@ -15,7 +15,7 @@ import { useAuth } from "@/hooks/useAuth";
 interface CreateServerDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCreated: (serverId: string, channelId: string | null) => void;
+  onCreated: (serverId: string, channelId: string | null, server?: ServerSummary) => void;
 }
 
 export function CreateServerDialog({ open, onOpenChange, onCreated }: CreateServerDialogProps) {
@@ -62,7 +62,7 @@ export function CreateServerDialog({ open, onOpenChange, onCreated }: CreateServ
       toast({ title: "Server created" });
       onOpenChange(false);
       reset();
-      onCreated(result.server_id, result.channel_id);
+      onCreated(result.server_id, result.channel_id, result.server as ServerSummary | undefined);
     } catch (error: any) {
       toast({ title: "Couldn't create server", description: error.message, variant: "destructive" });
     } finally {

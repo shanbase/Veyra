@@ -72,6 +72,7 @@
     "@supabase/supabase-js": "^2.108.2",
     "@tanstack/react-query": "^5.83.0",
     "@vercel/analytics": "^2.0.1",
+    "@vercel/functions": "^2.2.13",
     "@vercel/speed-insights": "^2.1.1",
     "capacitor-secure-storage-plugin": "^0.12.0",
     "class-variance-authority": "^0.7.1",

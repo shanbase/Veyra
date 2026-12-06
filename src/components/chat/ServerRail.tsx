@@ -5,7 +5,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
 import { type ServerSummary } from "@/lib/chat/servers";
-import { getCachedMyServers, loadMyServers } from "@/lib/chat/serverCache";
+import { getCachedMyServers, loadMyServers, primeMyServers } from "@/lib/chat/serverCache";
 import { supabase } from "@/integrations/supabase/client";
 import { CreateServerDialog } from "@/components/chat/dialogs/CreateServerDialog";
 import { JoinServerDialog } from "@/components/chat/dialogs/JoinServerDialog";
@@ -158,11 +158,17 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
       <CreateServerDialog
         open={showCreate}
         onOpenChange={setShowCreate}
-        onCreated={(serverId, channelId) => {
+        onCreated={(serverId, channelId, server) => {
+          // Paint the new server instantly from the create response, then
+          // reconcile with the background refetch. One navigation straight
+          // to the default channel.
+          if (server) {
+            primeMyServers(server);
+            setServers((prev) => (prev.some((s) => s.id === server.id) ? prev : [...prev, server]));
+          }
           refresh(true);
-          selectServer(serverId);
-          // land directly in the default channel
-          if (channelId) navigate(`/s/${serverId}?ch=${channelId}`, { replace: true });
+          onSelectServer(serverId);
+          navigate(channelId ? `/s/${serverId}?ch=${channelId}` : `/s/${serverId}`, { replace: true });
         }}
       />
       <JoinServerDialog
@@ -170,8 +176,8 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
         onOpenChange={setShowJoin}
         onJoined={(serverId, channelId) => {
           refresh(true);
-          selectServer(serverId);
-          if (channelId) navigate(`/s/${serverId}?ch=${channelId}`, { replace: true });
+          onSelectServer(serverId);
+          navigate(channelId ? `/s/${serverId}?ch=${channelId}` : `/s/${serverId}`, { replace: true });
         }}
       />
     </div>

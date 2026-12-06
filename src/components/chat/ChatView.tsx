@@ -71,7 +71,8 @@ import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/re
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
-import { createThread, getServer } from "@/lib/chat/servers";
+import { createThread } from "@/lib/chat/servers";
+import { getCachedBundle, loadServerBundle, subscribeServer } from "@/lib/chat/serverCache";
 import { buildServerMemberRoleInfo, type ServerMemberRoleInfo } from "@/lib/chat/serverRoleInfo";
 
 
@@ -228,23 +229,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       return;
     }
     let cancelled = false;
-    const load = async () => {
-      try {
-        const detail = await getServer(activeServerId);
-        if (!cancelled) setServerMemberInfo(buildServerMemberRoleInfo(detail));
-      } catch {
-        // Role colors are decorative — headers fall back to plain names.
-      }
+    // Ride the shared server bundle (same fetch the sidebar paints from) so
+    // landing in a channel costs one getServer, not one per surface.
+    const apply = () => {
+      const bundle = getCachedBundle(activeServerId);
+      if (bundle && !cancelled) setServerMemberInfo(buildServerMemberRoleInfo(bundle.detail));
     };
-    void load();
+    const reload = (force = false) => {
+      loadServerBundle(activeServerId, force).then(apply).catch(() => {
+        // Role colors are decorative — headers fall back to plain names.
+      });
+    };
+    apply();
+    const unsubscribe = subscribeServer(activeServerId, apply);
+    reload();
     const ch = supabase
       .channel(`chat-server-roles:${activeServerId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `server_id=eq.${activeServerId}` }, () => void load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "server_member_roles", filter: `server_id=eq.${activeServerId}` }, () => void load())
-      .on("postgres_changes", { event: "*", schema: "public", table: "server_roles", filter: `server_id=eq.${activeServerId}` }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `server_id=eq.${activeServerId}` }, () => reload(true))
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_member_roles", filter: `server_id=eq.${activeServerId}` }, () => reload(true))
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_roles", filter: `server_id=eq.${activeServerId}` }, () => reload(true))
       .subscribe();
     return () => {
       cancelled = true;
+      unsubscribe();
       supabase.removeChannel(ch);
     };
   }, [activeServerId]);

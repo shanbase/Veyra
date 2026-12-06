@@ -92,6 +92,19 @@ export function getCachedMyServers(): ServerSummary[] | null {
   return myServersCache;
 }
 
+// Insert a freshly-created/joined server into the cached list (appended —
+// listMyServers orders by created_at ASC, so the newest server is last) so
+// the rail paints it without waiting for the background refetch.
+export function primeMyServers(server: ServerSummary | null | undefined) {
+  if (!server?.id) return;
+  if (!myServersCache) {
+    myServersCache = [server];
+    return;
+  }
+  if (myServersCache.some((s) => s.id === server.id)) return;
+  myServersCache = [...myServersCache, server];
+}
+
 export function loadMyServers(force = false): Promise<ServerSummary[]> {
   if (myServersCache && !force) return Promise.resolve(myServersCache);
   if (myServersInflight && !force) return myServersInflight;

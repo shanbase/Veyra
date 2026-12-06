@@ -1,5 +1,6 @@
 import express from 'express';
 import compression from 'compression';
+import { waitUntil } from '@vercel/functions';
 import { createHash } from 'node:crypto';
 import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
 import { queryData } from '../api/data.mjs';
@@ -18,6 +19,22 @@ import { getLinkPreview } from '../services/linkPreview.mjs';
 import { assertQueuesConfig } from '../services/queues.mjs';
 
 const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
+
+// Realtime broadcasts are invalidation hints, not part of the write result —
+// clients refetch authoritative rows and resync on reconnect. Responding
+// first (and letting Vercel's waitUntil keep the publish alive) keeps broadcast
+// latency (recipient lookups + Supabase HTTP) off every write response.
+function publishAfterResponse(changes, actorId) {
+  const pending = Promise.resolve()
+    .then(() => publishMariaDbChanges(changes, actorId))
+    .catch((error) => console.warn('Realtime publish failed:', error instanceof Error ? error.message : 'unknown error'));
+  try {
+    waitUntil(pending);
+  } catch {
+    // No serverless context (self-hosted Node): the detached promise still
+    // runs to completion in-process.
+  }
+}
 
 // Maintenance mode: env MAINTENANCE_MODE=true forces it on, =false forces it
 // off; otherwise a Redis flag (veyra:v1:maintenance = 1) toggles it at runtime
@@ -303,7 +320,7 @@ export function createApp() {
       // EZMSG-queued inserts are published by the drain worker once the row
       // is actually persisted — broadcasting now would point clients at a
       // message that does not exist in MariaDB yet.
-      if (change && !result.queued) await publishMariaDbChanges([change], req.user.id);
+      if (change && !result.queued) publishAfterResponse([change], req.user.id);
       const response = { ...result };
       delete response.realtimeRows;
       delete response.queued;
@@ -342,7 +359,7 @@ export function createApp() {
       const changes = changesFromRpc(name, { ...args, _user_id: req.user.id }, data);
       if (changes.length) {
         await Promise.all([...new Set(changes.map((change) => change.table))].map(invalidateReadCache));
-        await publishMariaDbChanges(changes, req.user.id);
+        publishAfterResponse(changes, req.user.id);
       }
       res.json({ data });
     }
