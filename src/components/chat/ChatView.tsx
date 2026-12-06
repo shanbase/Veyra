@@ -53,6 +53,7 @@ import { ChatVideo } from "@/components/chat/media/ChatVideo";
 import { Paperclip } from "lucide-react";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
+import { listServerEmojis } from "@/lib/chat/servers";
 import { SmilePlus } from "lucide-react";
 import { messageMentionsMe } from "@/lib/chat/mentions";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
@@ -212,6 +213,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   // Server channel state — set when the conversation row is a server channel.
   const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
+  const [serverEmojiMap, setServerEmojiMap] = useState<Record<string, string>>({});
   // Open thread panel — a thread is itself a conversation rendered in a
   // slide-over ChatView (kind='thread', same server permissions).
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
@@ -452,6 +454,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         content={msg.content}
         isOwn={false}
         myUsername={myUsername}
+        customEmojis={Object.keys(serverEmojiMap).length ? serverEmojiMap : undefined}
         className="text-[13px] sm:text-sm leading-snug whitespace-pre-wrap break-words"
         suffix={suffix}
       />
@@ -1138,6 +1141,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
     const isChannel = conv?.kind === "channel" || !!conv?.server_id;
     const isGroup = !!conv?.is_group || isChannel;
+
+    // Custom server emoji for :shortcode: rendering — only server channels.
+    const serverIdForEmoji = conv?.server_id || null;
+    setServerEmojiMap({});
+    if (serverIdForEmoji) {
+      listServerEmojis(serverIdForEmoji)
+        .then((emojis) => {
+          if (!isCurrent()) return;
+          const map: Record<string, string> = {};
+          for (const e of emojis) map[e.name] = e.url;
+          setServerEmojiMap(map);
+        })
+        .catch(() => {});
+    }
 
     if (isGroup) {
       const { data: rows } = await supabase

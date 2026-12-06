@@ -538,3 +538,30 @@ CREATE TABLE IF NOT EXISTS channel_overwrites (
   CONSTRAINT fk_overwrites_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
   CONSTRAINT fk_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_emojis (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  name VARCHAR(32) NOT NULL,
+  url TEXT NOT NULL,
+  created_by CHAR(36) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_server_emoji_name (server_id, name),
+  KEY idx_server_emojis_server (server_id),
+  CONSTRAINT fk_server_emojis_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_emojis_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_audit_log (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  actor_id CHAR(36) NULL,
+  action VARCHAR(50) NOT NULL,
+  target_type VARCHAR(20) NULL,
+  target_id CHAR(36) NULL,
+  details TEXT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_audit_server (server_id, created_at),
+  CONSTRAINT fk_audit_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_audit_actor FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

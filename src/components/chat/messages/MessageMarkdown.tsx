@@ -25,6 +25,8 @@ interface MessageMarkdownProps {
   myUsername?: string | null;
   /** Inline node appended inside the last paragraph (e.g. hover timestamp). */
   suffix?: React.ReactNode;
+  /** Server custom emoji: shortcode name → image URL. Renders :name: as an image. */
+  customEmojis?: Record<string, string>;
 }
 
 
@@ -90,7 +92,14 @@ function Spoiler({ children }: { children: React.ReactNode }) {
 /**
  * Parse inline markdown into React nodes.
  */
-function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?: string | null, depth = 0): InlineNode[] {
+function parseInline(
+  text: string,
+  isOwn: boolean,
+  keyPrefix = "i",
+  myUsername?: string | null,
+  depth = 0,
+  customEmojis?: Record<string, string>,
+): InlineNode[] {
   // Nested wrappers recurse — cap depth so pathological input like
   // ****… can't overflow the stack; beyond the cap render as plain text.
   if (depth > 24) return [text];
@@ -127,6 +136,25 @@ function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?:
     if (text[i] === "\\" && i + 1 < text.length) {
       const ch = text[i + 1];
       return { length: 2, node: <React.Fragment key={makeKey(keyPrefix + "-esc", nodeIdx++)}>{ch}</React.Fragment> };
+    }
+    // custom emoji :shortcode: — only matches names present in the server map
+    if (text[i] === ":" && customEmojis) {
+      const m = text.slice(i).match(/^:([a-z0-9_]{2,32}):/);
+      if (m && customEmojis[m[1]]) {
+        return {
+          length: m[0].length,
+          node: (
+            <img
+              key={makeKey(keyPrefix + "-emoji", nodeIdx++)}
+              src={customEmojis[m[1]]}
+              alt={`:${m[1]}:`}
+              title={`:${m[1]}:`}
+              className="inline-block h-[1.375em] w-[1.375em] object-contain align-[-0.3em]"
+              loading="lazy"
+            />
+          ),
+        };
+      }
     }
     // @mention / @everyone — word-boundary aware
     if (
@@ -186,7 +214,7 @@ function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?:
           length: end - i + 2,
           node: (
             <Spoiler key={makeKey(keyPrefix + "-spoil", nodeIdx++)}>
-              {parseInline(inner, isOwn, keyPrefix + "-spoilbody-" + nodeIdx, myUsername, depth + 1)}
+              {parseInline(inner, isOwn, keyPrefix + "-spoilbody-" + nodeIdx, myUsername, depth + 1, customEmojis)}
             </Spoiler>
           ),
         };
@@ -202,7 +230,7 @@ function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?:
             length: full.length,
             node: (
               <React.Fragment key={makeKey(keyPrefix + "-unsafe", nodeIdx++)}>
-                {parseInline(label, isOwn, keyPrefix + "-unsafelbl-" + nodeIdx, myUsername, depth + 1)}
+                {parseInline(label, isOwn, keyPrefix + "-unsafelbl-" + nodeIdx, myUsername, depth + 1, customEmojis)}
               </React.Fragment>
             ),
           };
@@ -211,7 +239,7 @@ function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?:
           length: full.length,
           node: renderLink(
             url,
-            parseInline(label, isOwn, keyPrefix + "-linklbl-" + nodeIdx, myUsername, depth + 1),
+            parseInline(label, isOwn, keyPrefix + "-linklbl-" + nodeIdx, myUsername, depth + 1, customEmojis),
             isOwn,
             makeKey(keyPrefix + "-link", nodeIdx++)
           ),
@@ -288,7 +316,7 @@ function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?:
           if (inner.length === 0) continue;
           return {
             length: end + w.close.length - i,
-            node: w.wrap(parseInline(inner, isOwn, keyPrefix + "-wbody-" + nodeIdx, myUsername, depth + 1)),
+            node: w.wrap(parseInline(inner, isOwn, keyPrefix + "-wbody-" + nodeIdx, myUsername, depth + 1, customEmojis)),
           };
         }
       }
@@ -303,7 +331,7 @@ function parseInline(text: string, isOwn: boolean, keyPrefix = "i", myUsername?:
             length: end - i + 1,
             node: (
               <em key={makeKey(keyPrefix + "-iu", nodeIdx++)}>
-                {parseInline(inner, isOwn, keyPrefix + "-iubody-" + nodeIdx, myUsername, depth + 1)}
+                {parseInline(inner, isOwn, keyPrefix + "-iubody-" + nodeIdx, myUsername, depth + 1, customEmojis)}
               </em>
             ),
           };
@@ -454,12 +482,12 @@ function parseBlocks(content: string): Block[] {
   return blocks;
 }
 
-function renderInlineWithBreaks(text: string, isOwn: boolean, keyPrefix: string, myUsername?: string | null): React.ReactNode[] {
+function renderInlineWithBreaks(text: string, isOwn: boolean, keyPrefix: string, myUsername?: string | null, customEmojis?: Record<string, string>): React.ReactNode[] {
   const lines = text.split("\n");
   const out: React.ReactNode[] = [];
   lines.forEach((ln, idx) => {
     if (idx > 0) out.push(<br key={`${keyPrefix}-br-${idx}`} />);
-    const parsed = parseInline(ln, isOwn, `${keyPrefix}-ln${idx}`, myUsername);
+    const parsed = parseInline(ln, isOwn, `${keyPrefix}-ln${idx}`, myUsername, 0, customEmojis);
     parsed.forEach((n, j) => {
       if (typeof n === "string") out.push(<React.Fragment key={`${keyPrefix}-t${idx}-${j}`}>{n}</React.Fragment>);
       else out.push(n);
@@ -468,7 +496,7 @@ function renderInlineWithBreaks(text: string, isOwn: boolean, keyPrefix: string,
   return out;
 }
 
-export function MessageMarkdown({ content, isOwn = false, className, myUsername, suffix }: MessageMarkdownProps) {
+export function MessageMarkdown({ content, isOwn = false, className, myUsername, suffix, customEmojis }: MessageMarkdownProps) {
   const blocks = React.useMemo(() => parseBlocks(content), [content]);
   // The suffix belongs at the end of the message's last text line — find the
   // last paragraph block so it lands inside the inline flow, not below it.
@@ -493,14 +521,14 @@ export function MessageMarkdown({ content, isOwn = false, className, myUsername,
             const Tag = (`h${block.level}` as unknown) as keyof JSX.IntrinsicElements;
             return (
               <Tag key={key} className={sizes[block.level]}>
-                {parseInline(block.text, isOwn, key, myUsername)}
+                {parseInline(block.text, isOwn, key, myUsername, 0, customEmojis)}
               </Tag>
             );
           }
           case "subtext":
             return (
               <p key={key} className="text-xs opacity-70">
-                {parseInline(block.text, isOwn, key, myUsername)}
+                {parseInline(block.text, isOwn, key, myUsername, 0, customEmojis)}
               </p>
             );
           case "quote":
@@ -509,14 +537,14 @@ export function MessageMarkdown({ content, isOwn = false, className, myUsername,
                 key={key}
                 className="border-l-2 border-current/40 pl-2 opacity-90 break-words [overflow-wrap:anywhere]"
               >
-                {renderInlineWithBreaks(block.lines.join("\n"), isOwn, key, myUsername)}
+                {renderInlineWithBreaks(block.lines.join("\n"), isOwn, key, myUsername, customEmojis)}
               </blockquote>
             );
           case "ul":
             return (
               <ul key={key} className="list-disc list-inside space-y-0.5">
                 {block.items.map((item, j) => (
-                  <li key={`${key}-li-${j}`}>{parseInline(item, isOwn, `${key}-li-${j}`, myUsername)}</li>
+                  <li key={`${key}-li-${j}`}>{parseInline(item, isOwn, `${key}-li-${j}`, myUsername, 0, customEmojis)}</li>
                 ))}
               </ul>
             );
@@ -524,7 +552,7 @@ export function MessageMarkdown({ content, isOwn = false, className, myUsername,
             return (
               <ol key={key} className="list-decimal list-inside space-y-0.5">
                 {block.items.map((item, j) => (
-                  <li key={`${key}-li-${j}`}>{parseInline(item, isOwn, `${key}-li-${j}`, myUsername)}</li>
+                  <li key={`${key}-li-${j}`}>{parseInline(item, isOwn, `${key}-li-${j}`, myUsername, 0, customEmojis)}</li>
                 ))}
               </ol>
             );
@@ -547,7 +575,7 @@ export function MessageMarkdown({ content, isOwn = false, className, myUsername,
             if (text.trim() === "") return null;
             return (
               <p key={key} className="whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
-                {renderInlineWithBreaks(text, isOwn, key, myUsername)}
+                {renderInlineWithBreaks(text, isOwn, key, myUsername, customEmojis)}
                 {idx === lastParagraphIndex ? suffixNode : null}
               </p>
             );

@@ -578,3 +578,33 @@ CREATE TABLE IF NOT EXISTS channel_overwrites (
   CONSTRAINT fk_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_overwrites_conversation ON channel_overwrites (conversation_id);
+
+-- Custom server emoji: images uploaded by managers, referenced in messages
+-- as :shortcode: (Discord parity).
+CREATE TABLE IF NOT EXISTS server_emojis (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  name VARCHAR(32) NOT NULL,
+  url TEXT NOT NULL,
+  created_by VARCHAR(36) NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_server_emoji_name UNIQUE (server_id, name),
+  CONSTRAINT fk_server_emojis_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_emojis_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_server_emojis_server ON server_emojis (server_id);
+
+-- Audit log: Discord-style record of administrative actions on a server.
+CREATE TABLE IF NOT EXISTS server_audit_log (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  actor_id VARCHAR(36) NULL,
+  action VARCHAR(50) NOT NULL,
+  target_type VARCHAR(20) NULL,
+  target_id VARCHAR(36) NULL,
+  details TEXT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_audit_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_audit_actor FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_server ON server_audit_log (server_id, created_at DESC);

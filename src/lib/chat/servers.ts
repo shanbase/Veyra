@@ -261,3 +261,46 @@ export async function deleteChannelOverwrite(overwriteId: string) {
   const { error } = await rpc("delete_channel_overwrite", { _overwrite_id: overwriteId });
   if (error) throw error;
 }
+
+export interface ServerEmoji {
+  id: string;
+  name: string;
+  url: string;
+  created_by: string | null;
+  created_at: string;
+}
+
+export async function listServerEmojis(serverId: string): Promise<ServerEmoji[]> {
+  const { data, error } = await rpc("list_server_emojis", { _server_id: serverId });
+  if (error) throw error;
+  return (data as ServerEmoji[]) || [];
+}
+
+export async function createServerEmoji(serverId: string, name: string, url: string) {
+  const { data, error } = await rpc("create_server_emoji", { _server_id: serverId, _name: name, _url: url });
+  if (error) throw error;
+  return data as string;
+}
+
+export async function deleteServerEmoji(emojiId: string) {
+  const { error } = await rpc("delete_server_emoji", { _emoji_id: emojiId });
+  if (error) throw error;
+}
+
+export interface ServerAuditEntry {
+  id: string;
+  action: string;
+  target_type: string | null;
+  target_id: string | null;
+  details: Record<string, unknown> | null;
+  created_at: string;
+  actor_username: string | null;
+  actor_display_name: string | null;
+  actor_avatar_url: string | null;
+}
+
+export async function listServerAuditLog(serverId: string, limit = 50): Promise<ServerAuditEntry[]> {
+  const { data, error } = await rpc("list_server_audit_log", { _server_id: serverId, _limit: limit });
+  if (error) throw error;
+  return (data as ServerAuditEntry[]) || [];
+}

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
-  ArrowLeft, Settings2, Link2, Users, ShieldCheck, Hash, AlertTriangle,
+  ArrowLeft, Settings2, Link2, Users, ShieldCheck, Hash, AlertTriangle, Smile, ScrollText,
 } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -19,14 +19,18 @@ import { MembersSection } from "@/components/chat/server-settings/MembersSection
 import { RolesSection } from "@/components/chat/server-settings/RolesSection";
 import { ChannelsSection } from "@/components/chat/server-settings/ChannelsSection";
 import { DangerZoneSection } from "@/components/chat/server-settings/DangerZoneSection";
+import { EmojiSection } from "@/components/chat/server-settings/EmojiSection";
+import { AuditLogSection } from "@/components/chat/server-settings/AuditLogSection";
 
-type SectionId = "overview" | "invites" | "members" | "roles" | "channels" | "danger";
+type SectionId = "overview" | "invites" | "members" | "roles" | "emoji" | "audit" | "channels" | "danger";
 
 const SECTIONS: { id: SectionId; label: string; icon: typeof Settings2; desc: string; danger?: boolean }[] = [
   { id: "overview", label: "Overview", icon: Settings2, desc: "Server name, icon and banner" },
   { id: "invites", label: "Invites", icon: Link2, desc: "Create and manage invite links" },
   { id: "members", label: "Members", icon: Users, desc: "Member list, nicknames and roles" },
   { id: "roles", label: "Roles", icon: ShieldCheck, desc: "Roles and permissions" },
+  { id: "emoji", label: "Emoji", icon: Smile, desc: "Custom server emoji" },
+  { id: "audit", label: "Audit Log", icon: ScrollText, desc: "Server activity history" },
   { id: "channels", label: "Channels", icon: Hash, desc: "Channels and categories" },
   { id: "danger", label: "Danger Zone", icon: AlertTriangle, desc: "Delete or leave this server", danger: true },
 ];
@@ -78,18 +82,22 @@ export default function ServerSettings() {
   const canManageRoles = isOwner || hasPerm(myBits, PERMISSIONS.MANAGE_ROLES);
   const canKick = isOwner || hasPerm(myBits, PERMISSIONS.KICK_MEMBERS);
   const canManageNicknames = isOwner || hasPerm(myBits, PERMISSIONS.MANAGE_NICKNAMES);
+  const canManageExpressions = isOwner || hasPerm(myBits, PERMISSIONS.MANAGE_GUILD_EXPRESSIONS);
+  const canViewAudit = isOwner || hasPerm(myBits, PERMISSIONS.VIEW_AUDIT_LOG) || canManageServer;
 
   const visibleSections = useMemo(
     () => SECTIONS.filter((s) => {
       switch (s.id) {
         case "invites": return canInvite || canManageServer;
         case "roles": return canManageRoles || canManageServer;
+        case "emoji": return true; // everyone can view server emoji
+        case "audit": return canViewAudit;
         case "channels": return canManageChannels || canManageServer;
         case "danger": return true; // everyone can leave; delete is owner-gated inside
         default: return true;
       }
     }),
-    [canInvite, canManageServer, canManageRoles, canManageChannels],
+    [canInvite, canManageServer, canManageRoles, canManageChannels, canViewAudit],
   );
 
   const urlSection = searchParams.get("section") as SectionId | null;
@@ -158,6 +166,10 @@ export default function ServerSettings() {
         );
       case "roles":
         return <RolesSection detail={detail} canManage={canManageRoles || canManageServer} onChanged={() => void refresh()} />;
+      case "emoji":
+        return <EmojiSection serverId={serverId} canManage={canManageExpressions || canManageServer} />;
+      case "audit":
+        return <AuditLogSection serverId={serverId} />;
       case "channels":
         return (
           <ChannelsSection
