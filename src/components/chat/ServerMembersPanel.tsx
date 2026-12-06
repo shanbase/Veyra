@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { Crown, Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -63,7 +63,7 @@ export function ServerMembersPanel({ serverId }: ServerMembersPanelProps) {
         memberRoleIds(m).includes(role.id) && !assigned.has(m.user_id),
       );
       for (const m of members) assigned.add(m.user_id);
-      result.push({ key: role.id, label: role.name, color: role.color, members });
+      if (members.length > 0) result.push({ key: role.id, label: role.name, color: role.color, members });
     }
 
     const rest = detail.members.filter((m) => !assigned.has(m.user_id));
@@ -127,18 +127,30 @@ export function ServerMembersPanel({ serverId }: ServerMembersPanelProps) {
           />
         </div>
         <div className="flex-1 min-w-0">
-          <p
-            className="text-sm truncate leading-tight"
-            style={memberRoles[0]?.color ? { color: memberRoles[0].color } : undefined}
-          >
-            {name}
-            {isOwner && <span className="text-amber-500 ml-1">★</span>}
+          <p className="flex items-center gap-1.5 text-sm leading-tight">
+            <span
+              className="truncate"
+              style={memberRoles[0]?.color ? { color: memberRoles[0].color } : undefined}
+            >
+              {name}
+            </span>
+            {isOwner && (
+              <span title="Server Owner" role="img" aria-label="Server Owner" className="inline-flex flex-shrink-0 text-amber-500">
+                <Crown className="h-3.5 w-3.5" />
+              </span>
+            )}
+            {memberRoles[0] && (
+              <span
+                className="inline-flex max-w-[92px] flex-shrink-0 items-center gap-1 rounded bg-muted/60 px-1.5 py-px text-[10px] font-semibold leading-tight text-muted-foreground"
+                style={memberRoles[0].color ? { color: memberRoles[0].color, backgroundColor: `color-mix(in srgb, ${memberRoles[0].color} 16%, transparent)` } : undefined}
+              >
+                {memberRoles[0].color && (
+                  <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ backgroundColor: memberRoles[0].color }} />
+                )}
+                <span className="truncate">{memberRoles[0].name}</span>
+              </span>
+            )}
           </p>
-          {memberRoles.length > 0 && (
-            <p className="text-[10px] text-muted-foreground truncate leading-tight">
-              {memberRoles.map((r) => r.name).join(", ")}
-            </p>
-          )}
         </div>
       </button>
     );
