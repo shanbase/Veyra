@@ -5,6 +5,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { FriendsList } from "@/components/chat/FriendsList";
 import { ServerRail } from "@/components/chat/ServerRail";
 import { ServerSidebar } from "@/components/chat/ServerSidebar";
+import { ServerMembersPanel } from "@/components/chat/ServerMembersPanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { registerNativePush } from "@/lib/api/pushNotifications";
 import { BootScreen } from "@/components/BootScreen";
@@ -196,15 +197,22 @@ export default function ChatLayout() {
           <div className="w-60 flex-shrink-0 float-panel overflow-hidden">
             {sidebar}
           </div>
-          <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
-            {active === "list" && (
-              <div className="flex h-full items-center justify-center">
-                <p className="text-lg text-muted-foreground">
-                  {serverId ? "Pick a channel to start chatting" : "Select a conversation to start chatting"}
-                </p>
+          <div className="flex-1 min-w-0 flex">
+            <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
+              {active === "list" && (
+                <div className="flex h-full items-center justify-center">
+                  <p className="text-lg text-muted-foreground">
+                    {serverId ? "Pick a channel to start chatting" : "Select a conversation to start chatting"}
+                  </p>
+                </div>
+              )}
+              {channelPanes}
+            </div>
+            {active === "server" && serverId && (
+              <div className="float-panel overflow-hidden flex-shrink-0">
+                <ServerMembersPanel serverId={serverId} />
               </div>
             )}
-            {channelPanes}
           </div>
         </div>
       )}

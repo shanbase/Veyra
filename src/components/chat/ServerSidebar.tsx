@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Hash, Plus, ChevronDown, ChevronRight, Settings, LogOut, UserPlus,
-  Pencil, Trash2, Bell, BellOff, FolderPlus, X, ShieldCheck,
+  Pencil, Trash2, Bell, BellOff, ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -19,7 +19,7 @@ import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import {
   getServer, listServerChannels, createChannel, deleteChannel,
-  createCategory, deleteCategory, updateChannel,
+  deleteCategory, updateChannel,
   createServerInvite, leaveServer, type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
 import { hasPerm, PERMISSIONS, permBits } from "@/lib/chat/permissions";
@@ -44,10 +44,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
-  const [creatingChannel, setCreatingChannel] = useState(false);
-  const [newChannelName, setNewChannelName] = useState("");
-  const [creatingCategory, setCreatingCategory] = useState(false);
-  const [newCategoryName, setNewCategoryName] = useState("");
   const [renamingChannel, setRenamingChannel] = useState<ServerChannel | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [rolesOpen, setRolesOpen] = useState(false);
@@ -103,33 +99,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     for (const list of map.values()) list.sort((a, b) => a.position - b.position);
     return map;
   }, [channels]);
-
-  const handleCreateChannel = async () => {
-    const name = newChannelName.trim().toLowerCase().replace(/\s+/g, "-");
-    if (!name) return;
-    try {
-      const id = await createChannel(serverId, name);
-      setNewChannelName("");
-      setCreatingChannel(false);
-      await refresh();
-      onSelectChannel(id);
-    } catch (error: any) {
-      toast({ title: "Couldn't create channel", description: error.message, variant: "destructive" });
-    }
-  };
-
-  const handleCreateCategory = async () => {
-    const name = newCategoryName.trim();
-    if (!name) return;
-    try {
-      await createCategory(serverId, name);
-      setNewCategoryName("");
-      setCreatingCategory(false);
-      await refresh();
-    } catch (error: any) {
-      toast({ title: "Couldn't create category", description: error.message, variant: "destructive" });
-    }
-  };
 
   const handleDeleteChannel = async (channel: ServerChannel) => {
     try {
@@ -299,64 +268,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
             );
           })}
 
-          {/* Create buttons */}
-          {canManageChannels && (
-            <div className="px-2 mt-3 space-y-0.5">
-              {creatingChannel ? (
-                <div className="flex items-center gap-1 px-1">
-                  <Hash className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                  <Input
-                    autoFocus
-                    value={newChannelName}
-                    onChange={(e) => setNewChannelName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void handleCreateChannel();
-                      if (e.key === "Escape") setCreatingChannel(false);
-                    }}
-                    placeholder="channel-name"
-                    className="h-7 text-sm"
-                  />
-                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setCreatingChannel(false)}>
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="flex items-center gap-1.5 w-full px-2 py-1.5 rounded-md text-sm text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors"
-                  onClick={() => setCreatingChannel(true)}
-                >
-                  <Plus className="h-4 w-4" /> Create Channel
-                </button>
-              )}
-              {creatingCategory ? (
-                <div className="flex items-center gap-1 px-1">
-                  <Input
-                    autoFocus
-                    value={newCategoryName}
-                    onChange={(e) => setNewCategoryName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void handleCreateCategory();
-                      if (e.key === "Escape") setCreatingCategory(false);
-                    }}
-                    placeholder="Category name"
-                    className="h-7 text-sm"
-                  />
-                  <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setCreatingCategory(false)}>
-                    <X className="h-3.5 w-3.5" />
-                  </Button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  className="flex items-center gap-1.5 w-full px-2 py-1.5 rounded-md text-sm text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground transition-colors"
-                  onClick={() => setCreatingCategory(true)}
-                >
-                  <FolderPlus className="h-4 w-4" /> Create Category
-                </button>
-              )}
-            </div>
-          )}
         </div>
       </ScrollArea>
 

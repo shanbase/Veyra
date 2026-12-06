@@ -3,7 +3,6 @@ import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
@@ -25,8 +24,6 @@ interface InviteDialogProps {
 export function InviteDialog({ open, onOpenChange, serverId, channels }: InviteDialogProps) {
   const [invites, setInvites] = useState<ServerInvite[]>([]);
   const [channelId, setChannelId] = useState<string>("default");
-  const [maxUses, setMaxUses] = useState<string>("");
-  const [expiresHours, setExpiresHours] = useState<string>("");
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(false);
 
@@ -55,8 +52,7 @@ export function InviteDialog({ open, onOpenChange, serverId, channels }: InviteD
     setCreating(true);
     try {
       const result = await createServerInvite(serverId, channelId === "default" ? null : channelId, {
-        max_uses: maxUses ? Number(maxUses) : undefined,
-        expires_in_hours: expiresHours ? Number(expiresHours) : undefined,
+        expires_in_hours: 720, // Discord-style: links live 30 days, unlimited uses
       });
       await refresh();
       // Auto-copy the fresh invite
@@ -105,44 +101,21 @@ export function InviteDialog({ open, onOpenChange, serverId, channels }: InviteD
         </DialogHeader>
 
         <div className="space-y-4 py-2">
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label>Channel</Label>
-              <Select value={channelId} onValueChange={setChannelId}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="default">Default (server home)</SelectItem>
-                  {channels.map((c) => (
-                    <SelectItem key={c.id} value={c.id}>#{c.name}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="invite-max-uses">Max uses</Label>
-              <Input
-                id="invite-max-uses"
-                type="number"
-                min={1}
-                max={1000}
-                placeholder="Unlimited"
-                value={maxUses}
-                onChange={(e) => setMaxUses(e.target.value)}
-              />
-            </div>
-          </div>
           <div className="space-y-1.5">
-            <Label htmlFor="invite-expiry">Expires in (hours)</Label>
-            <Input
-              id="invite-expiry"
-              type="number"
-              min={1}
-              max={8760}
-              placeholder="Never"
-              value={expiresHours}
-              onChange={(e) => setExpiresHours(e.target.value)}
-            />
+            <Label>Channel</Label>
+            <Select value={channelId} onValueChange={setChannelId}>
+              <SelectTrigger><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="default">Default (server home)</SelectItem>
+                {channels.map((c) => (
+                  <SelectItem key={c.id} value={c.id}>#{c.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
+          <p className="text-xs text-muted-foreground -mt-2">
+            Links expire after 30 days and can be used unlimited times.
+          </p>
           <Button onClick={handleCreate} disabled={creating} className="w-full">
             {creating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Link2 className="h-4 w-4 mr-2" />}
             Generate Invite Link

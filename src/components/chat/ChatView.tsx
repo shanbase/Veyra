@@ -271,7 +271,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     };
   }, [user?.id]);
 
-  const { typingUsers, setTyping } = usePresence(conversationIdProp ?? null);
+  // Presence/typing channel: DMs and server channels use their conversation
+  // id; global chat rides a synthetic "global" channel so typing works there
+  // too. Announcements stays presence-free (admin-posting only).
+  const presenceId = isDM ? (conversationIdProp ?? null) : isGlobal ? "global" : null;
+  const { typingUsers, setTyping } = usePresence(presenceId);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -1289,9 +1293,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
   const lastTypingSentRef = useRef(0);
   const handleTyping = useCallback(() => {
-    // DMs and group conversations both have a presence channel; broadcast
-    // channels (global/announcements) don't.
-    if (!conversationIdProp) return;
+    // Broadcast channels (announcements) have no presence channel.
+    if (!presenceId) return;
     // Throttle the realtime "typing" broadcast so it fires at most once every
     // 1.2s instead of on every keystroke (keeps typing snappy on mobile).
     const now = Date.now();
@@ -1308,7 +1311,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       lastTypingSentRef.current = 0;
       setTyping(false);
     }, 2500);
-  }, [setTyping, conversationIdProp]);
+  }, [setTyping, presenceId]);
 
   const dispatchMessage = async (
     contentToSend: string,
@@ -1928,6 +1931,53 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
   const isOtherUserTyping = otherUser && typingUsers.has(otherUser.id);
 
+  // Resolve display names for typing users — DM/group members are already
+  // loaded; channels/global need a profiles lookup for unknown ids.
+  const [typingProfileNames, setTypingProfileNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    const known = new Set<string>();
+    if (otherUser) known.add(otherUser.id);
+    for (const m of groupMembers) known.add(m.id);
+    const missing = [...typingUsers].filter(
+      (id) => id !== user?.id && !known.has(id) && !typingProfileNames[id],
+    );
+    if (missing.length === 0) return;
+    let cancelled = false;
+    void supabase
+      .from("profiles")
+      .select("id, username, display_name")
+      .in("id", missing)
+      .then(({ data }) => {
+        if (cancelled || !data?.length) return;
+        setTypingProfileNames((prev) => {
+          const next = { ...prev };
+          for (const p of data as Array<{ id: string; username: string | null; display_name: string | null }>) {
+            next[p.id] = p.display_name || p.username || "Someone";
+          }
+          return next;
+        });
+      });
+    return () => { cancelled = true; };
+  }, [typingUsers, otherUser, groupMembers, user?.id, typingProfileNames]);
+
+  const typingNameFor = (id: string) => {
+    if (otherUser?.id === id) return otherUser.display_name || otherUser.username || "Someone";
+    const gm = groupMembers.find((m) => m.id === id);
+    if (gm) return gm.display_name || gm.username || "Someone";
+    return typingProfileNames[id] || "Someone";
+  };
+  const otherTypingIds = [...typingUsers].filter((id) => id !== user?.id);
+  // 1:1 DMs keep their dedicated "typing..." line; group DMs render their own
+  // multi-typer text in the header. This label serves channels + global.
+  const typingLabel = (() => {
+    if (otherTypingIds.length === 0 || (isDM && !isGroupConv)) return null;
+    if (otherTypingIds.length === 1) return `${typingNameFor(otherTypingIds[0])} is typing…`;
+    if (otherTypingIds.length === 2) {
+      return `${typingNameFor(otherTypingIds[0])} and ${typingNameFor(otherTypingIds[1])} are typing…`;
+    }
+    return `${otherTypingIds.length} people are typing…`;
+  })();
+
   if (!conversationId) {
     return (
       <div className="flex-1 flex items-center justify-center bg-background">
@@ -2022,6 +2072,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         isServerChannel={!!channelInfo}
         channelTopic={channelInfo?.topic ?? null}
         typingUsers={typingUsers}
+        typingLabel={typingLabel}
         isOtherUserTyping={isOtherUserTyping}
         messages={messages}
         pinnedMessages={pinnedMessages}
