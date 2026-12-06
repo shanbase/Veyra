@@ -9,19 +9,20 @@ import {
  * instantly on mount (if primed), refreshes in the background, and
  * re-renders whenever the cache updates.
  */
-export function useServerBundle(serverId: string): {
+export function useServerBundle(serverId: string | null): {
   bundle: ServerBundle | null;
   loading: boolean;
   refresh: () => Promise<ServerBundle>;
 } {
   const bundle = useSyncExternalStore(
-    (onStoreChange) => subscribeServer(serverId, onStoreChange),
-    () => getCachedBundle(serverId) ?? null,
+    (onStoreChange) => (serverId ? subscribeServer(serverId, onStoreChange) : () => {}),
+    () => (serverId ? getCachedBundle(serverId) ?? null : null),
     () => null,
   );
 
   // Load (deduped) on mount / server switch; cached data paints first.
   useEffect(() => {
+    if (!serverId) return;
     let cancelled = false;
     void loadServerBundle(serverId).catch(() => {
       if (!cancelled) {
@@ -35,7 +36,10 @@ export function useServerBundle(serverId: string): {
 
   return {
     bundle,
-    loading: !bundle,
-    refresh: () => loadServerBundle(serverId, true),
+    loading: !!serverId && !bundle,
+    refresh: () =>
+      serverId
+        ? loadServerBundle(serverId, true)
+        : Promise.reject(new Error("No server selected")),
   };
 }

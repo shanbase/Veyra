@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -8,6 +8,10 @@ import { ServerSidebar } from "@/components/chat/ServerSidebar";
 import { ServerMembersPanel } from "@/components/chat/ServerMembersPanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { registerNativePush } from "@/lib/api/pushNotifications";
+import { useServerBundle } from "@/hooks/useServerBundle";
+import {
+  getLastChannelId, pickServerLandingChannel, setLastChannelId, visibleServerChannels,
+} from "@/lib/chat/lastChannel";
 import { BootScreen } from "@/components/BootScreen";
 import UsernameSetupGate from "@/components/UsernameSetupGate";
 
@@ -63,6 +67,62 @@ export default function ChatLayout() {
       setActiveConversationId(conversationId);
     }
   }, [conversationId, activeConversationId]);
+
+  // Server landing: entering a server (rail click, invite, settings back,
+  // deep link — anything landing on /s/:serverId with no ?ch=) goes straight
+  // to the channel you left off in, Discord-style. Fallback chain lives in
+  // pickServerLandingChannel (remembered → #general → first visible).
+  // entryResolvedFor marks this mount's entry as done so clearing ?ch=
+  // mid-session (mobile back button, channel delete) stays on the list
+  // instead of bouncing straight back into a channel; leaving and
+  // re-entering the server remounts/resets it via the serverId change.
+  const { bundle: serverBundle } = useServerBundle(serverId);
+  const entryResolvedForRef = useRef<string | null>(null);
+  const invalidRedirectForRef = useRef<string | null>(null);
+
+  // Remember the open channel per server (per user) on every switch.
+  useEffect(() => {
+    if (serverId && channelId && user?.id) {
+      setLastChannelId(user.id, serverId, channelId);
+    }
+  }, [serverId, channelId, user?.id]);
+
+  useEffect(() => {
+    if (!serverId || !user?.id) return;
+
+    if (channelId) {
+      entryResolvedForRef.current = serverId;
+      // Stale/deleted/hidden channel in the URL (or a remembered id whose
+      // channel vanished): once the bundle is known, fall back instead of
+      // rendering a dead pane. Guarded per channel id so a bundle refresh
+      // cannot loop this.
+      if (serverBundle && invalidRedirectForRef.current !== `${serverId}:${channelId}`) {
+        const visible = visibleServerChannels(serverBundle.channels);
+        if (visible.length > 0 && !visible.some((c) => c.id === channelId)) {
+          invalidRedirectForRef.current = `${serverId}:${channelId}`;
+          const target = pickServerLandingChannel(
+            serverBundle.channels,
+            getLastChannelId(user.id, serverId),
+          );
+          if (target && target.id !== channelId) {
+            setSearchParams({ ch: target.id }, { replace: true });
+          }
+        }
+      }
+      return;
+    }
+
+    if (entryResolvedForRef.current === serverId) return;
+    if (!serverBundle) return; // wait for channels; sidebar/members load meanwhile
+    entryResolvedForRef.current = serverId;
+    const target = pickServerLandingChannel(
+      serverBundle.channels,
+      getLastChannelId(user.id, serverId),
+    );
+    if (target) {
+      setSearchParams({ ch: target.id }, { replace: true });
+    }
+  }, [serverId, channelId, user?.id, serverBundle, setSearchParams]);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -234,7 +294,9 @@ export default function ChatLayout() {
               )}
               {channelPanes}
             </div>
-            {active === "server" && serverId && (
+            {/* Members always load for a server, even before a channel is
+                picked/open (entry redirect still resolving, empty server). */}
+            {serverId && (
               <div className="float-panel overflow-hidden flex-shrink-0">
                 <ServerMembersPanel serverId={serverId} />
               </div>
