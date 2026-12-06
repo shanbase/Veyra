@@ -2300,7 +2300,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
             }
 
             return (
-              <div key={message.id} className="relative overflow-hidden">
+              <div key={message.id} className="relative">
                 {isMobile && canPost && (
                   <div
                     className="absolute inset-y-0 left-0 flex items-center pl-3 sm:pl-4 pointer-events-none z-0 opacity-0 transition-opacity duration-200"
@@ -2322,7 +2322,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                   ref={(el) => {
                     if (el) messageRefs.current.set(message.id, el);
                   }}
-                  className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-500 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start overflow-hidden min-w-0 ${
+                  className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-500 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start min-w-0 ${
                     messageMentionsMe(message.content, myUsername) && message.sender_id !== user?.id
                       ? "ring-1 ring-destructive/40 bg-destructive/[0.04]"
                       : ""
@@ -2858,8 +2858,15 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         )}
                       </div>
 
+                      {/* Hover actions float over the row's top-right corner
+                          (Discord-style) instead of sitting in flow — in
+                          flow they forced every row to button height
+                          (28px), leaving dead space between chained
+                          single-line messages. Pointer-events stay off
+                          until the row itself is hovered/focused so the
+                          invisible toolbar never blocks the message above. */}
                       {isMobile ? null : (
-                      <div className="flex items-center gap-0.5 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity">
+                      <div className="pointer-events-none absolute -top-3 right-2 z-20 flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 opacity-0 shadow-md transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
                         <Button
                           size="icon"
                           variant="ghost"
