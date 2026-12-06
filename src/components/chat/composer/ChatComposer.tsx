@@ -7,7 +7,7 @@ import {
 } from "@/components/ui/popover";
 import { Sheet, SheetContent, SheetTrigger } from "@/components/ui/sheet";
 import {
-  Send, X, Reply, Paperclip, Play, Music, FileText, Mic, BarChart3, SmilePlus, CirclePlus,
+  SendHorizontal, X, Reply, Play, Music, FileText, Mic, BarChart3, Smile, Plus,
 } from "lucide-react";
 import type { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
@@ -38,6 +38,8 @@ interface ChatComposerProps {
   isEmpty: boolean;
   showQuickPresets: boolean;
   otherUser: Profile | null;
+  /** Destination label for the placeholder, e.g. "#general" or "@someone". */
+  messagePlaceholderLabel?: string;
   value: string;
   onValueChange: (value: string) => void;
   onTyping: () => void;
@@ -76,6 +78,7 @@ export function ChatComposer({
   isEmpty,
   showQuickPresets,
   otherUser,
+  messagePlaceholderLabel,
   value,
   onValueChange,
   onTyping,
@@ -188,9 +191,11 @@ export function ChatComposer({
     });
   };
 
-  const placeholder = isAnnouncements
-    ? "Message #announcements"
-    : undefined;
+  const placeholder = messagePlaceholderLabel
+    ? `Message ${messagePlaceholderLabel}`
+    : isAnnouncements
+      ? "Message #announcements"
+      : "Message";
 
   return (
     <form onSubmit={onSubmit} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 flex-shrink-0">
@@ -200,16 +205,14 @@ export function ChatComposer({
         </div>
       ) : null}
       {canPost && replyingTo && (
-        <div className="flex items-center gap-2 mb-1.5 mx-1 p-2 rounded-lg bg-muted/70 border border-border">
-          <Reply className="h-4 w-4 text-primary flex-shrink-0" />
-          <div className="flex-1 min-w-0">
-            <p className="text-xs font-medium text-primary">
+        <div className="-mb-1 flex items-center gap-2 rounded-t-lg bg-muted/70 px-3 py-2">
+          <Reply className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
+          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            <span className="font-medium text-foreground/80">
               Replying to {replyingTo.sender?.display_name || replyingTo.sender?.username || "Unknown"}
-            </p>
-            <p className="text-xs text-muted-foreground truncate">
-              {replyingTo.content || "[Image]"}
-            </p>
-          </div>
+            </span>
+            {replyingTo.content ? <span> — {replyingTo.content}</span> : null}
+          </p>
           <Button
             type="button"
             size="icon"
@@ -297,8 +300,8 @@ export function ChatComposer({
             </div>
           )}
 
-          {/* Discord-style chat bar: one rounded field, icons inside. */}
-          <div className="flex items-end gap-0.5 rounded-2xl border border-border/60 bg-card/70 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] px-1.5 py-1">
+          {/* Discord-style chat bar: one solid raised field, icons inside. */}
+          <div className={`flex items-end gap-0.5 bg-muted/70 px-2 py-1 ${replyingTo ? "-mt-1 rounded-b-lg rounded-t-none" : "rounded-lg"}`}>
             <input
               ref={fileInputRef}
               type="file"
@@ -315,7 +318,7 @@ export function ChatComposer({
               className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
               onClick={() => fileInputRef.current?.click()}
             >
-              <CirclePlus className="h-6 w-6" />
+              <Plus className="h-6 w-6" />
             </Button>
 
             {/* Live emoji preview: transparent-text textarea over a rendered
@@ -437,7 +440,7 @@ export function ChatComposer({
                       title="Send a GIF"
                       className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
                     >
-                      <span className="text-[10px] font-bold tracking-wide">GIF</span>
+                      <span className="rounded-[4px] border border-current px-1 py-px text-[9px] font-extrabold leading-none">GIF</span>
                     </Button>
                   </SheetTrigger>
                   <SheetContent
@@ -457,7 +460,7 @@ export function ChatComposer({
                       aria-label="Emoji and stickers"
                       className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
                     >
-                      <SmilePlus className="h-6 w-6" />
+                      <Smile className="h-6 w-6" />
                     </Button>
                   </SheetTrigger>
                   <SheetContent
@@ -488,7 +491,7 @@ export function ChatComposer({
                       title="Send a GIF"
                       className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
                     >
-                      <span className="text-[10px] font-bold tracking-wide">GIF</span>
+                      <span className="rounded-[4px] border border-current px-1 py-px text-[9px] font-extrabold leading-none">GIF</span>
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent
@@ -509,7 +512,7 @@ export function ChatComposer({
                       aria-label="Emoji and stickers"
                       className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
                     >
-                      <SmilePlus className="h-6 w-6" />
+                      <Smile className="h-6 w-6" />
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent className="w-auto border-none p-0 bg-transparent shadow-none" side="top" align="end">
@@ -543,9 +546,12 @@ export function ChatComposer({
             )}
 
             {value.trim() || mediaPreviews.length > 0 ? (
-              <Button type="submit" size="icon" disabled={sending} title="Send" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full">
-                <Send className="h-4 w-4" />
-              </Button>
+              <>
+                <div className="mx-1 h-6 w-px self-center bg-border" aria-hidden="true" />
+                <Button type="submit" size="icon" variant="ghost" disabled={sending} title="Send" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-foreground hover:text-foreground">
+                  <SendHorizontal className="h-5 w-5" />
+                </Button>
+              </>
             ) : (
               <Button
                 type="button"

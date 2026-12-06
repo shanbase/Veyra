@@ -37,7 +37,7 @@ import { MobileActionSheet } from "./MobileActionSheet";
 import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
   Smile, ArrowDown, Reply, MessageSquare,
-  Forward,
+  Forward, Crown,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
@@ -71,7 +71,8 @@ import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/re
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
-import { createThread } from "@/lib/chat/servers";
+import { createThread, getServer } from "@/lib/chat/servers";
+import { buildServerMemberRoleInfo, type ServerMemberRoleInfo } from "@/lib/chat/serverRoleInfo";
 
 
 
@@ -217,6 +218,36 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   // Server channel state — set when the conversation row is a server channel.
   const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
+  // Server-channel role presentation (name color, top-role chip, nickname,
+  // owner) keyed by user id — mirrors the members panel's Discord look.
+  const [activeServerId, setActiveServerId] = useState<string | null>(null);
+  const [serverMemberInfo, setServerMemberInfo] = useState<Record<string, ServerMemberRoleInfo>>({});
+  useEffect(() => {
+    if (!activeServerId) {
+      setServerMemberInfo({});
+      return;
+    }
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const detail = await getServer(activeServerId);
+        if (!cancelled) setServerMemberInfo(buildServerMemberRoleInfo(detail));
+      } catch {
+        // Role colors are decorative — headers fall back to plain names.
+      }
+    };
+    void load();
+    const ch = supabase
+      .channel(`chat-server-roles:${activeServerId}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `server_id=eq.${activeServerId}` }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_member_roles", filter: `server_id=eq.${activeServerId}` }, () => void load())
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_roles", filter: `server_id=eq.${activeServerId}` }, () => void load())
+      .subscribe();
+    return () => {
+      cancelled = true;
+      supabase.removeChannel(ch);
+    };
+  }, [activeServerId]);
   // Merged name->url map for every server the signed-in user belongs to.
   // Loaded once per user via the expressions store and shared with the
   // pickers, so custom emoji render in DMs/groups/global too — not just
@@ -1157,6 +1188,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     // loadServerExpressions warms the shared store for this server; the
     // merged map it feeds is what actually renders custom emoji everywhere.
     const serverIdForEmoji = conv?.server_id || null;
+    setActiveServerId(serverIdForEmoji);
     if (serverIdForEmoji) {
       void useExpressions.getState().loadServerExpressions(serverIdForEmoji);
     }
@@ -2214,6 +2246,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
             ) : null;
             const isEditing = editingMessageId === message.id;
             const groupedReactions = groupReactions(message.reactions || []);
+            const senderRoleInfo = message.sender_id ? serverMemberInfo[message.sender_id] : undefined;
+            const senderDisplayName = senderRoleInfo?.nickname || message.sender?.display_name || message.sender?.username || "Unknown";
 
             // In shared rooms, collapse messages from blocked users behind a
             // placeholder (their avatar, name and content stay hidden until
@@ -2461,10 +2495,27 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                           <button
                             type="button"
                             onClick={() => message.sender_id && setProfileUserId(message.sender_id)}
+                            style={senderRoleInfo?.color ? { color: senderRoleInfo.color } : undefined}
                             className="font-semibold text-[13px] sm:text-sm text-foreground truncate max-w-[58vw] sm:max-w-none hover:underline focus:outline-none focus-visible:underline cursor-pointer text-left"
                           >
-                            {message.sender?.display_name || message.sender?.username || "Unknown"}
+                            {senderDisplayName}
                           </button>
+                          {senderRoleInfo?.isOwner && (
+                            <span title="Server Owner" role="img" aria-label="Server Owner" className="inline-flex flex-shrink-0 text-amber-500">
+                              <Crown className="h-4 w-4" />
+                            </span>
+                          )}
+                          {senderRoleInfo?.roleName && (
+                            <span
+                              className="inline-flex max-w-[140px] flex-shrink-0 items-center gap-1 rounded bg-muted/60 px-1.5 py-px text-[10px] font-semibold leading-tight text-muted-foreground"
+                              style={senderRoleInfo.color ? { color: senderRoleInfo.color, backgroundColor: `color-mix(in srgb, ${senderRoleInfo.color} 16%, transparent)` } : undefined}
+                            >
+                              {senderRoleInfo.color && (
+                                <span className="h-1.5 w-1.5 flex-shrink-0 rounded-full" style={{ backgroundColor: senderRoleInfo.color }} />
+                              )}
+                              <span className="truncate">{senderRoleInfo.roleName}</span>
+                            </span>
+                          )}
                           <span className="text-xs text-muted-foreground">
                             {formatMessageDate(message.created_at)}
                           </span>
@@ -2500,14 +2551,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                             <button
                               type="button"
                               onClick={() => scrollToMessage(message.replied_message!.id)}
-                              className="mb-2 p-1.5 sm:p-2 rounded border-l-2 bg-muted/40 border-primary/50 w-full max-w-full text-left hover:bg-muted/60 transition-colors cursor-pointer overflow-hidden"
+                              className="mb-1 flex max-w-full items-center gap-1.5 text-left text-xs text-muted-foreground transition-colors hover:text-foreground"
                             >
-                              <p className="text-xs font-medium text-primary">
-                                {message.replied_message.sender?.display_name || message.replied_message.sender?.username || "Unknown"}
-                              </p>
-                              <p className="text-xs truncate text-muted-foreground min-w-0">
-                                {message.replied_message.content || "[Image]"}
-                              </p>
+                              <Reply className="h-3.5 w-3.5 flex-shrink-0" />
+                              <span className="flex-shrink-0 font-medium text-foreground/80">
+                                @{message.replied_message.sender?.display_name || message.replied_message.sender?.username || "Unknown"}
+                              </span>
+                              <span className="min-w-0 truncate">
+                                {message.replied_message.content?.startsWith("[[poll:")
+                                  ? "[Poll]"
+                                  : message.replied_message.content || "[Image]"}
+                              </span>
                             </button>
                           )}
                           {message.image_url && (() => {
@@ -2867,6 +2921,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         isEmpty={messages.length === 0}
         showQuickPresets={showQuickPresets}
         otherUser={otherUser}
+        messagePlaceholderLabel={
+          channelInfo?.name
+            ? `#${channelInfo.name}`
+            : channel === "global"
+              ? "#global-chat"
+              : isDM && isGroupConv && groupInfo.name
+                ? groupInfo.name
+                : isDM && otherUser
+                  ? `@${otherUser.display_name || otherUser.username}`
+                  : undefined
+        }
         value={newMessage}
         onValueChange={setNewMessage}
         onTyping={handleTyping}

@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { SmilePlus } from "lucide-react";
 import { useExpressions } from "@/lib/chat/expressionsStore";
 import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
 import { EmojiImage } from "@/components/chat/messages/EmojiImage";
@@ -89,12 +88,15 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
     return () => registerKeyHandler(() => false);
   }, [suggestions, activeIdx, onSelect, onDismiss, registerKeyHandler]);
 
-  const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; bottom: number; width: number } | null>(null);
   useEffect(() => {
     if (!anchorEl) return;
     const update = () => {
       const r = anchorEl.getBoundingClientRect();
-      setPos({ left: r.left, bottom: window.innerHeight - r.top + 6 });
+      // Discord stretches the panel to roughly the composer width, not a
+      // narrow dropdown anchored on the textarea alone.
+      const width = Math.max(300, Math.min(640, window.innerWidth - 16, r.width + 180));
+      setPos({ left: Math.min(r.left, window.innerWidth - width - 8), bottom: window.innerHeight - r.top + 6, width });
     };
     update();
     window.addEventListener("resize", update);
@@ -110,14 +112,14 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
   return (
     <div
       ref={panelRef}
-      style={{ position: "fixed", left: pos.left, bottom: pos.bottom, zIndex: 60 }}
-      className="w-72 max-w-[90vw] rounded-lg border border-border bg-popover shadow-lg overflow-hidden"
+      style={{ position: "fixed", left: pos.left, bottom: pos.bottom, width: pos.width, zIndex: 60 }}
+      className="max-w-[calc(100vw-16px)] rounded-lg border border-border/70 bg-popover shadow-xl overflow-hidden"
       onMouseDown={(e) => e.preventDefault()}
     >
-      <div className="px-3 py-1.5 text-[11px] uppercase tracking-wide text-muted-foreground border-b border-border flex items-center gap-1.5">
-        <SmilePlus className="h-3 w-3" /> Emoji matching “{query}”
+      <div className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
+        Emoji matching :{query}
       </div>
-      <div className="max-h-64 overflow-y-auto py-1">
+      <div className="max-h-72 overflow-y-auto px-1.5 pb-1.5 space-y-0.5">
         {suggestions.map((it, idx) => {
           const isActive = idx === activeIdx;
           return (
@@ -126,27 +128,23 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
               type="button"
               onMouseEnter={() => setActiveIdx(idx)}
               onClick={() => onSelect(it.name)}
-              className={`w-full flex items-center gap-2 px-3 py-1.5 text-sm text-left ${isActive ? "bg-accent" : ""}`}
+              className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[15px] ${isActive ? "bg-accent text-accent-foreground" : "text-foreground/90 hover:bg-accent/60"}`}
             >
-              <div className="h-7 w-7 rounded-md bg-muted flex items-center justify-center flex-shrink-0">
-                {it.url ? (
-                  <SignedChatImage
-                    src={it.url}
-                    alt={`:${it.name}:`}
-                    className="h-5 w-5 object-contain"
-                    placeholderClassName="h-5 w-5"
-                    draggable={false}
-                  />
-                ) : it.unicode ? (
-                  <EmojiImage emoji={it.unicode} size="reaction" />
-                ) : null}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="font-medium truncate">:{it.name}:</div>
-                <div className="text-xs text-muted-foreground truncate">
-                  {it.url ? (it.serverName ? `Custom emoji · ${it.serverName}` : "Custom emoji") : "Emoji"}
-                </div>
-              </div>
+              {it.url ? (
+                <SignedChatImage
+                  src={it.url}
+                  alt={`:${it.name}:`}
+                  className="h-6 w-6 flex-shrink-0 object-contain"
+                  placeholderClassName="h-6 w-6"
+                  draggable={false}
+                />
+              ) : it.unicode ? (
+                <EmojiImage emoji={it.unicode} size="picker" className="flex-shrink-0" />
+              ) : null}
+              <span className="flex-1 truncate font-medium">:{it.name}:</span>
+              {it.url && it.serverName && (
+                <span className="truncate text-xs text-muted-foreground">{it.serverName}</span>
+              )}
             </button>
           );
         })}
