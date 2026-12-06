@@ -4,7 +4,8 @@ import { Plus, Compass, MessageSquare } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { listMyServers, type ServerSummary } from "@/lib/chat/servers";
+import { type ServerSummary } from "@/lib/chat/servers";
+import { getCachedMyServers, loadMyServers } from "@/lib/chat/serverCache";
 import { supabase } from "@/integrations/supabase/client";
 import { CreateServerDialog } from "@/components/chat/dialogs/CreateServerDialog";
 import { JoinServerDialog } from "@/components/chat/dialogs/JoinServerDialog";
@@ -85,13 +86,13 @@ function RailButton({
 
 export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps) {
   const navigate = useNavigate();
-  const [servers, setServers] = useState<ServerSummary[]>([]);
+  const [servers, setServers] = useState<ServerSummary[]>(() => getCachedMyServers() ?? []);
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const params = useParams();
 
-  const refresh = () => {
-    listMyServers().then(setServers).catch(() => {});
+  const refresh = (force = false) => {
+    loadMyServers(force).then(setServers).catch(() => {});
   };
 
   useEffect(() => {
@@ -158,7 +159,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
         open={showCreate}
         onOpenChange={setShowCreate}
         onCreated={(serverId, channelId) => {
-          refresh();
+          refresh(true);
           selectServer(serverId);
           // land directly in the default channel
           if (channelId) navigate(`/s/${serverId}?ch=${channelId}`, { replace: true });
@@ -168,7 +169,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
         open={showJoin}
         onOpenChange={setShowJoin}
         onJoined={(serverId, channelId) => {
-          refresh();
+          refresh(true);
           selectServer(serverId);
           if (channelId) navigate(`/s/${serverId}?ch=${channelId}`, { replace: true });
         }}

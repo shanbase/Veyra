@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Hash, Plus, ChevronDown, ChevronRight, Settings, LogOut, UserPlus,
@@ -18,10 +18,12 @@ import { toast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  getServer, listServerChannels, createChannel, deleteChannel,
+  createChannel, deleteChannel,
   deleteCategory, updateChannel,
   createServerInvite, leaveServer, type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
+import { useServerBundle } from "@/hooks/useServerBundle";
+import { loadServerBundle } from "@/lib/chat/serverCache";
 import { hasPerm, PERMISSIONS, permBits } from "@/lib/chat/permissions";
 import { InviteDialog } from "./dialogs/InviteDialog";
 import { ChannelPermissionsDialog } from "./dialogs/ChannelPermissionsDialog";
@@ -36,14 +38,18 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const navigate = useNavigate();
   const params = useParams();
   const [searchParams] = useSearchParams();
-  const [detail, setDetail] = useState<ServerDetail | null>(null);
-  const [categories, setCategories] = useState<ServerCategory[]>([]);
-  const [channels, setChannels] = useState<ServerChannel[]>([]);
+  // SWR bundle: cached paint + background refresh. Realtime bursts are
+  // debounced into one refresh instead of a full refetch per event.
+  const { bundle, refresh: refreshBundle } = useServerBundle(serverId);
+  const detail = bundle?.detail ?? null;
+  const categories = useMemo(() => bundle?.categories ?? [], [bundle]);
+  const channels = useMemo(() => bundle?.channels ?? [], [bundle]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [inviteOpen, setInviteOpen] = useState(false);
   const [renamingChannel, setRenamingChannel] = useState<ServerChannel | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const [permsChannel, setPermsChannel] = useState<ServerChannel | null>(null);
+  const refreshTimer = useRef<number | null>(null);
 
   const myBits = permBits(detail?.my_permissions);
   const canManageChannels = detail?.is_owner || hasPerm(myBits, PERMISSIONS.MANAGE_CHANNELS);
@@ -53,32 +59,45 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
 
   const refresh = useCallback(async () => {
     try {
-      const [d, ch] = await Promise.all([getServer(serverId), listServerChannels(serverId)]);
-      setDetail(d);
-      setCategories(ch.categories);
-      setChannels(ch.channels.filter((c) => c.kind === "channel"));
+      await refreshBundle();
     } catch (error: any) {
       toast({ title: "Couldn't load server", description: error.message, variant: "destructive" });
       navigate("/chat", { replace: true });
     }
-  }, [serverId, navigate]);
+  }, [refreshBundle, navigate]);
 
+  // Initial load error → bounce home (only when nothing is cached).
   useEffect(() => {
-    setDetail(null);
-    refresh();
+    if (bundle) return;
+    let cancelled = false;
+    loadServerBundle(serverId).catch(() => {
+      if (!cancelled) navigate("/chat", { replace: true });
+    });
+    return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverId]);
 
-  // Live refresh on server realtime events.
+  // Live refresh on server realtime events — debounced: a burst of change
+  // notices (e.g. layout reorder touching many rows) collapses to one fetch.
   useEffect(() => {
+    const scheduleRefresh = () => {
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+      refreshTimer.current = window.setTimeout(() => {
+        refreshTimer.current = null;
+        void refreshBundle().catch(() => {});
+      }, 250);
+    };
     const ch = supabase
       .channel(`server-sidebar:${serverId}`)
-      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: `server_id=eq.${serverId}` }, () => refresh())
-      .on("postgres_changes", { event: "*", schema: "public", table: "server_categories", filter: `server_id=eq.${serverId}` }, () => refresh())
-      .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `server_id=eq.${serverId}` }, () => refresh())
+      .on("postgres_changes", { event: "*", schema: "public", table: "conversations", filter: `server_id=eq.${serverId}` }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_categories", filter: `server_id=eq.${serverId}` }, scheduleRefresh)
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `server_id=eq.${serverId}` }, scheduleRefresh)
       .subscribe();
-    return () => { supabase.removeChannel(ch); };
-  }, [serverId, refresh]);
+    return () => {
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+      supabase.removeChannel(ch);
+    };
+  }, [serverId, refreshBundle]);
 
   const uncategorized = useMemo(
     () => channels.filter((c) => !c.category_id).sort((a, b) => a.position - b.position),

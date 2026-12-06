@@ -126,6 +126,85 @@ export async function computeChannelPermissions(userId, channelId, connection = 
   return bits;
 }
 
+// Batched channel permissions for one user across a whole server: base bits
+// once, then one overwrites query + one role-id lookup for the lot. Returns
+// Map<channelId, bigint>. Replaces N× computeChannelPermissions calls —
+// listServerChannels used to issue ~5 queries per channel (owner, membership,
+// roles, overwrites, and one query per overwrite role).
+export async function computeServerChannelPermissions(userId, serverId, channelIds, connection = pool) {
+  const result = new Map();
+  if (!channelIds.length) return result;
+  const empty = () => { for (const id of channelIds) result.set(id, 0n); };
+
+  if (await isServerOwner(userId, serverId, connection)) {
+    for (const id of channelIds) result.set(id, OWNER_PERMISSIONS);
+    return result;
+  }
+  const [memberRows] = await connection.execute(
+    'SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
+    [serverId, userId],
+  );
+  if (!memberRows.length) { empty(); return result; }
+
+  const [roleRows] = await connection.execute(
+    `SELECT r.permissions, r.is_everyone FROM server_roles r
+     WHERE r.server_id = ? AND (r.is_everyone = TRUE OR r.id IN (
+       SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?
+     ))`,
+    [serverId, serverId, userId],
+  );
+  let baseBits = 0n;
+  for (const row of roleRows) baseBits |= BigInt(row.permissions || 0);
+  if (hasPerm(baseBits, PERMISSIONS.ADMINISTRATOR)) {
+    for (const id of channelIds) result.set(id, OWNER_PERMISSIONS);
+    return result;
+  }
+
+  // @everyone role id (for overwrite classification) + caller's role ids.
+  const [everyoneRows] = await connection.execute(
+    'SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = TRUE LIMIT 1',
+    [serverId],
+  );
+  const everyoneRoleId = everyoneRows[0]?.id || null;
+  const [myRoleRows] = await connection.execute(
+    'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
+    [serverId, userId],
+  );
+  const myRoleIds = new Set(myRoleRows.map((r) => r.role_id));
+
+  const [overwrites] = await connection.execute(
+    `SELECT conversation_id, allow, deny, role_id, member_id
+     FROM channel_overwrites
+     WHERE conversation_id IN (${channelIds.map(() => '?').join(',')})`,
+    channelIds,
+  );
+  const byChannel = new Map();
+  for (const ow of overwrites) {
+    if (!byChannel.has(ow.conversation_id)) {
+      byChannel.set(ow.conversation_id, { everyoneAllow: 0n, everyoneDeny: 0n, roleAllow: 0n, roleDeny: 0n, memberAllow: 0n, memberDeny: 0n });
+    }
+    const agg = byChannel.get(ow.conversation_id);
+    const allow = BigInt(ow.allow || 0), deny = BigInt(ow.deny || 0);
+    if (ow.member_id) {
+      if (ow.member_id === userId) { agg.memberAllow |= allow; agg.memberDeny |= deny; }
+    } else if (ow.role_id) {
+      if (ow.role_id === everyoneRoleId) { agg.everyoneAllow |= allow; agg.everyoneDeny |= deny; }
+      else if (myRoleIds.has(ow.role_id)) { agg.roleAllow |= allow; agg.roleDeny |= deny; }
+    }
+  }
+  for (const id of channelIds) {
+    let bits = baseBits;
+    const agg = byChannel.get(id);
+    if (agg) {
+      bits &= ~agg.everyoneDeny; bits |= agg.everyoneAllow;
+      bits &= ~agg.roleDeny; bits |= agg.roleAllow;
+      bits &= ~agg.memberDeny; bits |= agg.memberAllow;
+    }
+    result.set(id, bits);
+  }
+  return result;
+}
+
 // Server-level permission check (no channel context): owner OR union of
 // @everyone + assigned role bits.
 export async function computeServerPermissions(userId, serverId, connection = pool) {

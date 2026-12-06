@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pool, readPool, isPostgres } from '../../core/db.mjs';
 import { boolParam } from './shared.mjs';
-import { PERMISSIONS, DEFAULT_EVERYONE_PERMISSIONS, OWNER_PERMISSIONS, computeChannelPermissions, hasPerm, isServerOwner, computeServerPermissions } from './permissions.mjs';
+import { PERMISSIONS, DEFAULT_EVERYONE_PERMISSIONS, OWNER_PERMISSIONS, computeChannelPermissions, computeServerChannelPermissions, hasPerm, isServerOwner, computeServerPermissions } from './permissions.mjs';
 import { getUnreadCounts } from '../../services/redis.mjs';
 
 const newId = () => randomUUID();
@@ -73,6 +73,7 @@ export async function createServer(userId, name, iconUrl = null) {
   const connection = await pool.getConnection();
   const serverId = newId();
   const channelId = newId();
+  const categoryId = newId();
   try {
     await connection.beginTransaction();
     await connection.execute(
@@ -89,11 +90,16 @@ export async function createServer(userId, name, iconUrl = null) {
        VALUES (?, ?, '@everyone', ?, 0, TRUE)`,
       [newId(), serverId, String(DEFAULT_EVERYONE_PERMISSIONS)],
     );
-    // Default #general channel.
+    // Default "Text Channels" category + #general inside it (Discord parity —
+    // a server never starts with a loose, uncategorized channel).
     await connection.execute(
-      `INSERT INTO conversations (id, is_group, name, created_by, server_id, kind, position, topic)
-       VALUES (?, FALSE, 'general', ?, ?, 'channel', 0, 'General discussion')`,
-      [channelId, userId, serverId],
+      'INSERT INTO server_categories (id, server_id, name, position) VALUES (?, ?, ?, 0)',
+      [categoryId, serverId, 'Text Channels'],
+    );
+    await connection.execute(
+      `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic)
+       VALUES (?, FALSE, 'general', ?, ?, ?, 'channel', 0, 'General discussion')`,
+      [channelId, userId, serverId, categoryId],
     );
     await addChannelMember(channelId, userId, 'owner', connection);
     await connection.commit();
@@ -121,39 +127,46 @@ export async function listMyServers(userId) {
 }
 
 export async function getServer(userId, serverId) {
-  await requireMembership(userId, serverId);
-  const [servers] = await readPool().execute('SELECT * FROM servers WHERE id = ?', [serverId]);
-  const [members] = await readPool().execute(
-    `SELECT sm.user_id, sm.nickname, sm.joined_at, p.username, p.display_name, p.avatar_url
-     FROM server_members sm JOIN profiles p ON p.id = sm.user_id
-     WHERE sm.server_id = ? ORDER BY sm.joined_at ASC`,
-    [serverId],
-  );
-  const [roles] = await readPool().execute(
-    'SELECT * FROM server_roles WHERE server_id = ? ORDER BY position ASC',
-    [serverId],
-  );
-  const [myRoles] = await readPool().execute(
-    'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
-    [serverId, userId],
-  );
-  const [memberRoles] = await readPool().execute(
-    'SELECT user_id, role_id FROM server_member_roles WHERE server_id = ?',
-    [serverId],
-  );
+  // Membership + all reads are independent — fan out concurrently instead of
+  // six sequential round trips. computeServerPermissions re-checks membership
+  // only on the non-owner path, which is still one cheap indexed probe.
+  const [servers, members, roles, myRoles, memberRoles, isOwner] = await Promise.all([
+    readPool().execute('SELECT * FROM servers WHERE id = ?', [serverId]).then(([r]) => r),
+    readPool().execute(
+      `SELECT sm.user_id, sm.nickname, sm.joined_at, p.username, p.display_name, p.avatar_url
+       FROM server_members sm JOIN profiles p ON p.id = sm.user_id
+       WHERE sm.server_id = ? ORDER BY sm.joined_at ASC`,
+      [serverId],
+    ).then(([r]) => r),
+    readPool().execute(
+      'SELECT * FROM server_roles WHERE server_id = ? ORDER BY position ASC',
+      [serverId],
+    ).then(([r]) => r),
+    readPool().execute(
+      'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
+      [serverId, userId],
+    ).then(([r]) => r),
+    readPool().execute(
+      'SELECT user_id, role_id FROM server_member_roles WHERE server_id = ?',
+      [serverId],
+    ).then(([r]) => r),
+    isServerOwner(userId, serverId, readPool()),
+  ]);
+  if (!servers.length) throw new Error('Server not found.');
+  const isMember = members.some((m) => m.user_id === userId);
+  if (!isMember) throw new Error('You are not a member of this server.');
   const rolesByUser = new Map();
   for (const mr of memberRoles) {
     if (!rolesByUser.has(mr.user_id)) rolesByUser.set(mr.user_id, []);
     rolesByUser.get(mr.user_id).push(mr.role_id);
   }
-  const isOwner = await isServerOwner(userId, serverId);
   return {
     server: servers[0],
     members: members.map((m) => ({ ...m, role_ids: rolesByUser.get(m.user_id) || [] })),
     roles: roles.map((r) => ({ ...r, permissions: String(r.permissions) })),
     my_role_ids: myRoles.map((r) => r.role_id),
     is_owner: isOwner,
-    my_permissions: String(isOwner ? OWNER_PERMISSIONS : await computeServerPermissions(userId, serverId)),
+    my_permissions: String(isOwner ? OWNER_PERMISSIONS : await computeServerPermissions(userId, serverId, readPool())),
   };
 }
 
@@ -197,26 +210,34 @@ export async function deleteServer(userId, serverId) {
 
 export async function listServerChannels(userId, serverId) {
   await requireMembership(userId, serverId);
-  const [categories] = await readPool().execute(
-    'SELECT * FROM server_categories WHERE server_id = ? ORDER BY position ASC, created_at ASC',
-    [serverId],
-  );
-  const [channels] = await readPool().execute(
-    `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id,
-       COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_message_at
-     FROM conversations c
-     WHERE c.server_id = ? AND c.kind = 'channel'
-     ORDER BY c.position ASC, c.created_at ASC`,
-    [serverId],
-  );
-  const unread = await getUnreadCounts(userId);
-  // Attach the caller's effective permissions per channel so the client can
-  // hide/disable actions without a second round trip per channel.
-  const withPerms = await Promise.all(channels.map(async (ch) => ({
+  const [categoriesRaw, channelsRaw] = await Promise.all([
+    readPool().execute(
+      'SELECT * FROM server_categories WHERE server_id = ? ORDER BY position ASC, created_at ASC',
+      [serverId],
+    ).then(([rows]) => rows),
+    readPool().execute(
+      `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id,
+         COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_message_at
+       FROM conversations c
+       WHERE c.server_id = ? AND c.kind = 'channel'
+       ORDER BY c.position ASC, c.created_at ASC`,
+      [serverId],
+    ).then(([rows]) => rows),
+  ]);
+  const categories = categoriesRaw;
+  const channels = channelsRaw;
+  // Unread scoped to this server's channels + batched permissions, concurrently.
+  const [unread, permMap] = await Promise.all([
+    getUnreadCounts(userId, channels.map((ch) => ch.id)).catch(() => ({})),
+    computeServerChannelPermissions(
+      userId, serverId, channels.map((ch) => ch.id), readPool(),
+    ).catch(() => new Map()),
+  ]);
+  const withPerms = channels.map((ch) => ({
     ...ch,
     unread_count: Number(unread[String(ch.id)] || 0),
-    permissions: String(await computeChannelPermissions(userId, ch.id)),
-  })));
+    permissions: String(permMap.get(ch.id) ?? 0n),
+  }));
   return { categories, channels: withPerms };
 }
 
@@ -345,6 +366,97 @@ export async function deleteCategory(userId, categoryId) {
   await pool.execute('DELETE FROM server_categories WHERE id = ?', [categoryId]);
   audit(userId, catRows[0].server_id, 'category.delete', 'category', categoryId, { name: catRows[0].name });
   return null;
+}
+
+// Persist a full channel/category layout in one transaction. `categories` is
+// the ordered list of {id, channelIds[]} groups (highest first); channels not
+// listed under any category land in the uncategorized bucket. Positions are
+// renumbered per scope: categories by group order, channels by their order
+// within (category, then global creation order as tiebreak is not needed —
+// the client sends the exact intended sequence). Every id is validated to
+// belong to this server; duplicates/unknown ids reject the whole batch.
+export async function reorderServerLayout(userId, serverId, layout) {
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to reorder channels.');
+
+  const groups = Array.isArray(layout?.categories) ? layout.categories : [];
+  const uncategorizedIds = Array.isArray(layout?.uncategorized) ? layout.uncategorized.map(String) : [];
+
+  const categoryIds = [];
+  const channelAssignments = []; // {id, categoryId, position}
+  const seenChannels = new Set();
+  const seenCategories = new Set();
+
+  for (let gi = 0; gi < groups.length; gi++) {
+    const group = groups[gi] || {};
+    const catId = group.id ? String(group.id) : null;
+    if (catId) {
+      if (seenCategories.has(catId)) throw new Error('Duplicate category in layout.');
+      seenCategories.add(catId);
+      categoryIds.push(catId);
+    }
+    const ids = Array.isArray(group.channels) ? group.channels : [];
+    for (let ci = 0; ci < ids.length; ci++) {
+      const chId = String(ids[ci]);
+      if (seenChannels.has(chId)) throw new Error('Duplicate channel in layout.');
+      seenChannels.add(chId);
+      channelAssignments.push({ id: chId, categoryId: catId, position: ci });
+    }
+  }
+  for (let ci = 0; ci < uncategorizedIds.length; ci++) {
+    const chId = uncategorizedIds[ci];
+    if (seenChannels.has(chId)) throw new Error('Duplicate channel in layout.');
+    seenChannels.add(chId);
+    channelAssignments.push({ id: chId, categoryId: null, position: ci });
+  }
+
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    // Validate ownership in bulk — every id must belong to this server.
+    if (categoryIds.length) {
+      const [catRows] = await connection.execute(
+        `SELECT id FROM server_categories WHERE server_id = ? AND id IN (${categoryIds.map(() => '?').join(',')})`,
+        [serverId, ...categoryIds],
+      );
+      if (catRows.length !== categoryIds.length) throw new Error('One or more categories are invalid for this server.');
+    }
+    if (channelAssignments.length) {
+      const ids = channelAssignments.map((a) => a.id);
+      const [chRows] = await connection.execute(
+        `SELECT id FROM conversations WHERE server_id = ? AND kind = 'channel' AND id IN (${ids.map(() => '?').join(',')})`,
+        [serverId, ...ids],
+      );
+      if (chRows.length !== ids.length) throw new Error('One or more channels are invalid for this server.');
+    }
+    // Category positions: group order, 0-based.
+    for (let i = 0; i < categoryIds.length; i++) {
+      await connection.execute(
+        'UPDATE server_categories SET position = ? WHERE id = ? AND server_id = ?',
+        [i, categoryIds[i], serverId],
+      );
+    }
+    // Channel category + position. Positions are scoped per category by the
+    // client (order within group), matching how the sidebar sorts.
+    for (const a of channelAssignments) {
+      await connection.execute(
+        'UPDATE conversations SET category_id = ?, position = ? WHERE id = ? AND server_id = ?',
+        [a.categoryId, a.position, a.id, serverId],
+      );
+    }
+    await connection.commit();
+    audit(userId, serverId, 'channel.reorder', 'server', serverId, {
+      categories: categoryIds.length,
+      channels: channelAssignments.length,
+    });
+    return null;
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }
 
 // --- Invites & membership ----------------------------------------------------

@@ -1,15 +1,36 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/hooks/use-toast";
-import { Hash, FolderPlus, Plus, X, Loader2 } from "lucide-react";
+import { Hash, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight } from "lucide-react";
+import { cn } from "@/lib/utils";
 import {
-  createChannel, createCategory,
+  createChannel, createCategory, reorderServerLayout,
   type ServerChannel, type ServerCategory,
 } from "@/lib/chat/servers";
+import {
+  DndContext,
+  DragOverlay,
+  closestCenter,
+  KeyboardSensor,
+  PointerSensor,
+  useSensor,
+  useSensors,
+  useDroppable,
+  type DragEndEvent,
+  type DragStartEvent,
+} from "@dnd-kit/core";
+import {
+  SortableContext,
+  sortableKeyboardCoordinates,
+  verticalListSortingStrategy,
+  useSortable,
+  arrayMove,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
 
 interface ChannelsSectionProps {
   serverId: string;
@@ -19,6 +40,111 @@ interface ChannelsSectionProps {
   onChanged: () => void;
 }
 
+interface LayoutGroup {
+  categoryId: string | null; // null = uncategorized bucket
+  channelIds: string[];
+}
+
+const UNCATEGORIZED_KEY = "__uncategorized__";
+
+function buildLayout(categories: ServerCategory[], channels: ServerChannel[]): LayoutGroup[] {
+  const sortedCats = [...categories].sort((a, b) => a.position - b.position);
+  const groups: LayoutGroup[] = sortedCats.map((cat) => ({
+    categoryId: cat.id,
+    channelIds: channels
+      .filter((c) => c.category_id === cat.id)
+      .sort((a, b) => a.position - b.position)
+      .map((c) => c.id),
+  }));
+  groups.push({
+    categoryId: null,
+    channelIds: channels
+      .filter((c) => !c.category_id)
+      .sort((a, b) => a.position - b.position)
+      .map((c) => c.id),
+  });
+  return groups;
+}
+
+function channelById(channels: ServerChannel[], id: string): ServerChannel | undefined {
+  return channels.find((c) => c.id === id);
+}
+
+/** Sortable channel row with a drag handle. */
+function SortableChannelRow({
+  channel,
+  canManage,
+}: {
+  channel: ServerChannel;
+  canManage: boolean;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: channel.id,
+    disabled: !canManage,
+  });
+  const style: React.CSSProperties = {
+    transform: CSS.Transform.toString(transform),
+    transition,
+    zIndex: isDragging ? 30 : undefined,
+    opacity: isDragging ? 0.85 : undefined,
+  };
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={cn(
+        "flex items-center gap-1 rounded-md px-2 py-1.5 text-sm text-muted-foreground",
+        isDragging && "bg-sidebar-accent shadow-lg",
+      )}
+    >
+      <button
+        type="button"
+        {...attributes}
+        {...listeners}
+        disabled={!canManage}
+        aria-label={canManage ? `Drag ${channel.name} to reorder or move between categories` : channel.name}
+        title={canManage ? "Drag to reorder, or drop onto a category" : undefined}
+        className={cn(
+          "h-7 w-5 flex items-center justify-center flex-shrink-0 touch-none",
+          canManage ? "cursor-grab active:cursor-grabbing hover:text-foreground" : "opacity-40 cursor-not-allowed",
+        )}
+      >
+        <GripVertical className="h-3.5 w-3.5" />
+      </button>
+      <Hash className="h-4 w-4 flex-shrink-0 opacity-70" />
+      <span className="truncate">{channel.name}</span>
+      {channel.topic && <span className="truncate text-xs opacity-70 hidden sm:inline">— {channel.topic}</span>}
+    </div>
+  );
+}
+
+/** Droppable wrapper for a category (or the uncategorized bucket). Highlights
+ *  while a channel is dragged over it. Accepts: channel ids + category ids
+ *  (dropping a category channel onto it reassigns; dropping onto a channel
+ *  row is handled by sortable reorder). */
+function DroppableGroup({
+  groupKey,
+  isActive,
+  children,
+}: {
+  groupKey: string;
+  isActive: boolean;
+  children: React.ReactNode;
+}) {
+  const { setNodeRef, isOver } = useDroppable({ id: groupKey, disabled: !isActive });
+  return (
+    <div
+      ref={setNodeRef}
+      className={cn(
+        "rounded-md transition-colors",
+        isOver && isActive && "bg-primary/10 ring-1 ring-primary/40",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
 export function ChannelsSection({ serverId, channels, categories, canManage, onChanged }: ChannelsSectionProps) {
   const [creatingChannel, setCreatingChannel] = useState(false);
   const [creatingCategory, setCreatingCategory] = useState(false);
@@ -26,11 +152,87 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
   const [channelCategory, setChannelCategory] = useState<string>("none");
   const [categoryName, setCategoryName] = useState("");
   const [busy, setBusy] = useState(false);
+  const [layout, setLayout] = useState<LayoutGroup[] | null>(null);
+  const [activeChannel, setActiveChannel] = useState<ServerChannel | null>(null);
+  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
+  const [saving, setSaving] = useState(false);
 
-  const sortedCategories = [...categories].sort((a, b) => a.position - b.position);
-  const uncategorized = channels
-    .filter((c) => !c.category_id)
-    .sort((a, b) => a.position - b.position);
+  // Local layout wins while dragging; otherwise derive from server props.
+  const derived = useMemo(() => buildLayout(categories, channels), [categories, channels]);
+  const groups = layout ?? derived;
+  const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
+
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
+
+  const persistLayout = async (next: LayoutGroup[]) => {
+    const categorized = next.filter((g) => g.categoryId !== null);
+    const uncat = next.find((g) => g.categoryId === null);
+    setSaving(true);
+    try {
+      await reorderServerLayout(serverId, {
+        categories: categorized.map((g) => ({ id: g.categoryId, channels: g.channelIds })),
+        uncategorized: uncat?.channelIds ?? [],
+      });
+      setLayout(null);
+      onChanged();
+    } catch (error: any) {
+      setLayout(null);
+      toast({ title: "Couldn't save layout", description: error.message, variant: "destructive" });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDragStart = (event: DragStartEvent) => {
+    const ch = channelById(channels, String(event.active.id));
+    if (ch) setActiveChannel(ch);
+  };
+
+  const handleDragEnd = (event: DragEndEvent) => {
+    setActiveChannel(null);
+    const { active, over } = event;
+    if (!over || !canManage || saving) return;
+    const activeId = String(active.id);
+    const overId = String(over.id);
+    if (activeId === overId) return;
+
+    const current = groups.map((g) => ({ ...g, channelIds: [...g.channelIds] }));
+    const findGroup = (channelId: string) => current.findIndex((g) => g.channelIds.includes(channelId));
+    const srcIdx = findGroup(activeId);
+    if (srcIdx < 0) return;
+
+    // Case 1: dropped on a category header / uncategorized bucket → move there.
+    const dropGroupIdx = current.findIndex(
+      (g) => (g.categoryId ?? UNCATEGORIZED_KEY) === overId,
+    );
+    if (dropGroupIdx >= 0 && overId !== activeId) {
+      const [moved] = current[srcIdx].channelIds.splice(current[srcIdx].channelIds.indexOf(activeId), 1);
+      current[dropGroupIdx].channelIds.push(moved);
+      setLayout(current);
+      void persistLayout(current);
+      return;
+    }
+
+    // Case 2: dropped on another channel → reorder within/across groups.
+    const dstIdx = findGroup(overId);
+    if (dstIdx < 0) return;
+    if (srcIdx === dstIdx) {
+      const ids = current[srcIdx].channelIds;
+      const oldIndex = ids.indexOf(activeId);
+      const newIndex = ids.indexOf(overId);
+      if (oldIndex < 0 || newIndex < 0) return;
+      current[srcIdx].channelIds = arrayMove(ids, oldIndex, newIndex);
+    } else {
+      const [moved] = current[srcIdx].channelIds.splice(current[srcIdx].channelIds.indexOf(activeId), 1);
+      const insertAt = current[dstIdx].channelIds.indexOf(overId);
+      current[dstIdx].channelIds.splice(insertAt, 0, moved);
+    }
+    setLayout(current);
+    void persistLayout(current);
+  };
 
   const handleCreateChannel = async () => {
     const name = channelName.trim().toLowerCase().replace(/\s+/g, "-");
@@ -68,13 +270,56 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
     }
   };
 
-  const channelRow = (c: ServerChannel) => (
-    <div key={c.id} className="flex items-center gap-2 px-3 py-1.5 text-sm text-muted-foreground">
-      <Hash className="h-4 w-4 flex-shrink-0 opacity-70" />
-      <span className="truncate">{c.name}</span>
-      {c.topic && <span className="truncate text-xs opacity-70 hidden sm:inline">— {c.topic}</span>}
-    </div>
-  );
+  const renderGroup = (group: LayoutGroup, isUncategorized: boolean) => {
+    const catId = group.categoryId;
+    const cat = catId ? categoryById.get(catId) : null;
+    const isCollapsed = catId ? !!collapsed[catId] : false;
+    const groupKey = catId ?? UNCATEGORIZED_KEY;
+
+    return (
+      <div key={groupKey} className={cn(!isUncategorized && "pt-1")}>
+        <DroppableGroup groupKey={groupKey} isActive={canManage}>
+          <div className="flex items-center gap-1 px-2 py-1">
+            {catId ? (
+              <button
+                type="button"
+                className="flex items-center gap-1 flex-1 min-w-0 text-left"
+                onClick={() => setCollapsed((prev) => ({ ...prev, [catId]: !prev[catId] }))}
+              >
+                {isCollapsed ? <ChevronRight className="h-3.5 w-3.5 text-muted-foreground" /> : <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" />}
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground truncate">
+                  {cat?.name ?? "Category"}
+                </span>
+              </button>
+            ) : (
+              <p className="px-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                Uncategorized
+              </p>
+            )}
+            <span className="text-[10px] tabular-nums text-muted-foreground/70">{group.channelIds.length}</span>
+          </div>
+          {!isCollapsed && (
+            <div className="px-1 pb-1">
+              <SortableContext items={group.channelIds} strategy={verticalListSortingStrategy}>
+                {group.channelIds.map((id) => {
+                  const ch = channelById(channels, id);
+                  return ch ? <SortableChannelRow key={id} channel={ch} canManage={canManage} /> : null;
+                })}
+              </SortableContext>
+              {group.channelIds.length === 0 && (
+                <p className="px-3 py-1.5 text-xs text-muted-foreground/70 italic">
+                  {isUncategorized ? "—" : "No channels — drag one here"}
+                </p>
+              )}
+            </div>
+          )}
+        </DroppableGroup>
+      </div>
+    );
+  };
+
+  const categorizedGroups = groups.filter((g) => g.categoryId !== null);
+  const uncatGroup = groups.find((g) => g.categoryId === null);
 
   return (
     <div className="space-y-6">
@@ -83,6 +328,8 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
           <h2 className="text-lg font-semibold">Channels</h2>
           <p className="text-sm text-muted-foreground mt-0.5">
             Organize conversations into categories and channels.
+            {canManage && " Drag channels to reorder them, or drop onto a category to move them."}
+            {saving && <Loader2 className="ml-1 inline h-3 w-3 animate-spin" />}
           </p>
         </div>
         {canManage && (
@@ -97,41 +344,25 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
         )}
       </div>
 
-      {/* Structure overview */}
-      <div className="rounded-lg border border-border bg-sidebar/30 divide-y divide-border overflow-hidden">
-        {sortedCategories.map((cat) => {
-          const catChannels = channels
-            .filter((c) => c.category_id === cat.id)
-            .sort((a, b) => a.position - b.position);
-          return (
-            <div key={cat.id}>
-              <p className="px-3 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                {cat.name}
-              </p>
-              {catChannels.length === 0 ? (
-                <p className="px-3 pb-2 text-xs text-muted-foreground/70 italic">No channels</p>
-              ) : (
-                catChannels.map(channelRow)
-              )}
+      <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
+        <div className="rounded-lg border border-border bg-sidebar/30 divide-y divide-border overflow-hidden p-1.5">
+          {categorizedGroups.map((g) => renderGroup(g, false))}
+          {uncatGroup && uncatGroup.channelIds.length > 0 && renderGroup(uncatGroup, true)}
+          {channels.length === 0 && (
+            <p className="px-3 py-6 text-sm text-muted-foreground text-center">No channels yet.</p>
+          )}
+        </div>
+        <DragOverlay>
+          {activeChannel ? (
+            <div className="flex items-center gap-1.5 rounded-md bg-sidebar-accent shadow-xl px-2.5 py-1.5 text-sm cursor-grabbing">
+              <GripVertical className="h-3.5 w-3.5 text-muted-foreground" />
+              <Hash className="h-4 w-4 opacity-70" />
+              <span className="truncate">{activeChannel.name}</span>
             </div>
-          );
-        })}
-        {uncategorized.length > 0 && (
-          <div>
-            {sortedCategories.length > 0 && (
-              <p className="px-3 pt-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                Uncategorized
-              </p>
-            )}
-            {uncategorized.map(channelRow)}
-          </div>
-        )}
-        {channels.length === 0 && (
-          <p className="px-3 py-6 text-sm text-muted-foreground text-center">No channels yet.</p>
-        )}
-      </div>
+          ) : null}
+        </DragOverlay>
+      </DndContext>
 
-      {/* Inline create forms */}
       {canManage && creatingChannel && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
           <p className="text-sm font-medium">Create Channel</p>
@@ -152,7 +383,9 @@ export function ChannelsSection({ serverId, channels, categories, canManage, onC
               <SelectTrigger className="h-9 w-36 text-xs"><SelectValue placeholder="Category" /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="none">No category</SelectItem>
-                {sortedCategories.map((cat) => <SelectItem key={cat.id} value={cat.id}>{cat.name}</SelectItem>)}
+                {[...categories].sort((a, b) => a.position - b.position).map((cat) => (
+                  <SelectItem key={cat.id} value={cat.id}>{cat.name}</SelectItem>
+                ))}
               </SelectContent>
             </Select>
             <Button size="icon" variant="ghost" className="h-9 w-9" onClick={() => setCreatingChannel(false)}>

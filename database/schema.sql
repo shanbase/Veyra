@@ -442,6 +442,10 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INT NOT NULL DEFAULT
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id CHAR(36) NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
+CREATE INDEX IF NOT EXISTS idx_server_categories_server ON server_categories (server_id, position);
+CREATE INDEX IF NOT EXISTS idx_server_members_server ON server_members (server_id, joined_at);
+CREATE INDEX IF NOT EXISTS idx_smr_server_role ON server_member_roles (server_id, role_id);
+CREATE INDEX IF NOT EXISTS idx_overwrites_role ON channel_overwrites (role_id);
 
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_conversation_id CHAR(36) NULL;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_reply_count INT NOT NULL DEFAULT 0;
@@ -508,6 +512,18 @@ CREATE TABLE IF NOT EXISTS server_categories (
   KEY idx_server_categories_server (server_id, position),
   CONSTRAINT fk_server_categories_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Default-category backfill: every server gets a "Text Channels" category and
+-- its uncategorized channels move into it. Idempotent — safe on every migrate.
+SET @tc_rows = 0;
+INSERT INTO server_categories (id, server_id, name, position)
+SELECT UUID(), s.id, 'Text Channels', 0
+FROM servers s
+WHERE NOT EXISTS (SELECT 1 FROM server_categories c WHERE c.server_id = s.id);
+UPDATE conversations conv
+JOIN server_categories c ON c.server_id = conv.server_id AND c.name = 'Text Channels'
+SET conv.category_id = c.id
+WHERE conv.kind = 'channel' AND conv.category_id IS NULL;
 
 CREATE TABLE IF NOT EXISTS server_invites (
   id CHAR(36) NOT NULL PRIMARY KEY,

@@ -3,6 +3,7 @@ import { authRequest, getAuthChangeVersion, notifyAuthChanged, type VeyraUser } 
 import { setMariaDbRealtimeUserId } from "@/integrations/supabase/api-realtime";
 import { clearNativeSessionToken } from "@/lib/api/nativeSession";
 import { clearPasswordRecoveryFlag } from "@/lib/api/passwordRecoveryFlag";
+import { clearServerCache } from "@/lib/chat/serverCache";
 
 let currentUser: VeyraUser | null | undefined;
 let loadedAuthVersion = -1;
@@ -74,6 +75,7 @@ export function useAuth() {
     await authRequest("logout", {});
     await clearNativeSessionToken();
     clearPasswordRecoveryFlag();
+    clearServerCache();
     notifyAuthChanged(null);
     setCurrentUser(null);
   };

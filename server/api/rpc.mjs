@@ -15,6 +15,7 @@ import {
   setChannelOverwrite, deleteChannelOverwrite, createThread, listChannelOverwrites,
   listServerEmojis, createServerEmoji, deleteServerEmoji, listServerAuditLog,
   listServerStickers, createServerSticker, deleteServerSticker, listMyExpressions,
+  reorderServerLayout,
 } from './rpc/servers.mjs';
 
 export { ensureDirectMessage };
@@ -71,6 +72,7 @@ export async function callRpc(userId, name, args = {}) {
     case 'update_server_role': return updateRole(userId, args._role_id, args._fields || {});
     case 'delete_server_role': return deleteRole(userId, args._role_id);
     case 'reorder_server_roles': return reorderServerRoles(userId, args._server_id, args._role_ids || []);
+    case 'reorder_server_layout': return reorderServerLayout(userId, args._server_id, args._layout || {});
     case 'set_server_member_roles': return setMemberRoles(userId, args._server_id, args._user_id, args._role_ids || []);
     case 'kick_server_member': return kickMember(userId, args._server_id, args._user_id);
     case 'set_server_member_nickname': return setMemberNickname(userId, args._server_id, args._user_id, args._nickname ?? null);

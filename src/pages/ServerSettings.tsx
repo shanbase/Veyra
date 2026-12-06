@@ -9,9 +9,10 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { useAuth } from "@/hooks/useAuth";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
+import { useServerBundle } from "@/hooks/useServerBundle";
+import { loadServerBundle } from "@/lib/chat/serverCache";
 import {
-  getServer, listServerChannels,
-  type ServerDetail, type ServerChannel, type ServerCategory,
+  type ServerDetail,
 } from "@/lib/chat/servers";
 import { hasPerm, permBits, PERMISSIONS } from "@/lib/chat/permissions";
 import { OverviewSection } from "@/components/chat/server-settings/OverviewSection";
@@ -44,10 +45,11 @@ export default function ServerSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
   const { user } = useAuth();
-
-  const [detail, setDetail] = useState<ServerDetail | null>(null);
-  const [channels, setChannels] = useState<ServerChannel[]>([]);
-  const [categories, setCategories] = useState<ServerCategory[]>([]);
+  // SWR bundle (shared with the sidebar): cached paint, background refresh.
+  const { bundle, loading: bundleLoading } = useServerBundle(serverId!);
+  const detail = bundle?.detail ?? null;
+  const channels = useMemo(() => bundle?.channels ?? [], [bundle]);
+  const categories = useMemo(() => bundle?.categories ?? [], [bundle]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   // Mobile drill-down: null = section list, otherwise the open section.
@@ -56,27 +58,18 @@ export default function ServerSettings() {
 
   const refresh = async () => {
     if (!serverId) return;
-    const [d, ch] = await Promise.all([getServer(serverId), listServerChannels(serverId)]);
-    setDetail(d);
-    setCategories(ch.categories);
-    setChannels(ch.channels.filter((c) => c.kind === "channel"));
+    await loadServerBundle(serverId, true);
   };
 
   useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    setError(null);
-    Promise.all([getServer(serverId!), listServerChannels(serverId!)])
-      .then(([d, ch]) => {
-        if (cancelled) return;
-        setDetail(d);
-        setCategories(ch.categories);
-        setChannels(ch.channels.filter((c) => c.kind === "channel"));
-      })
-      .catch((e) => { if (!cancelled) setError(e?.message || "Couldn't load server"); })
-      .finally(() => { if (!cancelled) setLoading(false); });
-    return () => { cancelled = true; };
-  }, [serverId]);
+    if (!serverId) return;
+    setLoading(bundleLoading);
+    if (!bundleLoading && !bundle) setError("Couldn't load server");
+    if (bundle) {
+      setLoading(false);
+      setError(null);
+    }
+  }, [serverId, bundle, bundleLoading]);
 
   const myBits = permBits(detail?.my_permissions);
   const isOwner = !!detail?.is_owner;

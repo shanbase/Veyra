@@ -153,6 +153,21 @@ export async function deleteCategory(categoryId: string) {
   if (error) throw error;
 }
 
+export interface ServerLayoutGroup {
+  id: string | null;
+  channels: string[];
+}
+
+/** Persist a full channel/category layout atomically. `categories` is
+ * top-to-bottom order; uncategorized holds channel ids with no category. */
+export async function reorderServerLayout(
+  serverId: string,
+  layout: { categories: ServerLayoutGroup[]; uncategorized: string[] },
+) {
+  const { error } = await rpc("reorder_server_layout", { _server_id: serverId, _layout: layout });
+  if (error) throw error;
+}
+
 export async function createServerInvite(serverId: string, channelId?: string | null, options?: { max_uses?: number; expires_in_hours?: number }) {
   const { data, error } = await rpc("create_server_invite", { _server_id: serverId, _channel_id: channelId ?? null, _options: options || {} });
   if (error) throw error;

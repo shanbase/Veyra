@@ -547,6 +547,24 @@ CREATE TABLE IF NOT EXISTS server_categories (
   CONSTRAINT fk_server_categories_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_server_categories_server ON server_categories (server_id, position);
+CREATE INDEX IF NOT EXISTS idx_server_members_server ON server_members (server_id, joined_at);
+CREATE INDEX IF NOT EXISTS idx_smr_server_role ON server_member_roles (server_id, role_id);
+CREATE INDEX IF NOT EXISTS idx_overwrites_role ON channel_overwrites (role_id);
+
+-- Default-category backfill: every server gets a "Text Channels" category and
+-- its uncategorized channels move into it. Idempotent — safe on every migrate.
+INSERT INTO server_categories (id, server_id, name, position)
+SELECT md5(random()::text || now()::text || s.id), s.id, 'Text Channels', 0
+FROM servers s
+WHERE NOT EXISTS (SELECT 1 FROM server_categories c WHERE c.server_id = s.id);
+UPDATE conversations conv
+SET category_id = c.id
+FROM server_categories c
+WHERE conv.server_id = c.server_id
+  AND c.name = 'Text Channels'
+  AND conv.kind = 'channel'
+  AND conv.category_id IS NULL
+  AND EXISTS (SELECT 1 FROM server_categories only WHERE only.server_id = conv.server_id AND only.name = 'Text Channels');
 
 CREATE TABLE IF NOT EXISTS server_invites (
   id VARCHAR(36) NOT NULL PRIMARY KEY,

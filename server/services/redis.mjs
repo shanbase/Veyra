@@ -435,17 +435,25 @@ export async function invalidateUnreadCounts(...userIds) {
   if (ids.length) await redisDel(...ids.map((id) => `veyra:v1:unread:${id}`));
 }
 
-async function computeUnreadCounts(userId) {
+async function computeUnreadCounts(userId, conversationIds = null) {
   // Lazy import: keeps scripts/tests that only need Redis helpers off the DB pool.
   // readPool routes the GROUP BY scan to a replica like the list queries do.
   const { readPool } = await import('../core/db.mjs');
+  // Scoped variant: channel lists only need their own ids — one bounded
+  // GROUP BY instead of scanning every conversation the user belongs to.
+  const scopeSql = Array.isArray(conversationIds) && conversationIds.length
+    ? ` AND m.conversation_id IN (${conversationIds.map(() => '?').join(',')})`
+    : '';
+  const args = Array.isArray(conversationIds) && conversationIds.length
+    ? [userId, userId, ...conversationIds]
+    : [userId, userId];
   const [rows] = await readPool().execute(
     `SELECT m.conversation_id AS cid, COUNT(*) AS n
      FROM messages m
      JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
-     WHERE cm.user_id = ? AND m.sender_id <> ? AND m.read_at IS NULL
+     WHERE cm.user_id = ? AND m.sender_id <> ? AND m.read_at IS NULL${scopeSql}
      GROUP BY m.conversation_id`,
-    [userId, userId],
+    args,
   );
   const counts = {};
   for (const row of rows) counts[String(row.cid)] = Number(row.n) || 0;
@@ -454,7 +462,12 @@ async function computeUnreadCounts(userId) {
 
 // Returns { conversationId: unreadCount } — from Redis when warm, otherwise a
 // single GROUP BY query (still far cheaper than per-conversation COUNTs).
-export async function getUnreadCounts(userId) {
+// With conversationIds, only those channels are counted (scoped GROUP BY) and
+// the full-user cache is neither read nor written — used by channel lists.
+export async function getUnreadCounts(userId, conversationIds = null) {
+  if (Array.isArray(conversationIds) && conversationIds.length) {
+    return computeUnreadCounts(userId, conversationIds).catch(() => ({}));
+  }
   const redis = await readyClient();
   if (redis) {
     const key = `veyra:v1:unread:${userId}`;
