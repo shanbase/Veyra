@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   Copy,
   Download,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
+import { computeMenuPosition, type MenuBounds } from "./menuPosition";
 
 // The four quick-react emojis shown at the top of the menu — the most-used
 // reactions in the app's emoji set.
@@ -35,13 +37,6 @@ export interface MessageActionMenuState {
   /** Media actually right-clicked, when the click landed on sent media.
    * Wins over the message's first attachment for the Save item. */
   media?: SavableMedia | null;
-}
-
-interface MenuBounds {
-  left: number;
-  top: number;
-  right: number;
-  bottom: number;
 }
 
 interface MessageActionMenuProps {
@@ -98,27 +93,20 @@ export function MessageActionMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
 
-  // Open at the cursor like a native context menu: prefer below-right, flip
-  // to the other side of the pointer only when it would overflow the chat
-  // viewport, then hard-clamp as a last resort.
+  // Open at the cursor like a native context menu: below-right, flipping
+  // near the bounds' edges, then clamped (see menuPosition.ts).
   useLayoutEffect(() => {
     if (!state) return;
     const el = menuRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const bounds = getBounds?.() ?? null;
-    const minX = bounds ? bounds.left + 8 : 8;
-    const minY = bounds ? bounds.top + 8 : 8;
-    const boundRight = bounds ? bounds.right - 8 : window.innerWidth - 8;
-    const boundBottom = bounds ? bounds.bottom - 8 : window.innerHeight - 8;
-
-    let x = state.x;
-    let y = state.y;
-    if (x + rect.width > boundRight) x = state.x - rect.width;
-    if (y + rect.height > boundBottom) y = state.y - rect.height;
-    x = Math.min(Math.max(x, minX), Math.max(minX, boundRight - rect.width));
-    y = Math.min(Math.max(y, minY), Math.max(minY, boundBottom - rect.height));
-    setPos({ x, y });
+    const bounds = getBounds?.() ?? {
+      left: 0,
+      top: 0,
+      right: window.innerWidth,
+      bottom: window.innerHeight,
+    };
+    setPos(computeMenuPosition(state.x, state.y, rect.width, rect.height, bounds));
   }, [state, getBounds]);
 
   useEffect(() => {
@@ -126,8 +114,20 @@ export function MessageActionMenu({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
+    // Like a native context menu, dismiss when the page moves under it:
+    // any scroll (except scrolling the menu's own list) or a resize.
+    const onScroll = (event: Event) => {
+      if (menuRef.current?.contains(event.target as Node)) return;
+      onClose();
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("scroll", onScroll, { capture: true });
+      window.removeEventListener("resize", onClose);
+    };
   }, [state, onClose]);
 
   if (!state) return null;
@@ -141,7 +141,11 @@ export function MessageActionMenu({
     onClose();
   };
 
-  return (
+  // Portal to <body>: the chat pane's backdrop-blur makes it a containing
+  // block for fixed descendants, which offset viewport (clientX/Y)
+  // coordinates by the pane's position — the menu landed far from the
+  // cursor. At body level, fixed means the window, as intended.
+  return createPortal(
     <>
       <div className="fixed inset-0 z-[60]" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
       <div
@@ -216,6 +220,7 @@ export function MessageActionMenu({
           )}
         </div>
       </div>
-    </>
+    </>,
+    document.body,
   );
 }

@@ -9,10 +9,11 @@ import {
 } from "@/components/ui/popover";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import {
-  Copy, Flag, Forward, Hash, MessageSquare, Pencil, Pin, Reply, SmilePlus, Trash2,
+  Copy, Download, Flag, Forward, Hash, MessageSquare, Pencil, Pin, Reply, SmilePlus, Trash2,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { EMOJI_OPTIONS } from "@/lib/chat/emojiOptions";
+import { firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 import type { Message } from "./messages/types";
 
 interface MobileActionSheetProps {
@@ -33,6 +34,8 @@ interface MobileActionSheetProps {
   onPin: (message: Message) => void;
   /** Shown only inside server channels. */
   onThread?: (message: Message) => void;
+  /** Downloads the message's image/GIF/video attachment (Save item). */
+  onSaveMedia?: (media: SavableMedia) => void;
 }
 
 export function MobileActionSheet({
@@ -52,21 +55,25 @@ export function MobileActionSheet({
   onReport,
   onPin,
   onThread,
+  onSaveMedia,
 }: MobileActionSheetProps) {
   return (
     <Sheet open={!!message} onOpenChange={(open) => !open && onClose()}>
       <SheetContent
         side="bottom"
-        className="rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)] border-t border-border max-h-[80vh]"
+        className="flex flex-col overflow-hidden rounded-t-2xl p-0 pb-[env(safe-area-inset-bottom)] border-t border-border max-h-[80vh]"
       >
         {message && (() => {
           const m = message;
           const own = m.sender_id === currentUserId;
           const close = onClose;
+          // Save shows only for image/GIF/video (and sticker) messages,
+          // matching the desktop menu.
+          const savableMedia = firstSavableMedia(m.image_url);
           return (
-            <div className="flex flex-col">
+            <div className="flex min-h-0 flex-col">
               {/* Reactions row */}
-              <div className="flex justify-around items-center px-3 pt-5 pb-3">
+              <div className="flex shrink-0 justify-around items-center px-3 pt-5 pb-3">
                 {EMOJI_OPTIONS.map((emoji) => (
                   <button
                     key={emoji}
@@ -104,10 +111,21 @@ export function MobileActionSheet({
                   </PopoverContent>
                 </Popover>
               </div>
-              <div className="h-px bg-border/60 mx-3" />
+              <div className="h-px shrink-0 bg-border/60 mx-3" />
 
-              {/* Action list */}
-              <div className="flex flex-col py-2">
+              {/* Action list — scrolls on short screens instead of
+                  pushing items off the bottom */}
+              <div className="flex min-h-0 flex-col overflow-y-auto py-2">
+                {savableMedia && onSaveMedia && (
+                  <button
+                    type="button"
+                    onClick={() => { onSaveMedia(savableMedia); close(); }}
+                    className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
+                  >
+                    <Download className="h-5 w-5 text-muted-foreground" />
+                    <span className="text-base">Save</span>
+                  </button>
+                )}
                 {canPost && (
                   <button
                     type="button"
@@ -136,16 +154,6 @@ export function MobileActionSheet({
                   >
                     <Pencil className="h-5 w-5 text-muted-foreground" />
                     <span className="text-base">Edit message</span>
-                  </button>
-                )}
-                {(own || isSuperAdmin) && (
-                  <button
-                    type="button"
-                    onClick={() => { onDelete(m.id); close(); }}
-                    className="flex items-center gap-3 px-5 py-3 text-left text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-colors"
-                  >
-                    <Trash2 className="h-5 w-5" />
-                    <span className="text-base">Delete message{!own && isSuperAdmin && " (Mod)"}</span>
                   </button>
                 )}
                 <button
@@ -198,6 +206,17 @@ export function MobileActionSheet({
                   >
                     <Pin className="h-5 w-5 text-muted-foreground" />
                     <span className="text-base">{m.is_pinned ? "Unpin message" : "Pin message"}</span>
+                  </button>
+                )}
+                {/* Destructive actions last, grouped at the bottom */}
+                {(own || isSuperAdmin) && (
+                  <button
+                    type="button"
+                    onClick={() => { onDelete(m.id); close(); }}
+                    className="flex items-center gap-3 px-5 py-3 text-left text-destructive hover:bg-destructive/10 active:bg-destructive/20 transition-colors"
+                  >
+                    <Trash2 className="h-5 w-5" />
+                    <span className="text-base">Delete message{!own && isSuperAdmin && " (Mod)"}</span>
                   </button>
                 )}
                 {!own && (

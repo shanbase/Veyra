@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/api-realtime";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
@@ -3120,10 +3121,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onReport={setReportMessage}
         onPin={(m) => void togglePin(m)}
         onThread={canThread ? (m) => void openThreadForMessage(m) : undefined}
+        onSaveMedia={(media) => void saveMediaAttachment(media)}
       />
 
-      {/* Spam brake notice — blocks all interaction until acknowledged. */}
-      {showSpamWarning && (
+      {/* Spam brake notice — blocks all interaction until acknowledged.
+          Portaled like the action menu: inside the backdrop-blur chat
+          pane, `fixed inset-0` would only cover that pane. */}
+      {showSpamWarning && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl text-center">
             <h2 className="text-lg font-semibold mb-2">Take a rest</h2>
@@ -3134,7 +3138,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
               OK
             </Button>
           </div>
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
 
