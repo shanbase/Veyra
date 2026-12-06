@@ -221,6 +221,47 @@ export function collectMediaUrls(serialized: string | null | undefined): string[
   return urls;
 }
 
+export interface SavableMedia {
+  url: string;
+  kind: "image" | "video";
+}
+
+/**
+ * First image/video attachment in a serialized message media payload —
+ * the target for the message menu's Save item. Plain refs are images
+ * (GIFs included), `video:` refs are videos, stickers count as images.
+ * Audio, music, generic files, and expired placeholders are not savable
+ * here and yield null when they are the only attachments.
+ */
+export function firstSavableMedia(serialized: string | null | undefined): SavableMedia | null {
+  if (!serialized) return null;
+  let arr: string[];
+  try {
+    const parsed = JSON.parse(serialized);
+    arr = Array.isArray(parsed) ? parsed : [serialized];
+  } catch {
+    arr = [serialized];
+  }
+  for (const item of arr) {
+    if (typeof item !== "string" || !item) continue;
+    if (item.startsWith("video:")) {
+      const url = item.slice(6);
+      if (url) return { url, kind: "video" };
+    } else if (item.startsWith("sticker:")) {
+      const meta = decodeSticker(item);
+      if (meta) return { url: meta.url, kind: "image" };
+    } else if (
+      !item.startsWith("audio:") &&
+      !item.startsWith("music:") &&
+      !item.startsWith("file:") &&
+      !item.startsWith("expired:")
+    ) {
+      return { url: item, kind: "image" };
+    }
+  }
+  return null;
+}
+
 // Signs many chat media URLs in one request. Afterwards signChatUrl /
 // signMessageMedia resolve instantly from the cache for these URLs.
 export async function prefetchChatUrls(urls: string[]) {

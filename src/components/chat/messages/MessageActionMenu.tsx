@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Copy,
+  Download,
   Flag,
   Forward,
   Hash,
@@ -12,6 +13,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 
 // The four quick-react emojis shown at the top of the menu — the most-used
 // reactions in the app's emoji set.
@@ -21,6 +23,7 @@ export interface ActionMenuMessage {
   id: string;
   content: string | null;
   sender_id: string | null;
+  image_url?: string | null;
   is_pinned?: boolean | null;
   thread_conversation_id?: string | null;
 }
@@ -29,6 +32,9 @@ export interface MessageActionMenuState {
   x: number;
   y: number;
   message: ActionMenuMessage;
+  /** Media actually right-clicked, when the click landed on sent media.
+   * Wins over the message's first attachment for the Save item. */
+  media?: SavableMedia | null;
 }
 
 interface MenuBounds {
@@ -127,6 +133,9 @@ export function MessageActionMenu({
   if (!state) return null;
 
   const canModerate = isOwn || isSuperAdmin;
+  // Save only applies to image/GIF/video (and sticker) attachments — the
+  // clicked media when right-clicking media itself, else the first one.
+  const savableMedia = state.media ?? firstSavableMedia(state.message.image_url);
   const run = (action: string) => {
     onAction(action);
     onClose();
@@ -160,6 +169,9 @@ export function MessageActionMenu({
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {savableMedia && (
+            <MenuItem icon={Download} label="Save" onClick={() => run("saveMedia")} />
+          )}
           {canPost && (
             <MenuItem icon={Reply} label="Reply" onClick={() => run("reply")} />
           )}

@@ -10,6 +10,8 @@ import {
   decodeMusic,
   encodeFile,
   encodeMusic,
+  encodeSticker,
+  firstSavableMedia,
   prefetchChatUrls,
   signChatUrl,
   signMessageMedia,
@@ -114,6 +116,47 @@ describe("signChatUrl / signMessageMedia", () => {
     expect(signed[1]).toMatch(/^video:signed:/);
     expect(signed[2]).toMatch(/^audio:signed:.*:17$/);
     expect(signed[3]).toBe("expired:https://old.example/x.png");
+  });
+});
+
+describe("firstSavableMedia", () => {
+  it("returns the first plain image ref (GIFs included)", () => {
+    expect(firstSavableMedia(JSON.stringify([STORAGE_URL, "https://cdn.example/x.gif"]))).toEqual({
+      url: STORAGE_URL,
+      kind: "image",
+    });
+    expect(firstSavableMedia("https://cdn.example/x.gif")).toEqual({
+      url: "https://cdn.example/x.gif",
+      kind: "image",
+    });
+  });
+
+  it("returns video refs with the video kind, skipping non-savable items before it", () => {
+    const video = `video:${STORAGE_URL.replace("chat-images", "chat-videos")}`;
+    expect(firstSavableMedia(JSON.stringify([`audio:${STORAGE_URL}:9`, video]))).toEqual({
+      url: STORAGE_URL.replace("chat-images", "chat-videos"),
+      kind: "video",
+    });
+  });
+
+  it("treats stickers as images", () => {
+    const sticker = encodeSticker({ url: STORAGE_URL, name: "wave", server_id: "s1" });
+    expect(firstSavableMedia(JSON.stringify([sticker]))).toEqual({ url: STORAGE_URL, kind: "image" });
+  });
+
+  it("returns null when there is no image/video attachment", () => {
+    expect(firstSavableMedia(null)).toBeNull();
+    expect(firstSavableMedia("")).toBeNull();
+    expect(firstSavableMedia(JSON.stringify([`audio:${STORAGE_URL}:9`]))).toBeNull();
+    expect(
+      firstSavableMedia(
+        JSON.stringify([
+          encodeMusic({ url: STORAGE_URL, name: "s.mp3", size: 1 }),
+          encodeFile({ url: STORAGE_URL, name: "f.zip", size: 1, mime: "application/zip" }),
+          "expired:https://old.example/x.png",
+        ]),
+      ),
+    ).toBeNull();
   });
 });
 

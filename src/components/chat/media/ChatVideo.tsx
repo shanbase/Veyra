@@ -68,8 +68,9 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
   return (
     <div
       // The whole thumbnail (including the play overlay, which sits above
-      // the <video>) is the right-click Save target; data-media-url carries
-      // the resolved src since currentSrc is unreliable pre-metadata.
+      // the <video>) is the right-click target for the menu's Save item;
+      // data-media-url carries the resolved src since currentSrc is
+      // unreliable pre-metadata.
       data-save-media="video"
       data-media-url={currentSrc}
       className="relative h-40 w-full max-w-md cursor-pointer overflow-hidden rounded-lg bg-muted/40"

@@ -39,7 +39,7 @@ import {
   Smile, ArrowDown, Reply, MessageSquare,
   Forward, Crown,
 } from "lucide-react";
-import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
+import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls, firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
@@ -69,7 +69,6 @@ import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./m
 import { fetchConversationMessages } from "./messages/messageFetch";
 import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/reconcileMessage";
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
-import { MediaSaveMenu, type MediaSaveMenuState } from "./messages/MediaSaveMenu";
 import { downloadMediaFile } from "@/lib/media/downloadMedia";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
@@ -516,7 +515,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [mobileActionMessage, setMobileActionMessage] = useState<Message | null>(null);
   const [actionMenu, setActionMenu] = useState<MessageActionMenuState | null>(null);
-  const [mediaSaveState, setMediaSaveState] = useState<MediaSaveMenuState | null>(null);
   const [forwardMessage, setForwardMessage] = useState<Message | null>(null);
   const [reportMessage, setReportMessage] = useState<Message | null>(null);
   const [myUsername, setMyUsername] = useState<string | null>(null);
@@ -1885,9 +1883,21 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
+  // Downloads a message's image/GIF/video attachment (menu Save item).
+  // Blob-fetch first; if storage CORS blocks it, open the file so the
+  // browser's own Save can take it from there.
+  const saveMediaAttachment = async (media: SavableMedia) => {
+    const saved = await downloadMediaFile(media.url, media.kind);
+    if (saved) return;
+    const opened = window.open(media.url, "_blank", "noopener,noreferrer");
+    if (!opened) {
+      toast({ title: "Couldn't save media", variant: "destructive" });
+    }
+  };
+
   // Shared dispatcher for the Discord-style message menu (right-click and the
   // hover "…" button both feed into this).
-  const handleMessageMenuAction = (menuMessage: Message, action: string) => {
+  const handleMessageMenuAction = (menuMessage: Message, action: string, clickedMedia?: SavableMedia | null) => {
     if (action.startsWith("react:")) {
       void toggleReaction(menuMessage.id, action.slice("react:".length));
       return;
@@ -1910,6 +1920,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       case "pin":
         void togglePin(menuMessage);
         break;
+      case "saveMedia": {
+        // The attachment actually right-clicked wins; otherwise the
+        // message's first image/GIF/video (see firstSavableMedia).
+        const media = clickedMedia ?? firstSavableMedia(menuMessage.image_url);
+        if (media) void saveMediaAttachment(media);
+        break;
+      }
       case "forward":
         setForwardMessage(menuMessage);
         break;
@@ -2314,12 +2331,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                   onContextMenuCapture={(e) => {
                     e.preventDefault();
                     if (isMobile) return;
-                    // Right-click on sent media (image/video/GIF) offers
-                    // Save instead of the message menu — the browser's own
-                    // Save entry is suppressed by this handler. ChatImage/
-                    // ChatVideo mark their targets with data-save-media;
-                    // avatars, emoji, and link previews are plain <img>
-                    // and keep the message menu.
+                    // Always the message menu list. When the click lands on
+                    // sent media (ChatImage/ChatVideo mark targets with
+                    // data-save-media), remember that attachment so the
+                    // menu's Save item downloads exactly it; clicks
+                    // elsewhere fall back to the message's first media.
+                    // Avatars/emoji/link previews are unmarked plain <img>.
+                    let clickedMedia: SavableMedia | null = null;
                     const holder =
                       e.target instanceof Element ? e.target.closest("[data-save-media]") : null;
                     if (holder) {
@@ -2332,12 +2350,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                           : (holder as HTMLImageElement).currentSrc ||
                             holder.getAttribute("src") ||
                             "";
-                      if (url) {
-                        setMediaSaveState({ x: e.clientX, y: e.clientY, url, kind });
-                        return;
-                      }
+                      if (url) clickedMedia = { url, kind };
                     }
-                    setActionMenu({ x: e.clientX, y: e.clientY, message });
+                    setActionMenu({ x: e.clientX, y: e.clientY, message, media: clickedMedia });
                   }}
                   onTouchStart={(e) => {
                     if (!isMobile) return;
@@ -3039,26 +3054,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         showThreadAction={canThread}
         getBounds={getChatMenuBounds}
         onAction={(action) => {
-          if (actionMenu) handleMessageMenuAction(actionMenu.message as Message, action);
+          if (actionMenu) handleMessageMenuAction(actionMenu.message as Message, action, actionMenu.media);
         }}
         onClose={() => setActionMenu(null)}
-      />
-      {/* Right-click Save for media inside messages (image/video/GIF) */}
-      <MediaSaveMenu
-        state={mediaSaveState}
-        getBounds={getChatMenuBounds}
-        onClose={() => setMediaSaveState(null)}
-        onSave={async (media) => {
-          const saved = await downloadMediaFile(media.url, media.kind);
-          if (!saved) {
-            // Storage CORS blocked the blob fetch — open the file so the
-            // browser's own Save can take it from there.
-            const opened = window.open(media.url, "_blank", "noopener,noreferrer");
-            if (!opened) {
-              toast({ title: "Couldn't save media", variant: "destructive" });
-            }
-          }
-        }}
       />
       <ForwardMessageDialog
         message={forwardMessage}
