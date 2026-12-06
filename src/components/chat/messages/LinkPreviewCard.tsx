@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, Music, Play } from "lucide-react";
 import { extractLinks, fetchLinkPreview, type LinkPreview } from "@/lib/chat/linkPreviews";
 
 function hostnameOf(url: string): string {
@@ -10,14 +10,35 @@ function hostnameOf(url: string): string {
   }
 }
 
+function safeHttpsUrl(url: string | null | undefined, fallback: string): string {
+  try {
+    const parsed = new URL(url || fallback);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? parsed.toString() : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+// Preview-artwork sizing: landscape images (video thumbnails, article
+// heroes) go on top at 16:9 instead of being cropped into a tall side thumb;
+// tiny logos/icons stay in a compact contained tile next to the text.
+function isSmallImage(preview: LinkPreview): boolean {
+  const longest = Math.max(preview.image_width || 0, preview.image_height || 0);
+  return longest > 0 && longest < 300;
+}
+
 export function LinkPreviewCard({ url }: { url: string }) {
   const [preview, setPreview] = useState<LinkPreview | null>(null);
   const [loaded, setLoaded] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [iconFailed, setIconFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setLoaded(false);
     setPreview(null);
+    setImageFailed(false);
+    setIconFailed(false);
     void fetchLinkPreview(url).then((result) => {
       if (cancelled) return;
       setPreview(result);
@@ -26,45 +47,105 @@ export function LinkPreviewCard({ url }: { url: string }) {
     return () => { cancelled = true; };
   }, [url]);
 
-  // Nothing to show while loading or when the unfurl came back empty.
-  if (!loaded || !preview) return null;
+  if (!loaded) {
+    // Reserved space with a pulse so the card doesn't pop in and shove the
+    // messages below it once the unfurl lands.
+    return (
+      <div aria-hidden="true" className="mt-2 w-full max-w-[420px] animate-pulse rounded-xl border border-border/70 bg-muted/30 p-3">
+        <div className="h-3 w-24 rounded bg-muted-foreground/20" />
+        <div className="mt-2.5 h-4 w-2/3 rounded bg-muted-foreground/20" />
+        <div className="mt-2 h-3 w-full rounded bg-muted-foreground/15" />
+        <div className="mt-1.5 h-3 w-5/6 rounded bg-muted-foreground/15" />
+      </div>
+    );
+  }
+
+  // Nothing to show when the unfurl came back empty.
+  if (!preview) return null;
 
   const domain = preview.site_name || hostnameOf(preview.url || url);
+  const href = safeHttpsUrl(preview.url, url);
+  const hasImage = Boolean(preview.image) && !imageFailed;
+  const largeImage = hasImage && !isSmallImage(preview);
+  const tileImage = hasImage && isSmallImage(preview)
+    ? preview.image
+    : !hasImage && preview.icon && !iconFailed ? preview.icon : null;
+  const isVideo = preview.media_type === "video";
+  const isAudio = preview.media_type === "audio" || preview.media_type === "music";
 
   return (
     <a
-      href={preview.url || url}
+      href={href}
       target="_blank"
       rel="noopener noreferrer"
-      className="mt-1.5 flex max-w-md overflow-hidden rounded-lg border border-border/70 bg-muted/30 hover:bg-muted/50 transition-colors"
+      className="group mt-2 block w-full max-w-[420px] overflow-hidden rounded-xl border border-border/70 bg-muted/30 shadow-sm transition-colors hover:bg-muted/50"
       onClick={(e) => e.stopPropagation()}
     >
-      {preview.image && (
-        <div className="w-24 sm:w-32 flex-shrink-0 bg-muted">
+      {largeImage && (
+        <div className="relative aspect-video w-full bg-muted">
           <img
-            src={preview.image}
-            alt=""
+            src={preview.image as string}
+            alt={preview.title || ""}
             loading="lazy"
             className="h-full w-full object-cover"
-            onError={(e) => { (e.target as HTMLImageElement).style.display = "none"; }}
+            onError={() => setImageFailed(true)}
           />
+          {isVideo && (
+            <span className="absolute inset-0 flex items-center justify-center">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white">
+                <Play className="ml-0.5 h-5 w-5" fill="currentColor" />
+              </span>
+            </span>
+          )}
+          {isAudio && (
+            <span className="absolute inset-0 flex items-center justify-center">
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/60 text-white">
+                <Music className="h-5 w-5" />
+              </span>
+            </span>
+          )}
         </div>
       )}
-      <div className="flex-1 min-w-0 p-2.5">
-        <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground truncate flex items-center gap-1">
-          {domain}
-          <ExternalLink className="h-3 w-3 flex-shrink-0" />
-        </p>
-        {preview.title && (
-          <p className="text-sm font-semibold text-foreground line-clamp-2 leading-snug mt-0.5">
-            {preview.title}
-          </p>
+      <div className="flex gap-3 p-3">
+        {tileImage && (
+          <img
+            src={tileImage}
+            alt=""
+            loading="lazy"
+            className="h-12 w-12 flex-shrink-0 rounded-lg border border-border/60 bg-background/50 object-contain p-1"
+            onError={() => { setImageFailed(true); setIconFailed(true); }}
+          />
         )}
-        {preview.description && (
-          <p className="text-xs text-muted-foreground line-clamp-2 mt-1 leading-relaxed">
-            {preview.description}
+        <div className="min-w-0 flex-1">
+          <p className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+            {largeImage && preview.icon && !iconFailed && (
+              <img
+                src={preview.icon}
+                alt=""
+                loading="lazy"
+                className="h-4 w-4 flex-shrink-0 rounded-[3px] object-contain"
+                onError={() => setIconFailed(true)}
+              />
+            )}
+            <span className="truncate">{domain}</span>
+            <ExternalLink className="h-3 w-3 flex-shrink-0 opacity-60" />
           </p>
-        )}
+          {preview.title && (
+            <p className="mt-1 line-clamp-2 text-[15px] font-semibold leading-snug text-foreground group-hover:underline">
+              {preview.title}
+            </p>
+          )}
+          {preview.description && (
+            <p className="mt-1 line-clamp-3 text-[13px] leading-relaxed text-muted-foreground">
+              {preview.description}
+            </p>
+          )}
+          {preview.author && (
+            <p className="mt-1.5 truncate text-[11px] text-muted-foreground">
+              by <span className="font-medium text-foreground/80">{preview.author}</span>
+            </p>
+          )}
+        </div>
       </div>
     </a>
   );

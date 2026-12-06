@@ -21,7 +21,7 @@
     "db:import:legacy": "node server/scripts/import-postgres.mjs",
     "db:migrate:postgres": "node server/scripts/migrate-to-postgres.mjs",
     "test": "npm run test:server && npm run test:frontend",
-    "test:server": "node --test server/services/encryption.test.mjs server/services/redis.test.mjs",
+    "test:server": "node --test server/services/encryption.test.mjs server/services/redis.test.mjs server/services/linkPreview.test.mjs",
     "test:frontend": "npx vitest run",
     "build": "vite build",
     "build:dev": "vite build --mode development",
