@@ -93,6 +93,9 @@ export async function computeChannelPermissions(userId, channelId, connection = 
   let bits = 0n;
   for (const row of roleRows) bits |= BigInt(row.permissions || 0);
 
+  // Administrator bypasses every check, including channel overwrites.
+  if (hasPerm(bits, PERMISSIONS.ADMINISTRATOR)) return OWNER_PERMISSIONS;
+
   const [overwrites] = await connection.execute(
     `SELECT allow, deny, role_id, member_id FROM channel_overwrites WHERE conversation_id = ?`,
     [channelId],
@@ -141,6 +144,8 @@ export async function computeServerPermissions(userId, serverId, connection = po
   );
   let bits = 0n;
   for (const row of roleRows) bits |= BigInt(row.permissions || 0);
+  // Administrator bypasses every server-level check.
+  if (hasPerm(bits, PERMISSIONS.ADMINISTRATOR)) return OWNER_PERMISSIONS;
   return bits;
 }
 

@@ -1,4 +1,5 @@
 import React from "react";
+import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
 
 /**
  * Discord-style markdown renderer.
@@ -137,23 +138,33 @@ function parseInline(
       const ch = text[i + 1];
       return { length: 2, node: <React.Fragment key={makeKey(keyPrefix + "-esc", nodeIdx++)}>{ch}</React.Fragment> };
     }
-    // custom emoji :shortcode: — only matches names present in the server map
-    if (text[i] === ":" && customEmojis) {
+    // emoji :shortcode: — server custom emoji win, then universal unicode emoji
+    if (text[i] === ":") {
       const m = text.slice(i).match(/^:([a-z0-9_]{2,32}):/);
-      if (m && customEmojis[m[1]]) {
-        return {
-          length: m[0].length,
-          node: (
-            <img
-              key={makeKey(keyPrefix + "-emoji", nodeIdx++)}
-              src={customEmojis[m[1]]}
-              alt={`:${m[1]}:`}
-              title={`:${m[1]}:`}
-              className="inline-block h-[1.375em] w-[1.375em] object-contain align-[-0.3em]"
-              loading="lazy"
-            />
-          ),
-        };
+      if (m) {
+        const custom = customEmojis?.[m[1]];
+        if (custom) {
+          return {
+            length: m[0].length,
+            node: (
+              <img
+                key={makeKey(keyPrefix + "-emoji", nodeIdx++)}
+                src={custom}
+                alt={`:${m[1]}:`}
+                title={`:${m[1]}:`}
+                className="inline-block h-[1.375em] w-[1.375em] object-contain align-[-0.3em]"
+                loading="lazy"
+              />
+            ),
+          };
+        }
+        const unicodeEmoji = EMOJI_SHORTCODES[m[1]];
+        if (unicodeEmoji) {
+          return {
+            length: m[0].length,
+            node: <React.Fragment key={makeKey(keyPrefix + "-uemoji", nodeIdx++)}>{unicodeEmoji}</React.Fragment>,
+          };
+        }
       }
     }
     // @mention / @everyone — word-boundary aware

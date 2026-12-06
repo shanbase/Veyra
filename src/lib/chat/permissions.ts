@@ -40,12 +40,13 @@ export function permBits(value: string | number | bigint | null | undefined): bi
 }
 
 export function hasPerm(bits: bigint | string | number | null | undefined, perm: bigint): boolean {
-  return (permBits(bits) & perm) === perm;
+  const b = permBits(bits);
+  // Administrator bypasses every permission check, matching the server.
+  return (b & PERMISSIONS.ADMINISTRATOR) === PERMISSIONS.ADMINISTRATOR || (b & perm) === perm;
 }
 
 export function hasAnyPerm(bits: bigint | string | number | null | undefined, perms: bigint[]): boolean {
-  const b = permBits(bits);
-  return perms.some((p) => (b & p) === p);
+  return perms.some((p) => hasPerm(bits, p));
 }
 
 export interface PermissionDef {

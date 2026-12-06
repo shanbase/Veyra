@@ -16,6 +16,7 @@ import {
   type ServerDetail, type ServerRole,
 } from "@/lib/chat/servers";
 import { PERMISSION_GROUPS, permBits } from "@/lib/chat/permissions";
+import { RoleMembersEditor } from "./RoleMembersEditor";
 
 const ROLE_COLORS = [
   "#99aab5", "#f0b232", "#eb459e", "#ed4245", "#5865f2",
@@ -271,6 +272,15 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
           onChange={(p) => update({ permissions: p })}
         />
       </div>
+
+      {form.id && selectedRole && (
+        <RoleMembersEditor
+          detail={detail}
+          role={selectedRole}
+          canManage={canManage}
+          onChanged={onChanged}
+        />
+      )}
 
       {canManage && (
         <div className="flex items-center justify-between gap-2 pt-2 border-t border-border">

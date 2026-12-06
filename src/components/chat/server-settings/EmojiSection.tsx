@@ -176,7 +176,7 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
               <SmilePlus className="h-5 w-5" /> Upload Emoji
             </DialogTitle>
             <DialogDescription>
-              PNG, JPG or GIF. Keep it small — Discord-style emoji are 128px or less.
+              PNG, JPG or GIF. Keep it small — 128px or less works best.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-2">

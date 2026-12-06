@@ -38,7 +38,9 @@ export function MembersSection({
   const [busyUser, setBusyUser] = useState<string | null>(null);
   const [nickTarget, setNickTarget] = useState<ServerMember | null>(null);
   const [nickValue, setNickValue] = useState("");
-  const [rolesTarget, setRolesTarget] = useState<ServerMember | null>(null);
+  // Store the user id, not the member object — detail refreshes replace member
+  // objects, and a stale snapshot would show outdated role_ids forever.
+  const [rolesTargetId, setRolesTargetId] = useState<string | null>(null);
   const [kickTarget, setKickTarget] = useState<ServerMember | null>(null);
   const [transferTarget, setTransferTarget] = useState<ServerMember | null>(null);
 
@@ -66,7 +68,8 @@ export function MembersSection({
 
   const displayName = (m: ServerMember) => m.nickname || m.display_name || m.username;
 
-  const memberRoleIds = (m: ServerMember) => m.role_ids || [];
+  const memberRoleIds = (m: ServerMember | null | undefined) => m?.role_ids || [];
+  const rolesTarget = rolesTargetId ? detail.members.find((m) => m.user_id === rolesTargetId) || null : null;
   const visibleRoles = (m: ServerMember) =>
     memberRoleIds(m)
       .map((id) => roleById.get(id))
@@ -124,7 +127,10 @@ export function MembersSection({
   };
 
   const toggleRole = async (m: ServerMember, roleId: string, checked: boolean) => {
-    const current = new Set(memberRoleIds(m));
+    // Always compute from the freshest member data — detail may have refreshed
+    // since the dialog opened, and stale role_ids would drop other assignments.
+    const fresh = detail.members.find((x) => x.user_id === m.user_id) || m;
+    const current = new Set(memberRoleIds(fresh));
     if (checked) current.add(roleId); else current.delete(roleId);
     setBusyUser(m.user_id);
     try {
@@ -211,7 +217,7 @@ export function MembersSection({
                     </DropdownMenuItem>
                   )}
                   {canManageRoles && !isOwnerMember && (
-                    <DropdownMenuItem onClick={() => setRolesTarget(m)}>
+                    <DropdownMenuItem onClick={() => setRolesTargetId(m.user_id)}>
                       <ShieldCheck className="h-4 w-4 mr-2" /> Manage Roles
                     </DropdownMenuItem>
                   )}
@@ -272,7 +278,7 @@ export function MembersSection({
       </Dialog>
 
       {/* Manage roles */}
-      <Dialog open={!!rolesTarget} onOpenChange={(o) => !o && setRolesTarget(null)}>
+      <Dialog open={!!rolesTarget} onOpenChange={(o) => !o && setRolesTargetId(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
             <DialogTitle>Roles for {rolesTarget ? displayName(rolesTarget) : ""}</DialogTitle>
@@ -306,7 +312,7 @@ export function MembersSection({
             })}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setRolesTarget(null)}>Done</Button>
+            <Button variant="outline" onClick={() => setRolesTargetId(null)}>Done</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
