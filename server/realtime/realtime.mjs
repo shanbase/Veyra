@@ -458,6 +458,11 @@ const RPC_CHANGES = {
   set_server_member_roles: (args) => [
     { table: 'server_member_roles', eventType: '*', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['server_id', 'user_id', 'role_id'] },
   ],
+  create_thread: (args, result) => result?.thread_id ? [
+    { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result.thread_id }, columns: ['id', 'kind', 'server_id'] },
+    { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result.thread_id }, columns: ['conversation_id'] },
+    { table: 'messages', eventType: 'UPDATE', operation: 'rpc', values: { id: args._message_id }, columns: ['thread_conversation_id'] },
+  ] : [],
   finalize_poll: (args) => [{ table: 'polls', eventType: 'UPDATE', operation: 'rpc', values: { id: args._poll_id }, columns: ['closed_at'] }],
   create_poll: (args, result) => {
     if (!result?.poll_id || !result?.message) return [];

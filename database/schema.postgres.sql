@@ -469,6 +469,13 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id VARCHAR(36) NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
 
+-- Thread linkage on the parent message: thread_conversation_id points at the
+-- kind='thread' conversation; thread_reply_count is bumped on each thread
+-- message insert so lists can render "N replies" without a join.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_conversation_id VARCHAR(36) NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_reply_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_conversation_id) WHERE thread_conversation_id IS NOT NULL;
+
 CREATE TABLE IF NOT EXISTS servers (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,

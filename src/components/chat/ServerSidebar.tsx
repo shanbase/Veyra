@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Hash, Plus, ChevronDown, ChevronRight, Settings, LogOut, UserPlus,
-  Pencil, Trash2, Bell, BellOff, FolderPlus, X,
+  Pencil, Trash2, Bell, BellOff, FolderPlus, X, ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -25,6 +25,8 @@ import {
 import { hasPerm, PERMISSIONS, permBits } from "@/lib/chat/permissions";
 import { ServerSettingsDialog } from "./dialogs/ServerSettingsDialog";
 import { InviteDialog } from "./dialogs/InviteDialog";
+import { ServerRolesDialog } from "./dialogs/ServerRolesDialog";
+import { ChannelPermissionsDialog } from "./dialogs/ChannelPermissionsDialog";
 
 interface ServerSidebarProps {
   serverId: string;
@@ -48,11 +50,14 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const [newCategoryName, setNewCategoryName] = useState("");
   const [renamingChannel, setRenamingChannel] = useState<ServerChannel | null>(null);
   const [renameValue, setRenameValue] = useState("");
+  const [rolesOpen, setRolesOpen] = useState(false);
+  const [permsChannel, setPermsChannel] = useState<ServerChannel | null>(null);
 
   const myBits = permBits(detail?.my_permissions);
   const canManageChannels = detail?.is_owner || hasPerm(myBits, PERMISSIONS.MANAGE_CHANNELS);
   const canInvite = detail?.is_owner || hasPerm(myBits, PERMISSIONS.CREATE_INSTANT_INVITE);
   const canManageServer = detail?.is_owner || hasPerm(myBits, PERMISSIONS.MANAGE_GUILD);
+  const canManageRoles = detail?.is_owner || hasPerm(myBits, PERMISSIONS.MANAGE_ROLES);
 
   const refresh = useCallback(async () => {
     try {
@@ -193,6 +198,11 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
               <DropdownMenuItem onClick={() => { setRenamingChannel(channel); setRenameValue(channel.name); }}>
                 <Pencil className="h-4 w-4 mr-2" /> Rename
               </DropdownMenuItem>
+              {canManageRoles && (
+                <DropdownMenuItem onClick={() => setPermsChannel(channel)}>
+                  <ShieldCheck className="h-4 w-4 mr-2" /> Permissions
+                </DropdownMenuItem>
+              )}
               <DropdownMenuItem className="text-destructive" onClick={() => handleDeleteChannel(channel)}>
                 <Trash2 className="h-4 w-4 mr-2" /> Delete
               </DropdownMenuItem>
@@ -230,6 +240,11 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
           {canManageServer && (
             <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
               <Settings className="h-4 w-4 mr-2" /> Server Settings
+            </DropdownMenuItem>
+          )}
+          {canManageRoles && (
+            <DropdownMenuItem onClick={() => setRolesOpen(true)}>
+              <ShieldCheck className="h-4 w-4 mr-2" /> Roles
             </DropdownMenuItem>
           )}
           <DropdownMenuSeparator />
@@ -373,6 +388,25 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         serverId={serverId}
         channels={channels}
       />
+      {detail && (
+        <>
+          <ServerRolesDialog
+            open={rolesOpen}
+            onOpenChange={setRolesOpen}
+            detail={detail}
+            onUpdated={refresh}
+          />
+          {permsChannel && (
+            <ChannelPermissionsDialog
+              open={!!permsChannel}
+              onOpenChange={(open) => !open && setPermsChannel(null)}
+              channel={permsChannel}
+              detail={detail}
+              onChanged={refresh}
+            />
+          )}
+        </>
+      )}
 
       {/* Rename channel dialog */}
       <Dialog open={!!renamingChannel} onOpenChange={(open) => !open && setRenamingChannel(null)}>

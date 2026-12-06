@@ -12,7 +12,7 @@ import {
   createInvite, listInvites, revokeInvite, joinServerByCode, leaveServer,
   createRole, updateRole, deleteRole, setMemberRoles, kickMember,
   setMemberNickname, transferOwnership as transferServerOwnership,
-  setChannelOverwrite, deleteChannelOverwrite,
+  setChannelOverwrite, deleteChannelOverwrite, createThread, listChannelOverwrites,
 } from './rpc/servers.mjs';
 
 export { ensureDirectMessage };
@@ -74,6 +74,8 @@ export async function callRpc(userId, name, args = {}) {
     case 'transfer_server_ownership': return transferServerOwnership(userId, args._server_id, args._user_id);
     case 'set_channel_overwrite': return setChannelOverwrite(userId, args._channel_id, args._target || {}, args._allow || 0, args._deny || 0);
     case 'delete_channel_overwrite': return deleteChannelOverwrite(userId, args._overwrite_id);
+    case 'create_thread': return createThread(userId, args._message_id);
+    case 'list_channel_overwrites': return listChannelOverwrites(userId, args._channel_id);
     case 'get_user_sessions':
     case 'revoke_user_session':
       throw new Error('Session management is not available through the data RPC API.');

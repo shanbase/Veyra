@@ -46,3 +46,54 @@ export function hasAnyPerm(bits: bigint | string | number | null | undefined, pe
   const b = permBits(bits);
   return perms.some((p) => (b & p) === p);
 }
+
+export interface PermissionDef {
+  bit: bigint;
+  label: string;
+  hint?: string;
+}
+
+export const PERMISSION_GROUPS: { title: string; perms: PermissionDef[] }[] = [
+  {
+    title: "General",
+    perms: [
+      { bit: PERMISSIONS.ADMINISTRATOR, label: "Administrator", hint: "Bypasses all permission checks" },
+      { bit: PERMISSIONS.MANAGE_GUILD, label: "Manage Server" },
+      { bit: PERMISSIONS.MANAGE_CHANNELS, label: "Manage Channels" },
+      { bit: PERMISSIONS.MANAGE_ROLES, label: "Manage Roles" },
+      { bit: PERMISSIONS.CREATE_INSTANT_INVITE, label: "Create Invites" },
+      { bit: PERMISSIONS.CHANGE_NICKNAME, label: "Change Nickname" },
+      { bit: PERMISSIONS.MANAGE_NICKNAMES, label: "Manage Nicknames" },
+    ],
+  },
+  {
+    title: "Membership",
+    perms: [
+      { bit: PERMISSIONS.KICK_MEMBERS, label: "Kick Members" },
+      { bit: PERMISSIONS.BAN_MEMBERS, label: "Ban Members" },
+      { bit: PERMISSIONS.MODERATE_MEMBERS, label: "Timeout Members" },
+      { bit: PERMISSIONS.MANAGE_MESSAGES, label: "Manage Messages" },
+    ],
+  },
+  {
+    title: "Text",
+    perms: [
+      { bit: PERMISSIONS.VIEW_CHANNEL, label: "View Channel" },
+      { bit: PERMISSIONS.SEND_MESSAGES, label: "Send Messages" },
+      { bit: PERMISSIONS.READ_MESSAGE_HISTORY, label: "Read Message History" },
+      { bit: PERMISSIONS.ADD_REACTIONS, label: "Add Reactions" },
+      { bit: PERMISSIONS.EMBED_LINKS, label: "Embed Links" },
+      { bit: PERMISSIONS.ATTACH_FILES, label: "Attach Files" },
+      { bit: PERMISSIONS.MENTION_EVERYONE, label: "Mention Everyone" },
+      { bit: PERMISSIONS.USE_EXTERNAL_EMOJIS, label: "Use External Emojis" },
+    ],
+  },
+  {
+    title: "Threads",
+    perms: [
+      { bit: PERMISSIONS.CREATE_PUBLIC_THREADS, label: "Create Public Threads" },
+      { bit: PERMISSIONS.CREATE_PRIVATE_THREADS, label: "Create Private Threads" },
+      { bit: PERMISSIONS.SEND_MESSAGES_IN_THREADS, label: "Send Messages in Threads" },
+    ],
+  },
+];

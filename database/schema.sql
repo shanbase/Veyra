@@ -443,6 +443,10 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id CHAR(36) NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
 
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_conversation_id CHAR(36) NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_reply_count INT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_conversation_id);
+
 CREATE TABLE IF NOT EXISTS servers (
   id CHAR(36) NOT NULL PRIMARY KEY,
   name VARCHAR(100) NOT NULL,

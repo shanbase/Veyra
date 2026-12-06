@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/popover";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import {
-  Copy, Flag, Forward, Hash, Pencil, Pin, Reply, SmilePlus, Trash2,
+  Copy, Flag, Forward, Hash, MessageSquare, Pencil, Pin, Reply, SmilePlus, Trash2,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { EMOJI_OPTIONS } from "@/lib/chat/emojiOptions";
@@ -31,6 +31,8 @@ interface MobileActionSheetProps {
   onForward: (message: Message) => void;
   onReport: (message: Message) => void;
   onPin: (message: Message) => void;
+  /** Shown only inside server channels. */
+  onThread?: (message: Message) => void;
 }
 
 export function MobileActionSheet({
@@ -49,6 +51,7 @@ export function MobileActionSheet({
   onForward,
   onReport,
   onPin,
+  onThread,
 }: MobileActionSheetProps) {
   return (
     <Sheet open={!!message} onOpenChange={(open) => !open && onClose()}>
@@ -113,6 +116,16 @@ export function MobileActionSheet({
                   >
                     <Reply className="h-5 w-5 text-muted-foreground" />
                     <span className="text-base">Reply</span>
+                  </button>
+                )}
+                {onThread && (
+                  <button
+                    type="button"
+                    onClick={() => { onThread(m); close(); }}
+                    className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
+                  >
+                    <MessageSquare className="h-5 w-5 text-muted-foreground" />
+                    <span className="text-base">{m.thread_conversation_id ? "View thread" : "Create thread"}</span>
                   </button>
                 )}
                 {own && m.content && (

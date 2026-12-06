@@ -14,6 +14,7 @@ import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezms
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
 import { bucketStorageEnabled, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
 import { issueWsTicket } from '../realtime/ws-ticket.mjs';
+import { getLinkPreview } from '../services/linkPreview.mjs';
 import { assertQueuesConfig } from '../services/queues.mjs';
 
 const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
@@ -402,6 +403,22 @@ export function createApp() {
     const ticket = issueWsTicket(req.user.id);
     if (!ticket) return res.status(503).json({ error: 'Live updates are not configured.' });
     res.set('Cache-Control', 'no-store').json({ ticket });
+  });
+  // Discord-style link previews: the server fetches + parses OG metadata so
+  // clients never hit CORS or SSRF. Rate-limited per user; results cached.
+  app.get('/api/link-preview', async (req, res) => {
+    try {
+      const url = String(req.query.url || '');
+      if (!url || url.length > 2048) return res.status(400).json({ error: 'A url query parameter is required.' });
+      const rl = await consumeRequestRateLimit(`linkprev:${req.user.id}`, 30, 60_000);
+      if (!rl.allowed) return res.status(429).json({ error: 'Too many preview requests.' });
+      const preview = await getLinkPreview(url);
+      res.set('Cache-Control', 'private, max-age=300').json(preview);
+    } catch (error) {
+      // Validation/SSRF/fetch failures return a soft-empty preview so the
+      // client can simply not render a card rather than treat it as fatal.
+      res.status(200).json({ url: String(req.query.url || ''), title: null, description: null, image: null, site_name: null, error: error.message || 'Preview unavailable.' });
+    }
   });
   app.post('/api/storage/profile-upload', async (req, res) => {
     const { bucket, contentType, size } = req.body || {};

@@ -127,10 +127,19 @@ export async function getServer(userId, serverId) {
     'SELECT role_id FROM server_member_roles WHERE server_id = ? AND user_id = ?',
     [serverId, userId],
   );
+  const [memberRoles] = await readPool().execute(
+    'SELECT user_id, role_id FROM server_member_roles WHERE server_id = ?',
+    [serverId],
+  );
+  const rolesByUser = new Map();
+  for (const mr of memberRoles) {
+    if (!rolesByUser.has(mr.user_id)) rolesByUser.set(mr.user_id, []);
+    rolesByUser.get(mr.user_id).push(mr.role_id);
+  }
   const isOwner = await isServerOwner(userId, serverId);
   return {
     server: servers[0],
-    members,
+    members: members.map((m) => ({ ...m, role_ids: rolesByUser.get(m.user_id) || [] })),
     roles: roles.map((r) => ({ ...r, permissions: String(r.permissions) })),
     my_role_ids: myRoles.map((r) => r.role_id),
     is_owner: isOwner,
@@ -178,7 +187,7 @@ export async function listServerChannels(userId, serverId) {
     `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id,
        COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_message_at
      FROM conversations c
-     WHERE c.server_id = ? AND c.kind IN ('channel','thread')
+     WHERE c.server_id = ? AND c.kind = 'channel'
      ORDER BY c.position ASC, c.created_at ASC`,
     [serverId],
   );
@@ -569,6 +578,31 @@ export async function setChannelOverwrite(userId, channelId, target, allow, deny
   return null;
 }
 
+export async function listChannelOverwrites(userId, channelId) {
+  const [convRows] = await readPool().execute('SELECT server_id FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
+  const serverId = convRows[0]?.server_id;
+  if (!serverId) throw new Error('Channel not found.');
+  await requireMembership(userId, serverId);
+  const bits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(bits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to view permissions.');
+  const [rows] = await readPool().execute(
+    `SELECT o.id, o.role_id, o.member_id, o.allow, o.deny,
+       r.name AS role_name, r.color AS role_color,
+       p.username AS member_username, p.display_name AS member_display_name, p.avatar_url AS member_avatar_url
+     FROM channel_overwrites o
+     LEFT JOIN server_roles r ON r.id = o.role_id
+     LEFT JOIN profiles p ON p.id = o.member_id
+     WHERE o.conversation_id = ?
+     ORDER BY o.created_at ASC`,
+    [channelId],
+  );
+  return rows.map((r) => ({
+    ...r,
+    allow: String(r.allow),
+    deny: String(r.deny),
+  }));
+}
+
 export async function deleteChannelOverwrite(userId, overwriteId) {
   const [rows] = await pool.execute(
     `SELECT o.conversation_id, c.server_id FROM channel_overwrites o
@@ -597,4 +631,74 @@ async function resyncChannelMembers(channelId, serverId, connection = pool) {
     }
   }
   for (const userId of allowed) await addChannelMember(channelId, userId, 'member', connection);
+}
+
+// --- Threads -----------------------------------------------------------------
+
+// A thread is a kind='thread' conversation hanging off a parent message in a
+// server channel. Membership is copied from the parent channel at creation;
+// permissions resolve through the same channel bitfield (kind='thread' is
+// accepted by computeChannelPermissions).
+export async function createThread(userId, messageId) {
+  const [msgRows] = await pool.execute(
+    `SELECT m.id, m.conversation_id, m.content, m.thread_conversation_id,
+            c.server_id, c.kind
+     FROM messages m JOIN conversations c ON c.id = m.conversation_id
+     WHERE m.id = ? LIMIT 1`,
+    [messageId],
+  );
+  const msg = msgRows[0];
+  if (!msg) throw new Error('Message not found.');
+  if (msg.thread_conversation_id) return { thread_id: msg.thread_conversation_id, existing: true };
+  if (msg.kind !== 'channel' || !msg.server_id) {
+    throw new Error('Threads can only be started in server channels.');
+  }
+
+  const [mem] = await pool.execute(
+    'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+    [msg.conversation_id, userId],
+  );
+  if (!mem.length) throw new Error('You are not a member of this channel.');
+  const bits = await computeChannelPermissions(userId, msg.conversation_id);
+  if (!hasPerm(bits, PERMISSIONS.SEND_MESSAGES) || !hasPerm(bits, PERMISSIONS.READ_MESSAGE_HISTORY)) {
+    throw new Error('You cannot start a thread in this channel.');
+  }
+
+  const snippet = String(msg.content || '').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Thread';
+  const threadId = newId();
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    const [posRows] = await connection.execute(
+      'SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM conversations WHERE server_id = ?',
+      [msg.server_id],
+    );
+    await connection.execute(
+      `INSERT INTO conversations (id, is_group, name, created_by, server_id, kind, position, topic, thread_parent_message_id)
+       VALUES (?, FALSE, ?, ?, ?, 'thread', ?, NULL, ?)`,
+      [threadId, snippet, userId, msg.server_id, Number(posRows[0].next_pos), messageId],
+    );
+    // Copy channel membership (with roles) so the thread inherits access.
+    const [members] = await connection.execute(
+      'SELECT user_id, role FROM conversation_members WHERE conversation_id = ?',
+      [msg.conversation_id],
+    );
+    for (const m of members) {
+      await connection.execute(
+        'INSERT IGNORE INTO conversation_members (id, conversation_id, user_id, role) VALUES (?, ?, ?, ?)',
+        [newId(), threadId, m.user_id, m.role || 'member'],
+      );
+    }
+    await connection.execute(
+      'UPDATE messages SET thread_conversation_id = ? WHERE id = ?',
+      [threadId, messageId],
+    );
+    await connection.commit();
+    return { thread_id: threadId, existing: false };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
+  }
 }

@@ -24,6 +24,7 @@ export interface ServerMember {
   username: string;
   display_name: string | null;
   avatar_url: string | null;
+  role_ids?: string[];
 }
 
 export interface ServerRole {
@@ -212,5 +213,50 @@ export async function setServerMemberNickname(serverId: string, userId: string, 
 
 export async function transferServerOwnership(serverId: string, userId: string) {
   const { error } = await rpc("transfer_server_ownership", { _server_id: serverId, _user_id: userId });
+  if (error) throw error;
+}
+
+export async function createThread(messageId: string) {
+  const { data, error } = await rpc("create_thread", { _message_id: messageId });
+  if (error) throw error;
+  return data as { thread_id: string; existing: boolean };
+}
+
+export interface ChannelOverwrite {
+  id: string;
+  role_id: string | null;
+  member_id: string | null;
+  allow: string;
+  deny: string;
+  role_name?: string | null;
+  role_color?: string | null;
+  member_username?: string | null;
+  member_display_name?: string | null;
+  member_avatar_url?: string | null;
+}
+
+export async function listChannelOverwrites(channelId: string): Promise<ChannelOverwrite[]> {
+  const { data, error } = await rpc("list_channel_overwrites", { _channel_id: channelId });
+  if (error) throw error;
+  return (data as ChannelOverwrite[]) || [];
+}
+
+export async function setChannelOverwrite(
+  channelId: string,
+  target: { role_id?: string; member_id?: string },
+  allow: bigint,
+  deny: bigint,
+) {
+  const { error } = await rpc("set_channel_overwrite", {
+    _channel_id: channelId,
+    _target: target,
+    _allow: allow.toString(),
+    _deny: deny.toString(),
+  });
+  if (error) throw error;
+}
+
+export async function deleteChannelOverwrite(overwriteId: string) {
+  const { error } = await rpc("delete_channel_overwrite", { _overwrite_id: overwriteId });
   if (error) throw error;
 }

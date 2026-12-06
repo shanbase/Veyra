@@ -18,6 +18,8 @@ export interface Message {
   edited_at: string | null;
   image_url: string | null;
   reply_to_id: string | null;
+  thread_conversation_id?: string | null;
+  thread_reply_count?: number | null;
   is_pinned?: boolean;
   is_forwarded?: boolean;
   pinned_at?: string | null;

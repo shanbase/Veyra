@@ -36,7 +36,7 @@ import { MediaLightboxes } from "./MediaLightboxes";
 import { MobileActionSheet } from "./MobileActionSheet";
 import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
-  Smile, ArrowDown, Reply,
+  Smile, ArrowDown, Reply, MessageSquare,
   Forward,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
@@ -47,6 +47,7 @@ import { MessageListSkeleton } from "@/components/Skeletons";
 import { parseServerDate, serverDateMs } from "@/lib/chat/dates";
 import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } from "@/lib/media/uploadLimits";
 import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
+import { MessageLinkPreviews } from "@/components/chat/messages/LinkPreviewCard";
 import { ChatImage } from "@/components/chat/media/ChatImage";
 import { ChatVideo } from "@/components/chat/media/ChatVideo";
 import { Paperclip } from "lucide-react";
@@ -65,6 +66,7 @@ import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/re
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
+import { createThread } from "@/lib/chat/servers";
 
 
 
@@ -209,6 +211,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
   // Server channel state — set when the conversation row is a server channel.
   const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
+  // Open thread panel — a thread is itself a conversation rendered in a
+  // slide-over ChatView (kind='thread', same server permissions).
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
   const showReceipts = isDM && !isGroupConv;
   const supportsPinning = isDM || isAnnouncements;
   const canPost = isAnnouncements ? (isAdmin || isSuperAdmin) : true;
@@ -1806,6 +1811,31 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       case "report":
         setReportMessage(menuMessage);
         break;
+      case "thread":
+        void openThreadForMessage(menuMessage);
+        break;
+    }
+  };
+
+  // Threads only exist inside server channels.
+  const canThread = !!channelInfo && isDM;
+
+  const openThreadForMessage = async (message: Message) => {
+    if (message.thread_conversation_id) {
+      setOpenThreadId(message.thread_conversation_id);
+      return;
+    }
+    try {
+      const result = await createThread(message.id);
+      setOpenThreadId(result.thread_id);
+      // Reflect the linkage locally so the pill appears without a refetch.
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === message.id ? { ...m, thread_conversation_id: result.thread_id } : m,
+        ),
+      );
+    } catch (error: any) {
+      toast({ title: "Couldn't open thread", description: error.message, variant: "destructive" });
     }
   };
 
@@ -2509,6 +2539,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
                         </div>
 
+                        {message.content && !message.content.startsWith("[[poll:") && (
+                          <MessageLinkPreviews content={message.content} />
+                        )}
+
                         {Object.keys(groupedReactions).length > 0 && (
                           <div className="flex flex-wrap gap-1.5 mt-1.5 max-w-full">
                             {Object.entries(groupedReactions).map(([emoji, data]) => {
@@ -2552,6 +2586,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                               </PopoverContent>
                             </Popover>
                           </div>
+                        )}
+
+                        {canThread && message.thread_conversation_id && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenThreadId(message.thread_conversation_id!)}
+                            className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            {message.thread_reply_count ?? 0} {(message.thread_reply_count ?? 0) === 1 ? "reply" : "replies"}
+                          </button>
                         )}
                       </div>
 
@@ -2708,12 +2753,35 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* Thread slide-over — a thread is a conversation, so the whole chat
+          surface (history, composer, realtime, reactions) is reused. */}
+      {openThreadId && (
+        <div className="absolute inset-y-0 right-0 z-30 flex w-[420px] max-w-[94%] flex-col border-l border-border bg-background shadow-2xl">
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2 flex-shrink-0">
+            <MessageSquare className="h-4 w-4 text-primary flex-shrink-0" />
+            <span className="text-sm font-semibold flex-1 truncate">Thread</span>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setOpenThreadId(null)} aria-label="Close thread">
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <ChatView
+              conversationId={openThreadId}
+              isActive
+              isMobile={isMobile}
+              onBack={() => setOpenThreadId(null)}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Discord-style message action menu (right-click / hover "…") */}
       <MessageActionMenu
         state={actionMenu}
         isOwn={actionMenu?.message.sender_id === user?.id}
         isSuperAdmin={isSuperAdmin}
         canPost={canPost}
+        showThreadAction={canThread}
         getBounds={getChatMenuBounds}
         onAction={(action) => {
           if (actionMenu) handleMessageMenuAction(actionMenu.message as Message, action);
@@ -2781,6 +2849,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         onForward={setForwardMessage}
         onReport={setReportMessage}
         onPin={(m) => void togglePin(m)}
+        onThread={canThread ? (m) => void openThreadForMessage(m) : undefined}
       />
 
       {/* Spam brake notice — blocks all interaction until acknowledged. */}

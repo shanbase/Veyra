@@ -69,7 +69,7 @@ export async function serverRole(userId, serverId, connection = pool) {
 // Returns a BigInt; callers test with `hasPerm(bits, PERMISSIONS.X)`.
 export async function computeChannelPermissions(userId, channelId, connection = pool) {
   const [convRows] = await connection.execute(
-    'SELECT server_id FROM conversations WHERE id = ? AND kind = \'channel\' LIMIT 1',
+    'SELECT server_id FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
     [channelId],
   );
   const serverId = convRows[0]?.server_id;
