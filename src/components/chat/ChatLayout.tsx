@@ -179,7 +179,7 @@ export default function ChatLayout() {
             // Channel/DM list: slim server rail + the list pane (servers show
             // ServerSidebar, everything else shows FriendsList)
             <div className="flex-1 min-h-0 flex">
-              <div className="w-14 flex-shrink-0 border-r border-sidebar-border overflow-y-auto">
+              <div className="w-16 flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border">
                 <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
               </div>
               <div className="flex-1 min-w-0">

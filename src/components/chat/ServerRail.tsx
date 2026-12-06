@@ -34,13 +34,20 @@ function RailButton({
           type="button"
           onClick={onClick}
           className={cn(
-            "group relative flex items-center justify-center w-12 h-12 rounded-2xl transition-all duration-200",
+            "group relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl transition-all duration-200",
             active
-              ? "rounded-2xl bg-primary text-primary-foreground"
-              : "bg-sidebar-accent/70 text-sidebar-foreground hover:bg-primary hover:text-primary-foreground hover:rounded-2xl",
+              ? "bg-primary text-primary-foreground"
+              : "bg-sidebar-accent/70 text-sidebar-foreground hover:bg-primary hover:text-primary-foreground",
           )}
           aria-label={label}
         >
+          {/* Discord-style selection pill on the rail's left edge */}
+          <span
+            className={cn(
+              "absolute -left-2 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-foreground transition-all duration-200",
+              active ? "h-8" : "h-0 group-hover:h-5",
+            )}
+          />
           {children}
           {badge != null && badge > 0 && (
             <span className="absolute -bottom-0.5 -right-0.5 h-4 min-w-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center">
@@ -94,7 +101,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
   };
 
   return (
-    <div className="flex flex-col items-center gap-2 py-3 w-[72px] flex-shrink-0 overflow-y-auto bg-sidebar/50 border-r border-sidebar-border">
+    <div className="flex flex-col items-center gap-2.5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
       <RailButton
         label="Direct Messages"
         active={!selectedServerId && !params.serverId}
@@ -103,7 +110,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
         <MessageSquare className="h-6 w-6" />
       </RailButton>
 
-      <div className="w-8 h-px bg-sidebar-border my-1" />
+      <div className="w-7 h-px bg-sidebar-border my-1" />
 
       {servers.map((server) => {
         const unread = 0; // per-server aggregate lands with channel badges in phase 2
