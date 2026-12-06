@@ -78,6 +78,7 @@ export interface ServerDetail {
     icon_url: string | null;
     banner_url: string | null;
     owner_id: string | null;
+    created_at?: string;
   };
   members: ServerMember[];
   roles: ServerRole[];

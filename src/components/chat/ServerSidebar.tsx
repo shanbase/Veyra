@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Hash, Plus, ChevronDown, ChevronRight, Settings, LogOut, UserPlus,
-  Pencil, Trash2, Bell, BellOff, ShieldCheck,
+  Pencil, Trash2, ShieldCheck,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -23,9 +23,7 @@ import {
   createServerInvite, leaveServer, type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
 import { hasPerm, PERMISSIONS, permBits } from "@/lib/chat/permissions";
-import { ServerSettingsDialog } from "./dialogs/ServerSettingsDialog";
 import { InviteDialog } from "./dialogs/InviteDialog";
-import { ServerRolesDialog } from "./dialogs/ServerRolesDialog";
 import { ChannelPermissionsDialog } from "./dialogs/ChannelPermissionsDialog";
 
 interface ServerSidebarProps {
@@ -42,11 +40,9 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const [categories, setCategories] = useState<ServerCategory[]>([]);
   const [channels, setChannels] = useState<ServerChannel[]>([]);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
-  const [settingsOpen, setSettingsOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [renamingChannel, setRenamingChannel] = useState<ServerChannel | null>(null);
   const [renameValue, setRenameValue] = useState("");
-  const [rolesOpen, setRolesOpen] = useState(false);
   const [permsChannel, setPermsChannel] = useState<ServerChannel | null>(null);
 
   const myBits = permBits(detail?.my_permissions);
@@ -207,12 +203,12 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
             </DropdownMenuItem>
           )}
           {canManageServer && (
-            <DropdownMenuItem onClick={() => setSettingsOpen(true)}>
+            <DropdownMenuItem onClick={() => navigate(`/s/${serverId}/settings`)}>
               <Settings className="h-4 w-4 mr-2" /> Server Settings
             </DropdownMenuItem>
           )}
           {canManageRoles && (
-            <DropdownMenuItem onClick={() => setRolesOpen(true)}>
+            <DropdownMenuItem onClick={() => navigate(`/s/${serverId}/settings?section=roles`)}>
               <ShieldCheck className="h-4 w-4 mr-2" /> Roles
             </DropdownMenuItem>
           )}
@@ -280,43 +276,27 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         <button
           type="button"
           className="h-7 w-7 flex items-center justify-center rounded-md hover:bg-sidebar-accent text-muted-foreground"
-          onClick={() => setSettingsOpen(true)}
+          onClick={() => navigate(`/s/${serverId}/settings`)}
           aria-label="Server settings"
         >
           <Settings className="h-4 w-4" />
         </button>
       </div>
 
-      <ServerSettingsDialog
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        detail={detail}
-        onUpdated={refresh}
-      />
       <InviteDialog
         open={inviteOpen}
         onOpenChange={setInviteOpen}
         serverId={serverId}
         channels={channels}
       />
-      {detail && (
-        <>
-          <ServerRolesDialog
-            open={rolesOpen}
-            onOpenChange={setRolesOpen}
-            detail={detail}
-            onUpdated={refresh}
-          />
-          {permsChannel && (
-            <ChannelPermissionsDialog
-              open={!!permsChannel}
-              onOpenChange={(open) => !open && setPermsChannel(null)}
-              channel={permsChannel}
-              detail={detail}
-              onChanged={refresh}
-            />
-          )}
-        </>
+      {permsChannel && (
+        <ChannelPermissionsDialog
+          open={!!permsChannel}
+          onOpenChange={(open) => !open && setPermsChannel(null)}
+          channel={permsChannel}
+          detail={detail}
+          onChanged={refresh}
+        />
       )}
 
       {/* Rename channel dialog */}

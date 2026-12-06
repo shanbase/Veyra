@@ -149,7 +149,14 @@ export async function getServer(userId, serverId) {
 
 export async function updateServer(userId, serverId, fields) {
   const isOwner = await isServerOwner(userId, serverId);
-  if (!isOwner) throw new Error('Only the server owner can update the server.');
+  // Discord parity: anyone with Manage Server (e.g. a delegated Admin role)
+  // can edit name/icon/banner — only deletion stays owner-only.
+  if (!isOwner) {
+    const bits = await computeServerPermissions(userId, serverId);
+    if (!hasPerm(bits, PERMISSIONS.MANAGE_GUILD)) {
+      throw new Error('You need Manage Server to update the server.');
+    }
+  }
   const sets = [];
   const args = [];
   if (fields.name !== undefined) {
