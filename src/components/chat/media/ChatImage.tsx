@@ -103,6 +103,9 @@ export function ChatImage({ src, sourceUrl, loading = "lazy", className, alt, on
       )}
       <span className="relative inline-block max-w-full align-top leading-none">
         <img
+          // Marks content media for the message row's right-click handler
+          // (Save menu) — plain <img> renders (avatars, emoji) stay unmarked.
+          data-save-media="image"
           src={currentSrc}
           onError={handleError}
           onLoad={(event) => {

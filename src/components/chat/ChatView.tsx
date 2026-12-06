@@ -69,6 +69,8 @@ import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./m
 import { fetchConversationMessages } from "./messages/messageFetch";
 import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/reconcileMessage";
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
+import { MediaSaveMenu, type MediaSaveMenuState } from "./messages/MediaSaveMenu";
+import { downloadMediaFile } from "@/lib/media/downloadMedia";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
 import { createThread } from "@/lib/chat/servers";
@@ -514,6 +516,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [mobileActionMessage, setMobileActionMessage] = useState<Message | null>(null);
   const [actionMenu, setActionMenu] = useState<MessageActionMenuState | null>(null);
+  const [mediaSaveState, setMediaSaveState] = useState<MediaSaveMenuState | null>(null);
   const [forwardMessage, setForwardMessage] = useState<Message | null>(null);
   const [reportMessage, setReportMessage] = useState<Message | null>(null);
   const [myUsername, setMyUsername] = useState<string | null>(null);
@@ -2311,6 +2314,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                   onContextMenuCapture={(e) => {
                     e.preventDefault();
                     if (isMobile) return;
+                    // Right-click on sent media (image/video/GIF) offers
+                    // Save instead of the message menu — the browser's own
+                    // Save entry is suppressed by this handler. ChatImage/
+                    // ChatVideo mark their targets with data-save-media;
+                    // avatars, emoji, and link previews are plain <img>
+                    // and keep the message menu.
+                    const holder =
+                      e.target instanceof Element ? e.target.closest("[data-save-media]") : null;
+                    if (holder) {
+                      const kind = holder.getAttribute("data-save-media") === "video" ? "video" : "image";
+                      const url =
+                        kind === "video"
+                          ? holder.getAttribute("data-media-url") ||
+                            (holder.querySelector("video") as HTMLVideoElement | null)?.currentSrc ||
+                            ""
+                          : (holder as HTMLImageElement).currentSrc ||
+                            holder.getAttribute("src") ||
+                            "";
+                      if (url) {
+                        setMediaSaveState({ x: e.clientX, y: e.clientY, url, kind });
+                        return;
+                      }
+                    }
                     setActionMenu({ x: e.clientX, y: e.clientY, message });
                   }}
                   onTouchStart={(e) => {
@@ -3016,6 +3042,23 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           if (actionMenu) handleMessageMenuAction(actionMenu.message as Message, action);
         }}
         onClose={() => setActionMenu(null)}
+      />
+      {/* Right-click Save for media inside messages (image/video/GIF) */}
+      <MediaSaveMenu
+        state={mediaSaveState}
+        getBounds={getChatMenuBounds}
+        onClose={() => setMediaSaveState(null)}
+        onSave={async (media) => {
+          const saved = await downloadMediaFile(media.url, media.kind);
+          if (!saved) {
+            // Storage CORS blocked the blob fetch — open the file so the
+            // browser's own Save can take it from there.
+            const opened = window.open(media.url, "_blank", "noopener,noreferrer");
+            if (!opened) {
+              toast({ title: "Couldn't save media", variant: "destructive" });
+            }
+          }
+        }}
       />
       <ForwardMessageDialog
         message={forwardMessage}
