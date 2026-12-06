@@ -1,0 +1,162 @@
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Plus, Compass, MessageSquare } from "lucide-react";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { cn } from "@/lib/utils";
+import { listMyServers, type ServerSummary } from "@/lib/chat/servers";
+import { supabase } from "@/integrations/supabase/client";
+import { CreateServerDialog } from "@/components/chat/dialogs/CreateServerDialog";
+import { JoinServerDialog } from "@/components/chat/dialogs/JoinServerDialog";
+
+interface ServerRailProps {
+  selectedServerId: string | null;
+  onSelectServer: (serverId: string | null) => void;
+}
+
+function RailButton({
+  label,
+  active,
+  onClick,
+  children,
+  badge,
+}: {
+  label: string;
+  active?: boolean;
+  onClick: () => void;
+  children: React.ReactNode;
+  badge?: number;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button
+          type="button"
+          onClick={onClick}
+          className={cn(
+            "group relative flex items-center justify-center w-12 h-12 rounded-2xl transition-all duration-200",
+            active
+              ? "rounded-2xl bg-primary text-primary-foreground"
+              : "bg-sidebar-accent/70 text-sidebar-foreground hover:bg-primary hover:text-primary-foreground hover:rounded-2xl",
+          )}
+          aria-label={label}
+        >
+          {children}
+          {badge != null && badge > 0 && (
+            <span className="absolute -bottom-0.5 -right-0.5 h-4 min-w-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center">
+              {badge > 99 ? "99+" : badge}
+            </span>
+          )}
+        </button>
+      </TooltipTrigger>
+      <TooltipContent side="right" sideOffset={8}>
+        {label}
+      </TooltipContent>
+    </Tooltip>
+  );
+}
+
+export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps) {
+  const navigate = useNavigate();
+  const [servers, setServers] = useState<ServerSummary[]>([]);
+  const [showCreate, setShowCreate] = useState(false);
+  const [showJoin, setShowJoin] = useState(false);
+  const params = useParams();
+
+  const refresh = () => {
+    listMyServers().then(setServers).catch(() => {});
+  };
+
+  useEffect(() => {
+    refresh();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Refresh when server membership/meta changes arrive over realtime.
+  useEffect(() => {
+    const ch = supabase
+      .channel("server-rail")
+      .on("postgres_changes", { event: "*", schema: "public", table: "server_members" }, () => refresh())
+      .on("postgres_changes", { event: "*", schema: "public", table: "servers" }, () => refresh())
+      .subscribe();
+    return () => { supabase.removeChannel(ch); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const goHome = () => {
+    onSelectServer(null);
+    navigate("/chat");
+  };
+
+  const selectServer = (serverId: string) => {
+    onSelectServer(serverId);
+    navigate(`/s/${serverId}`);
+  };
+
+  return (
+    <div className="flex flex-col items-center gap-2 py-3 w-[72px] flex-shrink-0 overflow-y-auto bg-sidebar/50 border-r border-sidebar-border">
+      <RailButton
+        label="Direct Messages"
+        active={!selectedServerId && !params.serverId}
+        onClick={goHome}
+      >
+        <MessageSquare className="h-6 w-6" />
+      </RailButton>
+
+      <div className="w-8 h-px bg-sidebar-border my-1" />
+
+      {servers.map((server) => {
+        const unread = 0; // per-server aggregate lands with channel badges in phase 2
+        return (
+          <RailButton
+            key={server.id}
+            label={server.name}
+            active={selectedServerId === server.id || params.serverId === server.id}
+            onClick={() => selectServer(server.id)}
+            badge={unread}
+          >
+            {server.icon_url ? (
+              <Avatar className="h-12 w-12 rounded-2xl">
+                <AvatarImage src={server.icon_url} className="object-cover" />
+                <AvatarFallback className="rounded-2xl text-sm font-bold bg-primary/20">
+                  {server.name.slice(0, 2).toUpperCase()}
+                </AvatarFallback>
+              </Avatar>
+            ) : (
+              <span className="text-lg font-bold">
+                {server.name.slice(0, 2).toUpperCase()}
+              </span>
+            )}
+          </RailButton>
+        );
+      })}
+
+      <RailButton label="Create a Server" onClick={() => setShowCreate(true)}>
+        <Plus className="h-6 w-6" />
+      </RailButton>
+      <RailButton label="Join a Server" onClick={() => setShowJoin(true)}>
+        <Compass className="h-6 w-6" />
+      </RailButton>
+
+      <CreateServerDialog
+        open={showCreate}
+        onOpenChange={setShowCreate}
+        onCreated={(serverId, channelId) => {
+          refresh();
+          selectServer(serverId);
+          // land directly in the default channel
+          if (channelId) navigate(`/s/${serverId}?ch=${channelId}`, { replace: true });
+        }}
+      />
+      <JoinServerDialog
+        open={showJoin}
+        onOpenChange={setShowJoin}
+        onJoined={(serverId, channelId) => {
+          refresh();
+          selectServer(serverId);
+          if (channelId) navigate(`/s/${serverId}?ch=${channelId}`, { replace: true });
+        }}
+      />
+    </div>
+  );
+}

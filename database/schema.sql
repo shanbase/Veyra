@@ -430,3 +430,111 @@ WHERE badges IS NULL
       SELECT id FROM profiles ORDER BY created_at ASC LIMIT 100
     ) AS sub
   );
+
+-- ============================================================================
+-- Servers (Discord-style): channels are `conversations` rows with kind='channel'.
+-- ============================================================================
+
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS server_id CHAR(36) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS category_id CHAR(36) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'dm';
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INT NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id CHAR(36) NULL;
+CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
+
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_conversation_id CHAR(36) NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_reply_count INT NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_conversation_id);
+
+CREATE TABLE IF NOT EXISTS servers (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  icon_url TEXT NULL,
+  banner_url TEXT NULL,
+  owner_id CHAR(36) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_servers_owner (owner_id),
+  CONSTRAINT fk_servers_owner FOREIGN KEY (owner_id) REFERENCES profiles(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_members (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  nickname VARCHAR(80) NULL,
+  joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_server_member (server_id, user_id),
+  KEY idx_server_members_user (user_id),
+  CONSTRAINT fk_server_members_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_members_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_roles (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  color VARCHAR(9) NULL,
+  permissions BIGINT NOT NULL DEFAULT 0,
+  position INT NOT NULL DEFAULT 0,
+  hoist TINYINT(1) NOT NULL DEFAULT 0,
+  mentionable TINYINT(1) NOT NULL DEFAULT 0,
+  is_everyone TINYINT(1) NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_server_roles_server (server_id, position),
+  CONSTRAINT fk_server_roles_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_member_roles (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  role_id CHAR(36) NOT NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_server_member_role (server_id, user_id, role_id),
+  KEY idx_smr_user (server_id, user_id),
+  CONSTRAINT fk_smr_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_smr_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_smr_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_categories (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  position INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_server_categories_server (server_id, position),
+  CONSTRAINT fk_server_categories_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS server_invites (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  channel_id CHAR(36) NULL,
+  code VARCHAR(32) NOT NULL,
+  uses INT NOT NULL DEFAULT 0,
+  max_uses INT NULL,
+  expires_at DATETIME(3) NULL,
+  created_by CHAR(36) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_server_invites_code (code),
+  KEY idx_server_invites_server (server_id),
+  CONSTRAINT fk_server_invites_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_invites_channel FOREIGN KEY (channel_id) REFERENCES conversations(id) ON DELETE SET NULL,
+  CONSTRAINT fk_server_invites_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS channel_overwrites (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  conversation_id CHAR(36) NOT NULL,
+  role_id CHAR(36) NULL,
+  member_id CHAR(36) NULL,
+  allow BIGINT NOT NULL DEFAULT 0,
+  deny BIGINT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_overwrites_conversation (conversation_id),
+  CONSTRAINT fk_overwrites_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

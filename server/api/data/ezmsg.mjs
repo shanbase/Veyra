@@ -6,6 +6,7 @@ import { ezmsgPush, ezmsgPop, ezmsgAck, ezmsgPending, ezmsgRecover, ezmsgMarkFai
 import { encryptRowForTable } from '../../services/encryption.mjs';
 import { publishMariaDbChanges } from '../../realtime/realtime.mjs';
 import { notifyNewMessage } from '../../services/notifications.mjs';
+import { bumpThreadReplyCount } from '../../services/threads.mjs';
 
 // --- EZMSG write-behind (REDIS_EZMSG=true) ---------------------------------
 // Message inserts are pushed to a Redis list and persisted by a drain worker
@@ -84,6 +85,7 @@ async function insertQueuedRow(item) {
     throw error;
   }
   void notifyNewMessage(table, row).catch((error) => console.error('Notification delivery failed:', error));
+  if (table === 'messages') void bumpThreadReplyCount(row.conversation_id).catch(() => {});
   return { table, row, actorId };
 }
 

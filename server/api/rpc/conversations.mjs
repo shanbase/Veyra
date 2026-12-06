@@ -29,7 +29,7 @@ export async function userDmList(userId) {
      JOIN conversation_members mine ON mine.conversation_id = c.id AND mine.user_id = ?
      JOIN conversation_members other ON other.conversation_id = c.id AND other.user_id <> ?
      JOIN profiles p ON p.id = other.user_id
-     WHERE c.is_group = 0
+     WHERE c.is_group = 0 AND c.server_id IS NULL
      ORDER BY is_pinned DESC, last_message_at DESC`,
     [userId, userId, userId, userId, userId],
   );
@@ -46,7 +46,7 @@ export async function userGroupList(userId) {
       (SELECT JSON_ARRAYAGG(JSON_OBJECT('id', p.id, 'username', p.username, 'display_name', p.display_name, 'avatar_url', p.avatar_url))
          FROM conversation_members cm JOIN profiles p ON p.id = cm.user_id WHERE cm.conversation_id = c.id) AS member_previews
      FROM conversations c JOIN conversation_members mine ON mine.conversation_id = c.id AND mine.user_id = ?
-     WHERE c.is_group = 1
+     WHERE c.is_group = 1 AND c.server_id IS NULL
      ORDER BY is_pinned DESC, last_message_at DESC`,
     [userId, userId],
   );

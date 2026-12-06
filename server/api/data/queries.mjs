@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { pool, readPool } from '../../core/db.mjs';
 import { ensureDirectMessage } from '../rpc.mjs';
 import { notifyNewMessage } from '../../services/notifications.mjs';
+import { bumpThreadReplyCount } from '../../services/threads.mjs';
 import { invalidateUserRole } from '../../services/redis.mjs';
 import { encryptRowForTable } from '../../services/encryption.mjs';
 import { columnsFor } from './schema.mjs';
@@ -111,7 +112,12 @@ export async function queryDataUncached(userId, payload) {
       : [...await fetchByIds(table, inserted, requested, columns), ...queuedResponses];
     if (['messages', 'global_messages', 'announcement_messages'].includes(table)) {
       // Queued rows are notified by the drain worker once actually persisted.
-      for (const row of persistedRows) void notifyNewMessage(table, row).catch((error) => console.error('Notification delivery failed:', error));
+      for (const row of persistedRows) {
+        void notifyNewMessage(table, row).catch((error) => console.error('Notification delivery failed:', error));
+        if (table === 'messages') {
+          void bumpThreadReplyCount(row.conversation_id).catch(() => {});
+        }
+      }
     }
     if (table === 'user_roles') await invalidateUserRole(...rows.map((row) => row.user_id));
     const allQueued = queuedResponses.length > 0 && inserted.length === 0;
@@ -133,7 +139,7 @@ export async function queryDataUncached(userId, payload) {
       // Receipt timestamps and thread linkage are server-managed: a sender
       // must not be able to forge read/delivered state or rewrite replies.
       // Content/edited_at/pin fields stay writable — the composer uses them.
-      messages: ['conversation_id', 'sender_id', 'read_at', 'delivered_at', 'reply_to_id', 'created_at', 'is_forwarded'],
+      messages: ['conversation_id', 'sender_id', 'read_at', 'delivered_at', 'reply_to_id', 'created_at', 'is_forwarded', 'thread_conversation_id', 'thread_reply_count'],
       global_messages: ['sender_id', 'reply_to_id', 'created_at'],
       announcement_messages: ['sender_id', 'reply_to_id', 'created_at'],
       message_reactions: ['message_id', 'user_id'],

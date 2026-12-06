@@ -7,6 +7,7 @@ const PUBLIC_TOPIC = 'veyra-public-mariadb';
 const SAFE_KEYS = new Set([
   'id', 'user_id', 'conversation_id', 'message_id', 'poll_id', 'option_id',
   'sender_id', 'receiver_id', 'blocker_id', 'blocked_id', 'group_id',
+  'server_id', 'role_id', 'category_id', 'channel_id', 'member_id',
 ]);
 const publicTables = new Set(['global_messages', 'announcement_messages']);
 const messageTables = new Set(['messages', 'global_messages', 'announcement_messages']);
@@ -33,6 +34,8 @@ export function mariaDbRealtimeTopic(userId) {
 // clients receive it from GET /api/realtime/topic?conversation_id= after a
 // membership check.
 const CONVERSATION_TABLES = new Set(['messages', 'message_reactions', 'polls', 'poll_options', 'poll_votes']);
+// Server-scoped tables broadcast to server members (resolved in recipientsFor).
+const SERVER_TABLES = new Set(['servers', 'server_members', 'server_roles', 'server_member_roles', 'server_categories', 'server_invites', 'channel_overwrites']);
 
 export function mariaDbConversationTopic(conversationId) {
   const key = serviceKey();
@@ -127,6 +130,35 @@ async function recipientsFor(change, actorId, membershipCache) {
     if (conversationId == null) return { keys, users: [], isPublic: true };
   } else if (change.table === 'conversations') {
     conversationId = conversationId || keys.id;
+  } else if (SERVER_TABLES.has(change.table)) {
+    // Server-scoped tables fan out to every server member so sidebars,
+    // member lists, and channel lists refresh live.
+    let serverId = keys.server_id;
+    if (!serverId && change.table === 'channel_overwrites' && keys.conversation_id) {
+      const [rows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [keys.conversation_id]);
+      serverId = rows[0]?.server_id;
+    }
+    if (!serverId && keys.id) {
+      const lookups = {
+        servers: 'SELECT id AS server_id FROM servers WHERE id = ?',
+        server_roles: 'SELECT server_id FROM server_roles WHERE id = ?',
+        server_categories: 'SELECT server_id FROM server_categories WHERE id = ?',
+        server_invites: 'SELECT server_id FROM server_invites WHERE id = ?',
+      };
+      const sql = lookups[change.table];
+      if (sql) {
+        const [rows] = await pool.execute(sql, [keys.id]);
+        serverId = rows[0]?.server_id;
+      }
+    }
+    if (serverId) {
+      keys.server_id = serverId;
+      const [rows] = await pool.execute('SELECT user_id FROM server_members WHERE server_id = ?', [serverId]);
+      for (const row of rows) users.add(row.user_id);
+    }
+    // Membership changes also reach the affected user directly — they may
+    // have just left/been kicked and no longer resolve via server_members.
+    if (['server_members', 'server_member_roles'].includes(change.table) && keys.user_id) users.add(keys.user_id);
   } else if (change.table === 'friend_requests') {
     if ((!keys.sender_id || !keys.receiver_id) && keys.id) {
       const [rows] = await pool.execute('SELECT sender_id, receiver_id FROM friend_requests WHERE id = ? LIMIT 1', [keys.id]);
@@ -366,6 +398,70 @@ const RPC_CHANGES = {
       values: { id: result.friend_request_id, sender_id: result.sender_id, receiver_id: result.receiver_id },
       columns: ['id', 'sender_id', 'receiver_id', 'status', 'source'],
     },
+  ] : [],
+  // --- Servers ---
+  create_server: (args, result) => result?.server_id ? [
+    { table: 'servers', eventType: 'INSERT', operation: 'rpc', values: { id: result.server_id }, columns: ['id', 'name'] },
+    { table: 'server_members', eventType: 'INSERT', operation: 'rpc', values: { server_id: result.server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
+    { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result.channel_id, server_id: result.server_id }, columns: ['id', 'server_id', 'kind'] },
+    { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result.channel_id }, columns: ['conversation_id'] },
+  ] : [],
+  join_server_by_code: (args, result) => result?.server_id && !result.already_member ? [
+    { table: 'server_members', eventType: 'INSERT', operation: 'rpc', values: { server_id: result.server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
+  ] : [],
+  leave_server: (args) => [
+    { table: 'server_members', eventType: 'DELETE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
+  ],
+  kick_server_member: (args) => [
+    { table: 'server_members', eventType: 'DELETE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
+  ],
+  delete_server: (args) => [
+    { table: 'servers', eventType: 'DELETE', operation: 'rpc', values: { id: args._server_id }, columns: ['id'] },
+  ],
+  update_server: (args) => [
+    { table: 'servers', eventType: 'UPDATE', operation: 'rpc', values: { id: args._server_id }, columns: ['name', 'icon_url', 'banner_url'] },
+  ],
+  create_channel: (args, result) => result ? [
+    { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result, server_id: args._server_id }, columns: ['id', 'server_id', 'kind', 'name'] },
+    { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result }, columns: ['conversation_id'] },
+  ] : [],
+  update_channel: (args) => [
+    { table: 'conversations', eventType: 'UPDATE', operation: 'rpc', values: { id: args._channel_id }, columns: ['name', 'topic', 'category_id', 'position'] },
+  ],
+  delete_channel: (args) => [
+    { table: 'conversations', eventType: 'DELETE', operation: 'rpc', values: { id: args._channel_id }, columns: ['id'] },
+  ],
+  create_category: (args, result) => result ? [
+    { table: 'server_categories', eventType: 'INSERT', operation: 'rpc', values: { id: result, server_id: args._server_id }, columns: ['id', 'server_id', 'name'] },
+  ] : [],
+  update_category: (args) => [
+    { table: 'server_categories', eventType: 'UPDATE', operation: 'rpc', values: { id: args._category_id }, columns: ['name', 'position'] },
+  ],
+  delete_category: (args) => [
+    { table: 'server_categories', eventType: 'DELETE', operation: 'rpc', values: { id: args._category_id }, columns: ['id'] },
+  ],
+  create_server_invite: (args, result) => result?.id ? [
+    { table: 'server_invites', eventType: 'INSERT', operation: 'rpc', values: { id: result.id, server_id: args._server_id }, columns: ['id', 'server_id', 'code'] },
+  ] : [],
+  revoke_server_invite: (args) => [
+    { table: 'server_invites', eventType: 'DELETE', operation: 'rpc', values: { id: args._invite_id }, columns: ['id'] },
+  ],
+  create_server_role: (args, result) => result ? [
+    { table: 'server_roles', eventType: 'INSERT', operation: 'rpc', values: { id: result, server_id: args._server_id }, columns: ['id', 'server_id', 'name'] },
+  ] : [],
+  update_server_role: (args) => [
+    { table: 'server_roles', eventType: 'UPDATE', operation: 'rpc', values: { id: args._role_id }, columns: ['name', 'color', 'permissions', 'position', 'hoist', 'mentionable'] },
+  ],
+  delete_server_role: (args) => [
+    { table: 'server_roles', eventType: 'DELETE', operation: 'rpc', values: { id: args._role_id }, columns: ['id'] },
+  ],
+  set_server_member_roles: (args) => [
+    { table: 'server_member_roles', eventType: '*', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['server_id', 'user_id', 'role_id'] },
+  ],
+  create_thread: (args, result) => result?.thread_id ? [
+    { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result.thread_id }, columns: ['id', 'kind', 'server_id'] },
+    { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result.thread_id }, columns: ['conversation_id'] },
+    { table: 'messages', eventType: 'UPDATE', operation: 'rpc', values: { id: args._message_id }, columns: ['thread_conversation_id'] },
   ] : [],
   finalize_poll: (args) => [{ table: 'polls', eventType: 'UPDATE', operation: 'rpc', values: { id: args._poll_id }, columns: ['closed_at'] }],
   create_poll: (args, result) => {

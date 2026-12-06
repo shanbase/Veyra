@@ -4,6 +4,7 @@ import {
   Flag,
   Forward,
   Hash,
+  MessageSquare,
   Pencil,
   Pin,
   Reply,
@@ -21,6 +22,7 @@ export interface ActionMenuMessage {
   content: string | null;
   sender_id: string | null;
   is_pinned?: boolean | null;
+  thread_conversation_id?: string | null;
 }
 
 export interface MessageActionMenuState {
@@ -41,6 +43,8 @@ interface MessageActionMenuProps {
   isOwn: boolean;
   isSuperAdmin: boolean;
   canPost: boolean;
+  /** Show the thread action — only meaningful inside server channels. */
+  showThreadAction?: boolean;
   /** Visible area the menu must stay inside (the chat scroll viewport). */
   getBounds?: () => MenuBounds | null;
   onAction: (action: string) => void;
@@ -80,6 +84,7 @@ export function MessageActionMenu({
   isOwn,
   isSuperAdmin,
   canPost,
+  showThreadAction,
   getBounds,
   onAction,
   onClose,
@@ -157,6 +162,13 @@ export function MessageActionMenu({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {canPost && (
             <MenuItem icon={Reply} label="Reply" onClick={() => run("reply")} />
+          )}
+          {showThreadAction && (
+            <MenuItem
+              icon={MessageSquare}
+              label={state.message.thread_conversation_id ? "View Thread" : "Create Thread"}
+              onClick={() => run("thread")}
+            />
           )}
           {isOwn && state.message.content && (
             <MenuItem icon={Pencil} label="Edit Message" onClick={() => run("edit")} />

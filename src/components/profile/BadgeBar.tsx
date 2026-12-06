@@ -111,7 +111,10 @@ export function BadgeBar({ badges, className, maxVisible = 6 }: BadgeBarProps) {
             top: getTooltipPosition(hoveredBadge.rect).top,
           }}
         >
-          <div className="bg-popover text-popover-foreground text-xs font-medium px-2.5 py-1.5 rounded-md shadow-md border whitespace-nowrap relative">
+          <div className="bg-popover text-popover-foreground text-xs font-medium pl-2 pr-2.5 py-1.5 rounded-lg shadow-lg border whitespace-nowrap relative flex items-center gap-1.5">
+            <span className={cn("inline-flex", hoveredBadge.badge.className)}>
+              {(() => { const TipIcon = hoveredBadge.badge.icon; return <TipIcon className="h-4 w-4" />; })()}
+            </span>
             {hoveredBadge.badge.description}
             <div
               className={cn(

@@ -454,3 +454,127 @@ WHERE badges IS NULL
       SELECT id FROM profiles ORDER BY created_at ASC LIMIT 100
     ) AS sub
   );
+
+-- ============================================================================
+-- Servers (Discord-style): servers own categories and channels. Channels are
+-- `conversations` rows with kind='channel' so messages, unread counts, realtime
+-- topics, media signing, and ChatView all work unchanged.
+-- ============================================================================
+
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS server_id VARCHAR(36) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS category_id VARCHAR(36) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'dm' CHECK (kind IN ('dm','group','channel','thread'));
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id VARCHAR(36) NULL;
+CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
+
+-- Thread linkage on the parent message: thread_conversation_id points at the
+-- kind='thread' conversation; thread_reply_count is bumped on each thread
+-- message insert so lists can render "N replies" without a join.
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_conversation_id VARCHAR(36) NULL;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS thread_reply_count INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_conversation_id) WHERE thread_conversation_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS servers (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  name VARCHAR(100) NOT NULL,
+  icon_url TEXT NULL,
+  banner_url TEXT NULL,
+  owner_id VARCHAR(36) NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_servers_owner FOREIGN KEY (owner_id) REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_servers_owner ON servers (owner_id);
+
+-- Channels are owned by their server: deleting a server removes its channels
+-- (and, via existing FKs, their messages, members, and overwrites).
+DO $$
+BEGIN
+  ALTER TABLE conversations
+    ADD CONSTRAINT fk_conversations_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;
+
+CREATE TABLE IF NOT EXISTS server_members (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  user_id VARCHAR(36) NOT NULL,
+  nickname VARCHAR(80) NULL,
+  joined_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_server_member UNIQUE (server_id, user_id),
+  CONSTRAINT fk_server_members_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_members_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_server_members_user ON server_members (user_id);
+
+CREATE TABLE IF NOT EXISTS server_roles (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  color VARCHAR(9) NULL,
+  permissions BIGINT NOT NULL DEFAULT 0,
+  position INTEGER NOT NULL DEFAULT 0,
+  hoist BOOLEAN NOT NULL DEFAULT FALSE,
+  mentionable BOOLEAN NOT NULL DEFAULT FALSE,
+  is_everyone BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_server_roles_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_server_roles_server ON server_roles (server_id, position);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_server_roles_everyone ON server_roles (server_id) WHERE is_everyone;
+
+CREATE TABLE IF NOT EXISTS server_member_roles (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  user_id VARCHAR(36) NOT NULL,
+  role_id VARCHAR(36) NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_server_member_role UNIQUE (server_id, user_id, role_id),
+  CONSTRAINT fk_smr_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_smr_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_smr_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_smr_user ON server_member_roles (server_id, user_id);
+
+CREATE TABLE IF NOT EXISTS server_categories (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  name VARCHAR(100) NOT NULL,
+  position INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_server_categories_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_server_categories_server ON server_categories (server_id, position);
+
+CREATE TABLE IF NOT EXISTS server_invites (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  channel_id VARCHAR(36) NULL,
+  code VARCHAR(32) NOT NULL,
+  uses INTEGER NOT NULL DEFAULT 0,
+  max_uses INTEGER NULL,
+  expires_at TIMESTAMP(3) NULL,
+  created_by VARCHAR(36) NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_server_invites_code UNIQUE (code),
+  CONSTRAINT fk_server_invites_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_invites_channel FOREIGN KEY (channel_id) REFERENCES conversations(id) ON DELETE SET NULL,
+  CONSTRAINT fk_server_invites_creator FOREIGN KEY (created_by) REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_server_invites_server ON server_invites (server_id);
+
+-- Channel permission overwrites: exactly one of role_id / member_id is set.
+CREATE TABLE IF NOT EXISTS channel_overwrites (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  conversation_id VARCHAR(36) NOT NULL,
+  role_id VARCHAR(36) NULL,
+  member_id VARCHAR(36) NULL,
+  allow BIGINT NOT NULL DEFAULT 0,
+  deny BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_overwrites_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_overwrites_conversation ON channel_overwrites (conversation_id);

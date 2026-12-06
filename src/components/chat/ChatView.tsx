@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useCallback, useLayoutEffect, useMemo } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/api-realtime";
-import { apiFetch } from "@/lib/api/nativeSession";
+import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
 import { usePresence } from "@/hooks/usePresence";
@@ -36,7 +36,7 @@ import { MediaLightboxes } from "./MediaLightboxes";
 import { MobileActionSheet } from "./MobileActionSheet";
 import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
-  Smile, ArrowDown, Reply,
+  Smile, ArrowDown, Reply, MessageSquare,
   Forward,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, collectMediaUrls, prefetchChatUrls } from "@/lib/media/mediaUrl";
@@ -47,6 +47,7 @@ import { MessageListSkeleton } from "@/components/Skeletons";
 import { parseServerDate, serverDateMs } from "@/lib/chat/dates";
 import { exceedsChatUploadSize, chatUploadLimitLabel, type ChatUploadBucket } from "@/lib/media/uploadLimits";
 import { MessageFileCard } from "@/components/chat/messages/MessageFileCard";
+import { MessageLinkPreviews } from "@/components/chat/messages/LinkPreviewCard";
 import { ChatImage } from "@/components/chat/media/ChatImage";
 import { ChatVideo } from "@/components/chat/media/ChatVideo";
 import { Paperclip } from "lucide-react";
@@ -65,74 +66,11 @@ import { reconcileLiveMessage as reconcileLiveMessageState } from "./messages/re
 import { MessageActionMenu, type MessageActionMenuState } from "./messages/MessageActionMenu";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
+import { createThread } from "@/lib/chat/servers";
 
 
 
 const EXPIRED_ATTACHMENT_IMG = "/expired-attachment.png";
-const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-
-// The bucket API sits behind a flaky edge — a single transient reset/502
-// shouldn't fail the whole send. Both steps are idempotent (prep creates no
-// state, PUT overwrites the same key), so retrying is safe.
-async function withUploadRetry<T>(fn: () => Promise<T>, attempts = 3): Promise<T> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < attempts; attempt++) {
-    try {
-      return await fn();
-    } catch (error) {
-      lastError = error;
-      // (error as any).noRetry marks permanent failures (4xx) — don't waste
-      // attempts on those; only transient network/5xx errors get retried.
-      if ((error as { noRetry?: boolean })?.noRetry) break;
-      if (attempt < attempts - 1) await sleep(400 * (attempt + 1));
-    }
-  }
-  throw lastError;
-}
-
-async function uploadChatMedia(bucket: "chat-images" | "chat-videos" | "chat-voice", path: string, file: Blob) {
-  // MediaRecorder blobs carry parameters like "audio/webm;codecs=opus" — the
-  // API validates content types against a strict type/subtype pattern, so
-  // strip parameters before sending (and use the same value for the PUT).
-  const contentType = (file.type || "application/octet-stream").split(";")[0].trim() || "application/octet-stream";
-  const signed = await withUploadRetry(async () => {
-    const response = await apiFetch("/api/storage/chat-upload", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ bucket, path, contentType, size: file.size }) });
-    const body = await response.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
-    if (!response.ok || !body.publicUrl) {
-      console.error("Chat upload prep failed:", { status: response.status, body });
-      const err = new Error(body.error || `Upload prep failed (${response.status})`) as Error & { noRetry?: boolean };
-      if (response.status < 500 && response.status !== 429) err.noRetry = true;
-      throw err;
-    }
-    return body;
-  });
-  if (signed.mode === "bucket") {
-    // Self-hosted bucket API: plain presigned PUT — no SDK needed.
-    if (!signed.uploadUrl) throw new Error("Could not prepare the media upload.");
-    await withUploadRetry(async () => {
-      const put = await fetch(signed.uploadUrl!, {
-        method: "PUT",
-        body: file,
-        headers: { "Content-Type": contentType },
-      });
-      if (!put.ok) {
-        const errorText = await put.text().catch(() => "");
-        console.error("Bucket upload failed:", { status: put.status, errorText });
-        const err = new Error(`Upload failed (${put.status})`) as Error & { noRetry?: boolean };
-        if (put.status < 500 && put.status !== 429) err.noRetry = true;
-        throw err;
-      }
-    });
-    return signed.publicUrl;
-  }
-  if (!signed.path || !signed.token) throw new Error("Could not prepare the media upload.");
-  const { error } = await supabase.storage.from(bucket).uploadToSignedUrl(signed.path, signed.token, file, { contentType, cacheControl: "31536000, immutable" });
-  if (error) {
-    console.error("Supabase upload failed:", error);
-    throw error;
-  }
-  return signed.publicUrl;
-}
 
 // Preloads remote media into the browser cache so swapping a message's
 // image_url from local blob: previews to signed https URLs renders instantly
@@ -271,6 +209,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
   const [groupInfo, setGroupInfo] = useState<{ name: string | null; my_role: "owner" | "admin" | "member" | null }>({ name: null, my_role: null });
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
+  // Server channel state — set when the conversation row is a server channel.
+  const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
+  // Open thread panel — a thread is itself a conversation rendered in a
+  // slide-over ChatView (kind='thread', same server permissions).
+  const [openThreadId, setOpenThreadId] = useState<string | null>(null);
   const showReceipts = isDM && !isGroupConv;
   const supportsPinning = isDM || isAnnouncements;
   const canPost = isAnnouncements ? (isAdmin || isSuperAdmin) : true;
@@ -1184,18 +1127,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     // header / mention candidates / read-receipt behavior.
     const { data: conv } = await supabase
       .from("conversations")
-      .select("id, is_group, name")
+      .select("id, is_group, name, kind, server_id, topic")
       .eq("id", conversationId)
       .maybeSingle();
 
-    const isGroup = !!conv?.is_group;
+    const isChannel = conv?.kind === "channel" || !!conv?.server_id;
+    const isGroup = !!conv?.is_group || isChannel;
 
     if (isGroup) {
       const { data: rows } = await supabase
         .from("conversation_members")
         .select("user_id, role, joined_at")
         .eq("conversation_id", conversationId)
-        .order("joined_at", { ascending: true });
+        .order("joined_at", { ascending: true })
+        .limit(500);
 
       const ids = (rows ?? []).map((r: any) => r.user_id);
       const { data: profiles } = ids.length > 0
@@ -1215,11 +1160,18 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       setIsGroupConv(true);
       setGroupMembers(orderedMembers);
       setGroupInfo({ name: conv?.name ?? null, my_role: myRole as any });
+      setChannelInfo(
+        isChannel
+          ? { name: conv?.name ?? "channel", topic: conv?.topic ?? null }
+          : null,
+      );
       setOtherUser(null);
-      // Mention candidates: every other group member
+      // Mention candidates: every other group member (channels cap at 100 —
+      // server channels can have far more members than a group chat).
       setDmMembers(
         orderedMembers
           .filter((p) => p.id !== user.id)
+          .slice(0, isChannel ? 100 : undefined)
           .map((p) => ({
             id: p.id,
             username: p.username,
@@ -1234,6 +1186,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
     setIsGroupConv(false);
     setGroupMembers([]);
     setGroupInfo({ name: null, my_role: null });
+    setChannelInfo(null);
 
     const { data: members } = await supabase
       .from("conversation_members")
@@ -1858,6 +1811,31 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
       case "report":
         setReportMessage(menuMessage);
         break;
+      case "thread":
+        void openThreadForMessage(menuMessage);
+        break;
+    }
+  };
+
+  // Threads only exist inside server channels.
+  const canThread = !!channelInfo && isDM;
+
+  const openThreadForMessage = async (message: Message) => {
+    if (message.thread_conversation_id) {
+      setOpenThreadId(message.thread_conversation_id);
+      return;
+    }
+    try {
+      const result = await createThread(message.id);
+      setOpenThreadId(result.thread_id);
+      // Reflect the linkage locally so the pill appears without a refetch.
+      setMessages((prev) =>
+        prev.map((m) =>
+          m.id === message.id ? { ...m, thread_conversation_id: result.thread_id } : m,
+        ),
+      );
+    } catch (error: any) {
+      toast({ title: "Couldn't open thread", description: error.message, variant: "destructive" });
     }
   };
 
@@ -2041,6 +2019,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         otherUser={otherUser}
         groupMembers={groupMembers}
         groupInfo={groupInfo}
+        isServerChannel={!!channelInfo}
+        channelTopic={channelInfo?.topic ?? null}
         typingUsers={typingUsers}
         isOtherUserTyping={isOtherUserTyping}
         messages={messages}
@@ -2559,6 +2539,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
 
                         </div>
 
+                        {message.content && !message.content.startsWith("[[poll:") && (
+                          <MessageLinkPreviews content={message.content} />
+                        )}
+
                         {Object.keys(groupedReactions).length > 0 && (
                           <div className="flex flex-wrap gap-1.5 mt-1.5 max-w-full">
                             {Object.entries(groupedReactions).map(([emoji, data]) => {
@@ -2602,6 +2586,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
                               </PopoverContent>
                             </Popover>
                           </div>
+                        )}
+
+                        {canThread && message.thread_conversation_id && (
+                          <button
+                            type="button"
+                            onClick={() => setOpenThreadId(message.thread_conversation_id!)}
+                            className="mt-1.5 inline-flex items-center gap-1.5 rounded-md border border-border/70 bg-muted/40 px-2 py-1 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
+                          >
+                            <MessageSquare className="h-3.5 w-3.5" />
+                            {message.thread_reply_count ?? 0} {(message.thread_reply_count ?? 0) === 1 ? "reply" : "replies"}
+                          </button>
                         )}
                       </div>
 
@@ -2758,12 +2753,35 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         </AlertDialogContent>
       </AlertDialog>
 
+      {/* Thread slide-over — a thread is a conversation, so the whole chat
+          surface (history, composer, realtime, reactions) is reused. */}
+      {openThreadId && (
+        <div className="absolute inset-y-0 right-0 z-30 flex w-[420px] max-w-[94%] flex-col border-l border-border bg-background shadow-2xl">
+          <div className="flex items-center gap-2 border-b border-border px-3 py-2 flex-shrink-0">
+            <MessageSquare className="h-4 w-4 text-primary flex-shrink-0" />
+            <span className="text-sm font-semibold flex-1 truncate">Thread</span>
+            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={() => setOpenThreadId(null)} aria-label="Close thread">
+              <X className="h-4 w-4" />
+            </Button>
+          </div>
+          <div className="flex-1 min-h-0">
+            <ChatView
+              conversationId={openThreadId}
+              isActive
+              isMobile={isMobile}
+              onBack={() => setOpenThreadId(null)}
+            />
+          </div>
+        </div>
+      )}
+
       {/* Discord-style message action menu (right-click / hover "…") */}
       <MessageActionMenu
         state={actionMenu}
         isOwn={actionMenu?.message.sender_id === user?.id}
         isSuperAdmin={isSuperAdmin}
         canPost={canPost}
+        showThreadAction={canThread}
         getBounds={getChatMenuBounds}
         onAction={(action) => {
           if (actionMenu) handleMessageMenuAction(actionMenu.message as Message, action);
@@ -2831,6 +2849,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, isMobile 
         onForward={setForwardMessage}
         onReport={setReportMessage}
         onPin={(m) => void togglePin(m)}
+        onThread={canThread ? (m) => void openThreadForMessage(m) : undefined}
       />
 
       {/* Spam brake notice — blocks all interaction until acknowledged. */}

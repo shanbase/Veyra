@@ -6,7 +6,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  ArrowLeft, Bell, BellOff, Pin, Users as UsersIcon, Settings as SettingsIcon,
+  ArrowLeft, Bell, BellOff, Pin, Users as UsersIcon, Settings as SettingsIcon, Hash,
 } from "lucide-react";
 import { ChatSearch } from "./ChatSearch";
 import { MessageMarkdown } from "./messages/MessageMarkdown";
@@ -27,6 +27,8 @@ interface ChatHeaderProps {
   otherUser: Profile | null;
   groupMembers: Profile[];
   groupInfo: { name: string | null; my_role: "owner" | "admin" | "member" | null };
+  isServerChannel?: boolean;
+  channelTopic?: string | null;
   typingUsers: Set<string>;
   isOtherUserTyping: boolean;
   messages: Message[];
@@ -51,6 +53,8 @@ export function ChatHeader({
   otherUser,
   groupMembers,
   groupInfo,
+  isServerChannel,
+  channelTopic,
   typingUsers,
   isOtherUserTyping,
   messages,
@@ -69,7 +73,19 @@ export function ChatHeader({
           <ArrowLeft className="h-5 w-5" />
         </Button>
       )}
-      {isDM && isGroupConv ? (
+      {isServerChannel ? (
+        <div className="flex items-center gap-2 sm:gap-3 flex-1 min-w-0">
+          <div className="h-8 w-8 sm:h-10 sm:w-10 rounded-full bg-primary/15 flex items-center justify-center flex-shrink-0">
+            <Hash className="h-4 w-4 sm:h-5 sm:w-5 text-primary" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <p className="font-semibold truncate">#{groupInfo.name || "channel"}</p>
+            <p className="text-xs text-muted-foreground truncate">
+              {channelTopic || `${groupMembers.length} members`}
+            </p>
+          </div>
+        </div>
+      ) : isDM && isGroupConv ? (
         <button
           type="button"
           onClick={onOpenGroupSettings}
