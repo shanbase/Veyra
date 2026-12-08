@@ -3,6 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
+import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
 
 export interface ProfileGradient {
   enabled: boolean;
@@ -23,6 +24,7 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
   const dirty = JSON.stringify(gradient) !== JSON.stringify(savedGradient);
 
   return (
+    <>
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
@@ -84,15 +86,9 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-2">
-          <Button variant="ghost" onClick={onReset} disabled={saving || !dirty}>
-            Reset
-          </Button>
-          <Button onClick={onSave} disabled={saving || !dirty}>
-            {saving ? "Saving…" : "Save gradient"}
-          </Button>
-        </div>
       </CardContent>
     </Card>
+    <UnsavedChangesBar visible={dirty} saving={saving} onSave={onSave} onReset={onReset} />
+    </>
   );
 }

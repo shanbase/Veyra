@@ -15,6 +15,7 @@ import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { signChatUrl } from "@/lib/media/mediaUrl";
 import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
+import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
 import { ServerTagIcon, SERVER_TAG_ICON_KEYS, isKnownTagIcon } from "@/components/chat/ServerTagIcon";
 import { cn } from "@/lib/utils";
 
@@ -166,6 +167,20 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
       setBannerUrl(null);
       setBannerPreview(null);
     }
+  };
+
+  const resetAll = () => {
+    setName(server.name);
+    setIconUrl(server.icon_url);
+    setIconPreview(server.icon_url);
+    setBannerUrl(server.banner_url);
+    setBannerPreview(server.banner_url);
+    setBannerGradient(server.banner_gradient ?? null);
+    setDescription(server.description ?? "");
+    setTraits([...(server.traits ?? []), "", "", "", "", ""].slice(0, 5));
+    setTagName(server.tag_name ?? "");
+    setTagBadge(server.tag_badge ?? null);
+    setTagColor(server.tag_color ?? null);
   };
 
   const handleSave = async () => {
@@ -473,14 +488,12 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
             </div>
           </div>
 
-          {canEdit && (
-            <div className="flex justify-end">
-              <Button onClick={handleSave} disabled={saving || !dirty || !name.trim()}>
-                {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-                Save Changes
-              </Button>
-            </div>
-          )}
+          <UnsavedChangesBar
+            visible={canEdit && dirty}
+            saving={saving}
+            onSave={() => void handleSave()}
+            onReset={resetAll}
+          />
         </div>
 
         <div className="hidden lg:block">

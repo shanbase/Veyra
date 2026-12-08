@@ -5,6 +5,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import { stripBioHeadings } from "@/lib/chat/bio";
+import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
 
 const BIO_MAX = 500;
 const PRONOUNS_MAX = 30;
@@ -25,6 +26,7 @@ interface AboutCardProps {
 export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, showPreview, onBioChange, onPronounsChange, onTogglePreview, onSave }: AboutCardProps) {
   const dirty = bio !== currentBio || pronouns !== currentPronouns;
   return (
+    <>
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
@@ -85,13 +87,17 @@ export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, 
             {bio.length}/{BIO_MAX}
           </p>
         </div>
-
-        <div className="flex justify-end">
-          <Button onClick={onSave} disabled={saving || !dirty}>
-            {saving ? "Saving..." : "Save"}
-          </Button>
-        </div>
       </CardContent>
     </Card>
+    <UnsavedChangesBar
+      visible={dirty}
+      saving={saving}
+      onSave={onSave}
+      onReset={() => {
+        onBioChange(currentBio);
+        onPronounsChange(currentPronouns);
+      }}
+    />
+    </>
   );
 }
