@@ -288,6 +288,8 @@ function openChannel(topic: string, publicOnly: boolean, convId?: string) {
         if (callback) callback('SUBSCRIBED');
         return { unsubscribe: () => {} };
       },
+      unsubscribe: () => {},
+      state: 'joined',
     } as any;
     if (subscribeWebSocketTopic(topic, wsChannel)) {
       return wsChannel;

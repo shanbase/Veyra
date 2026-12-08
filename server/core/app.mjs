@@ -109,6 +109,7 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.use(compression());
   app.use('/api/storage/chat-upload-put', express.raw({ type: () => true, limit: '35mb' }));
+  app.use('/api/storage/profile-upload-put', express.raw({ type: () => true, limit: '30mb' }));
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
@@ -392,6 +393,44 @@ export function createApp() {
     } catch (error) {
       console.error('Profile image upload link failed:', error);
       res.status(503).json({ error: 'Profile image storage is not configured.' });
+    }
+  });
+  app.post('/api/storage/profile-upload-put', async (req, res) => {
+    const bucket = req.get('x-upload-bucket');
+    const contentType = (req.get('content-type') || 'application/octet-stream').split(';')[0].trim();
+    if (!bucketStorageEnabled()) return res.status(503).json({ error: 'Bucket storage is not configured.' });
+    if (!['avatars', 'banners'].includes(bucket)) return res.status(400).json({ error: 'Unsupported profile image bucket.' });
+    const allowedTypes = bucket === 'banners' ? BANNER_UPLOAD_TYPES : PROFILE_UPLOAD_TYPES;
+    if (!allowedTypes.has(contentType)) {
+      return res.status(400).json({ error: bucket === 'banners' ? 'Only JPEG, GIF, and MP4/WebM banner media are supported.' : 'Only JPEG and GIF profile images are supported.' });
+    }
+    const limited = await consumeRequestRateLimit(`profile-upload-put:${req.user.id}`, 60, 60_000);
+    if (limited && !limited.allowed) {
+      return res.status(429).json({ error: 'Too many uploads. Please slow down and try again.' });
+    }
+    const body = req.body;
+    const size = Buffer.isBuffer(body) ? body.length : 0;
+    if (!size || size > MAX_PROFILE_IMAGE_BYTES) {
+      return res.status(413).json({ error: 'Maximum file size is 25 MB.' });
+    }
+    try {
+      await bucketEnsureBuckets();
+      const path = `${req.user.id}/${bucket === 'avatars' ? 'avatar' : 'banner'}`;
+      const uploadUrl = bucketPresignUpload(bucket, path);
+      const put = await fetch(uploadUrl, {
+        method: 'PUT',
+        body,
+        headers: { 'Content-Type': contentType },
+      });
+      if (!put.ok) {
+        const errorText = await put.text().catch(() => '');
+        console.error('Proxied profile upload failed:', { status: put.status, errorText });
+        return res.status(502).json({ error: `Upload failed (${put.status}).` });
+      }
+      res.json({ publicUrl: bucketObjectUrl(bucket, path) });
+    } catch (error) {
+      console.error('Proxied profile upload failed:', error);
+      res.status(502).json({ error: 'Upload failed.' });
     }
   });
   app.post('/api/storage/chat-upload', async (req, res) => {

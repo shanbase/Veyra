@@ -209,24 +209,65 @@ export default function Settings() {
     if (exceedsMaxUploadSize(data)) {
       throw new Error(`Maximum file size is ${MAX_UPLOAD_SIZE_LABEL}.`);
     }
-    const signResponse = await apiFetch('/api/storage/profile-upload', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ bucket, contentType, size: data.size }),
-    });
-    const signedUpload = await signResponse.json() as { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string };
+    let signedUpload: { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string } | null = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const signResponse = await apiFetch('/api/storage/profile-upload', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bucket, contentType, size: data.size }),
+      });
+      signedUpload = await signResponse.json() as typeof signedUpload;
+      if (signResponse.ok && signedUpload?.publicUrl) break;
+      if (signResponse.status < 500 && signResponse.status !== 429) break;
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
+    }
+    if (!signedUpload) throw new Error('Could not prepare the profile image upload.');
     if (!signResponse.ok || !signedUpload.publicUrl || (signedUpload.mode !== 'bucket' && (!signedUpload.path || !signedUpload.token))) {
       throw new Error(signedUpload.error || 'Could not prepare the profile image upload.');
     }
 
     if (signedUpload.mode === 'bucket') {
       if (!signedUpload.uploadUrl) throw new Error('Could not prepare the profile image upload.');
-      const put = await fetch(signedUpload.uploadUrl, {
-        method: 'PUT',
-        body: data,
-        headers: { 'Content-Type': contentType },
-      });
-      if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
+      const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+      let lastError: unknown = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        try {
+          const put = await fetch(signedUpload.uploadUrl, {
+            method: 'PUT',
+            body: data,
+            headers: { 'Content-Type': contentType },
+          });
+          if (put.ok) { lastError = null; break; }
+          const err = new Error(`Upload failed (${put.status}).`) as Error & { noRetry?: boolean };
+          if (put.status < 500 && put.status !== 429) err.noRetry = true;
+          throw err;
+        } catch (error) {
+          lastError = error;
+          if ((error as { noRetry?: boolean })?.noRetry) break;
+          if (error instanceof TypeError) {
+            try {
+              const proxy = await apiFetch('/api/storage/profile-upload-put', {
+                method: 'POST',
+                headers: {
+                  'Content-Type': contentType,
+                  'X-Upload-Bucket': bucket,
+                },
+                body: data,
+              });
+              if (proxy.ok) { lastError = null; break; }
+              const errBody = await proxy.json().catch(() => ({})) as { error?: string };
+              const err = new Error(errBody.error || `Upload failed (${proxy.status}).`) as Error & { noRetry?: boolean };
+              if (proxy.status < 500 && proxy.status !== 429) err.noRetry = true;
+              throw err;
+            } catch (proxyError) {
+              lastError = proxyError;
+              if ((proxyError as { noRetry?: boolean })?.noRetry) break;
+            }
+          }
+        }
+        if (attempt < 2) await sleep(400 * (attempt + 1));
+      }
+      if (lastError) throw lastError;
     } else {
       const { error: uploadError } = await supabase.storage
         .from(bucket)
