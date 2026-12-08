@@ -68,7 +68,7 @@ export function resolveProfileBadges(badgesJson: unknown, profileCreatedAt: stri
 
   if (profileCreatedAt) {
     const signupDate = new Date(profileCreatedAt);
-    const cutoff = new Date("2026-12-01T00:00:00Z");
+    const cutoff = new Date("2027-01-01T00:00:00Z");
     if (signupDate < cutoff) {
       resolved.push(getBadge("early_supporter")!);
     }
