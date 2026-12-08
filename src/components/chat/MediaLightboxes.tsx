@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
 } from "@/components/ui/dialog";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { X } from "lucide-react";
 import { signChatUrl } from "@/lib/media/mediaUrl";
 
 interface MediaLightboxesProps {
@@ -93,11 +93,48 @@ export function MediaLightboxes({
 }: MediaLightboxesProps) {
   const [loadedSrc, setLoadedSrc] = useState<string | null>(null);
   const activeImage = lightboxImages[lightboxIndex];
+  const imageCount = lightboxImages.length;
+
+  // Gallery navigation lives on swipe + arrow keys + the thumbnail strip.
+  // (Side chevron buttons read as a second "back" button next to the X.)
+  const goPrev = () => {
+    if (imageCount > 1) onLightboxIndexChange((prev) => (prev - 1 + imageCount) % imageCount);
+  };
+  const goNext = () => {
+    if (imageCount > 1) onLightboxIndexChange((prev) => (prev + 1) % imageCount);
+  };
+
+  useEffect(() => {
+    if (imageCount <= 1) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowLeft") goPrev();
+      else if (event.key === "ArrowRight") goNext();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [imageCount, onLightboxIndexChange]);
+
+  const touchStartXRef = useRef<number | null>(null);
+  const handleTouchStart = (event: React.TouchEvent) => {
+    touchStartXRef.current = event.touches[0]?.clientX ?? null;
+  };
+  const handleTouchEnd = (event: React.TouchEvent) => {
+    const startX = touchStartXRef.current;
+    touchStartXRef.current = null;
+    if (startX === null || imageCount <= 1) return;
+    const dx = (event.changedTouches[0]?.clientX ?? startX) - startX;
+    if (dx <= -40) goNext();
+    else if (dx >= 40) goPrev();
+  };
   return (
     <>
       <Dialog open={lightboxImages.length > 0} onOpenChange={onCloseImages}>
         <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none [&>button.absolute]:hidden">
-          <div className="relative flex items-center justify-center min-h-[50vh]">
+          <div
+            className="relative flex items-center justify-center min-h-[50vh] touch-pan-y"
+            onTouchStart={handleTouchStart}
+            onTouchEnd={handleTouchEnd}
+          >
             <Button
               size="icon"
               variant="ghost"
@@ -113,17 +150,6 @@ export function MediaLightboxes({
               </div>
             )}
 
-            {lightboxImages.length > 1 && (
-              <Button
-                size="icon"
-                variant="ghost"
-                className="absolute left-2 text-white hover:bg-white/20 h-12 w-12"
-                onClick={() => onLightboxIndexChange((prev) => (prev - 1 + lightboxImages.length) % lightboxImages.length)}
-              >
-                <ChevronLeft className="h-8 w-8" />
-              </Button>
-            )}
-
             {activeImage && (
               <img
                 key={activeImage}
@@ -132,17 +158,6 @@ export function MediaLightboxes({
                 onLoad={() => setLoadedSrc(activeImage)}
                 className={`max-w-full max-h-[85vh] object-contain transition-opacity duration-200 ${loadedSrc === activeImage ? "opacity-100" : "invisible opacity-0"}`}
               />
-            )}
-
-            {lightboxImages.length > 1 && (
-              <Button
-                size="icon"
-                variant="ghost"
-                className="absolute right-2 text-white hover:bg-white/20 h-12 w-12"
-                onClick={() => onLightboxIndexChange((prev) => (prev + 1) % lightboxImages.length)}
-              >
-                <ChevronRight className="h-8 w-8" />
-              </Button>
             )}
 
             {lightboxImages.length > 1 && (
