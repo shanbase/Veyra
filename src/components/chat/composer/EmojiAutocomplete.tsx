@@ -20,6 +20,7 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
   const servers = useExpressions((s) => s.servers);
   const [activeIdx, setActiveIdx] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
 
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -59,10 +60,19 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
     setActiveIdx((idx) => Math.min(idx, Math.max(0, suggestions.length - 1)));
   }, [suggestions.length]);
 
+  // Keep the active row visible by scrolling the LIST only. (scrollIntoView
+  // also pans the window, which re-measures the panel and made it jump
+  // left/right on hover.)
   useEffect(() => {
-    panelRef.current
-      ?.querySelector<HTMLElement>("[data-active='true']")
-      ?.scrollIntoView({ block: "nearest" });
+    const list = listRef.current;
+    const active = list?.querySelector<HTMLElement>("[data-active='true']");
+    if (!list || !active) return;
+    const top = active.offsetTop;
+    const bottom = top + active.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) {
+      list.scrollTop = bottom - list.clientHeight;
+    }
   }, [activeIdx]);
 
   useEffect(() => {
@@ -109,11 +119,13 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
       setPos({ left, bottom: window.innerHeight - r.top + 6, width });
     };
     update();
+    // Re-measure once after mount settles (sidebar/layout animations can
+    // still be moving the composer bar on the first paint).
+    const settle = setTimeout(update, 60);
     window.addEventListener("resize", update);
-    window.addEventListener("scroll", update, true);
     return () => {
+      clearTimeout(settle);
       window.removeEventListener("resize", update);
-      window.removeEventListener("scroll", update, true);
     };
   }, [anchorEl]);
 
@@ -129,7 +141,7 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
       <div className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
         Emoji matching :{query}
       </div>
-      <div className="max-h-[clamp(200px,min(560px,calc(100dvh-240px)),560px)] overflow-y-auto px-1.5 pb-1.5 space-y-0.5">
+      <div ref={listRef} className="relative max-h-[clamp(200px,min(560px,calc(100dvh-240px)),560px)] overflow-y-auto px-1.5 pb-1.5 space-y-0.5">
         {suggestions.map((it, idx) => {
           const isActive = idx === activeIdx;
           return (
