@@ -217,7 +217,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     let cancelled = false;
     const apply = () => {
       const bundle = getCachedBundle(activeServerId);
-      if (bundle && !cancelled) setServerMemberInfo(buildServerMemberRoleInfo(bundle.detail));
+      if (bundle && !cancelled) {
+        setServerMemberInfo(buildServerMemberRoleInfo(bundle.detail));
+        const me = bundle.detail.members.find((m) => m.user_id === user?.id);
+        setMyTimeoutUntil(me?.timeout_until ?? null);
+      }
     };
     const reload = (force = false) => {
       loadServerBundle(activeServerId, force).then(apply).catch(() => {
@@ -310,10 +314,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     badge: null,
     color: null,
   });
+  const [myTimeoutUntil, setMyTimeoutUntil] = useState<string | null>(null);
   const isMessageRequest = isDM && !isGroupConv && convMessageRequest.pending;
   const requestAwaitingMe =
     isMessageRequest && !!user && convMessageRequest.createdBy !== user.id;
-  const canPostChat = canPost && !requestAwaitingMe;
+  const timedOutActive = !!myTimeoutUntil && new Date(myTimeoutUntil).getTime() > Date.now();
+  const canPostChat = canPost && !requestAwaitingMe && !timedOutActive;
   const [muted, setMuted] = useState(false);
 
   useEffect(() => {
@@ -393,6 +399,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       : notifyChannel === "global" ? "off" : "every";
     const mentioned = notifyChannel !== "dm" && messageMentionsMe(String(incoming.content || ""), myUsername);
     if (mode === "off") return;
+    if (mode === "mentions" && !mentioned && notifyChannel !== "dm") return;
     if (mode === "digest" && !mentioned) {
       const cooldownMs = Number(notifPrefs?.digest_cooldown_minutes || 15) * 60_000;
       const last = desktopDigestRef.current[notifyChannel] || 0;
@@ -940,6 +947,16 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (!stickToBottomRef.current || !lastMessageId) return;
     scrollToBottom("instant");
   }, [lastMessageId, scrollToBottom]);
+
+  // Keep the latest message pinned when the mobile keyboard resizes the viewport.
+  useEffect(() => {
+    if (!isMobile || !window.visualViewport) return;
+    const onResize = () => {
+      if (stickToBottomRef.current) scrollToBottom("instant");
+    };
+    window.visualViewport.addEventListener("resize", onResize);
+    return () => window.visualViewport?.removeEventListener("resize", onResize);
+  }, [isMobile, scrollToBottom]);
 
   useEffect(() => {
     const viewport = scrollAreaRef.current?.querySelector(
@@ -2921,6 +2938,16 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           </Button>
         )}
       </ScrollArea>
+
+      {activeServerId && timedOutActive && myTimeoutUntil && (
+        <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-600 dark:text-amber-400 sm:mx-4">
+          <Clock className="h-4 w-4 flex-shrink-0" />
+          <span>
+            You are timed out until {new Date(myTimeoutUntil).toLocaleString()}. You can read
+            messages but not send new ones.
+          </span>
+        </div>
+      )}
 
       {isMessageRequest && (
         <div className="mx-3 mb-1 flex items-center gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2.5 sm:mx-4">

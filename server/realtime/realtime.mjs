@@ -351,6 +351,17 @@ const RPC_CHANGES = {
   ] : result === 'declined' ? [
     { table: 'conversations', eventType: 'DELETE', operation: 'rpc', values: { id: args._conversation_id } },
   ] : [],
+  close_dm: (args, result) => result === 'deleted' ? [
+    { table: 'conversations', eventType: 'DELETE', operation: 'rpc', values: { id: args._conversation_id } },
+  ] : [
+    { table: 'conversation_members', eventType: 'UPDATE', operation: 'rpc', values: { conversation_id: args._conversation_id }, columns: ['closed_at'] },
+  ],
+  ban_server_member: (args) => [
+    { table: 'server_members', eventType: 'DELETE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id } },
+  ],
+  timeout_server_member: (args) => [
+    { table: 'server_members', eventType: 'UPDATE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['timeout_until'] },
+  ],
   rename_group: (args) => [{ table: 'conversations', eventType: 'UPDATE', operation: 'rpc', values: { id: args._conv }, columns: ['name'] }],
   add_group_members: (args) => [{ table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: args._conv }, columns: ['conversation_id', 'user_id'] }],
   remove_group_member: (args) => [{ table: 'conversation_members', eventType: 'DELETE', operation: 'rpc', values: { conversation_id: args._conv, user_id: args._user_id }, columns: ['conversation_id', 'user_id'] }],

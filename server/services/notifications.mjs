@@ -1,6 +1,7 @@
 import { randomUUID, createSign } from 'node:crypto';
 import { pool } from '../core/db.mjs';
 import { enqueueJob } from './queues.mjs';
+import { decryptField } from './encryption.mjs';
 
 const DEFAULT_SERVER = process.env.NTFY_SERVER_URL || 'https://ntfy.chat-amani.xyz';
 const ALLOWED_HOSTS = ['ntfy.sh', 'ntfy.chat-amani.xyz'];
@@ -117,7 +118,7 @@ async function sendFcmNotification(token, title, body, data = {}, android = {}) 
 
 export async function sendTestNotification(userId) {
   const [rows] = await pool.execute('SELECT ntfy_server, ntfy_topic FROM notification_preferences WHERE user_id = ? LIMIT 1', [userId]);
-  const topic = rows[0]?.ntfy_topic?.trim();
+  const topic = decryptField(String(rows[0]?.ntfy_topic || '')).trim();
   if (!topic) return { ok: false, error: 'Set a topic first' };
   const ok = await publish(rows[0].ntfy_server, topic, 'Test notification', 'If you can see this, ntfy is set up correctly!');
   return { ok, error: ok ? null : 'The ntfy server is currently unavailable.' };
@@ -219,7 +220,8 @@ export async function notifyNewMessage(table, row) {
     const mentioned = (channel !== 'dm' || isChannelConv) && (mentionAll || mentionsUser(content, usernameById.get(userId)));
     if (isChannelConv && !mentioned) continue;
     if (statusModeById.get(userId) === 'do_not_disturb' && !mentioned) continue;
-    if (mentioned) mode = 'every';
+    if (mode === 'mentions' && !mentioned && channel !== 'dm') continue;
+    if (mentioned || mode === 'mentions') mode = 'every';
     let title;
     let message;
     if (mode === 'digest' && !mentioned) {
@@ -249,7 +251,7 @@ export async function notifyNewMessage(table, row) {
     for (const token of tokensByUser.get(userId) || []) {
       void sendFcmNotification(token, title, message, fcmData);
     }
-    const topic = String(pref.ntfy_topic || '').trim();
+    const topic = decryptField(String(pref.ntfy_topic || '')).trim();
     if (!topic) continue;
     const server = pref.ntfy_server || DEFAULT_SERVER;
     const dedupeKey = `${server.replace(/\/+$/, '')}|${topic}`;

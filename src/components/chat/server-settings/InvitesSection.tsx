@@ -132,6 +132,9 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
                     <p className="text-[11px] text-muted-foreground">
                       {invite.uses}{invite.max_uses != null ? `/${invite.max_uses}` : ""} uses
                       {invite.channel_name ? ` · #${invite.channel_name}` : ""}
+                      {invite.expires_at && !expired
+                        ? ` · expires ${new Date(invite.expires_at).toLocaleDateString()}`
+                        : ""}
                       {dead ? " · expired" : ""}
                     </p>
                   </div>

@@ -77,8 +77,11 @@ const SERVER_TEMPLATES = {
         ],
       },
       {
-        name: '🔊 Hangout',
-        channels: [['voice-chat', 'Drop in and talk']],
+        name: '💬 Community',
+        channels: [
+          ['introductions', 'Say hello'],
+          ['media', 'Screenshots and fan art'],
+        ],
       },
     ],
   },
@@ -93,8 +96,8 @@ const SERVER_TEMPLATES = {
         ],
       },
       {
-        name: '🔊 Voice Channels',
-        channels: [['Hangout', 'Drop in and talk']],
+        name: '🎉 Plans',
+        channels: [['plans', 'Plans and meetups']],
       },
     ],
   },
@@ -109,8 +112,8 @@ const SERVER_TEMPLATES = {
         ],
       },
       {
-        name: '🔊 Voice Channels',
-        channels: [['Study Room', 'Quiet focus room']],
+        name: '🎯 Focus',
+        channels: [['goals', 'Daily goals and check-ins']],
       },
     ],
   },
@@ -225,7 +228,7 @@ export async function getServer(userId, serverId) {
   const [servers, members, roles, myRoles, memberRoles, isOwner] = await Promise.all([
     readPool().execute('SELECT * FROM servers WHERE id = ?', [serverId]).then(([r]) => r),
     readPool().execute(
-      `SELECT sm.user_id, sm.nickname, sm.joined_at, p.username, p.display_name, p.avatar_url, p.tag_server_id
+      `SELECT sm.user_id, sm.nickname, sm.joined_at, sm.timeout_until, p.username, p.display_name, p.avatar_url, p.tag_server_id
        FROM server_members sm JOIN profiles p ON p.id = sm.user_id
        WHERE sm.server_id = ? ORDER BY sm.joined_at ASC`,
       [serverId],
@@ -622,6 +625,8 @@ export async function joinServerByCode(userId, code, channelId = null) {
   if (invite.expires_at && new Date(invite.expires_at) < new Date()) throw new Error('This invite has expired.');
 
   const serverId = invite.server_id;
+  const [bannedRows] = await pool.execute('SELECT 1 FROM server_bans WHERE server_id = ? AND user_id = ? LIMIT 1', [serverId, userId]);
+  if (bannedRows.length) throw new Error('You are banned from this server.');
   const [existing] = await pool.execute(
     'SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
     [serverId, userId],
@@ -792,17 +797,116 @@ export async function setMemberRoles(userId, serverId, targetUserId, roleIds) {
   return null;
 }
 
+// Moderation hierarchy: nobody can kick/ban/timeout a member whose highest
+// role is equal or higher than their own (owner bypasses entirely).
+async function highestRolePosition(userId, serverId) {
+  if (await isServerOwner(userId, serverId)) return Number.POSITIVE_INFINITY;
+  const [rows] = await pool.execute(
+    `SELECT COALESCE(MAX(r.position), 0) AS pos
+     FROM server_member_roles smr JOIN server_roles r ON r.id = smr.role_id
+     WHERE smr.server_id = ? AND smr.user_id = ?`,
+    [serverId, userId],
+  );
+  return Number(rows[0]?.pos || 0);
+}
+
+async function assertCanModerate(actorId, serverId, targetUserId) {
+  if (await isServerOwner(actorId, serverId)) return;
+  const [actorPos, targetPos] = await Promise.all([
+    highestRolePosition(actorId, serverId),
+    highestRolePosition(targetUserId, serverId),
+  ]);
+  if (targetPos >= actorPos) {
+    throw new Error('You cannot moderate a member with an equal or higher role.');
+  }
+}
+
 export async function kickMember(userId, serverId, targetUserId) {
   if (await isServerOwner(targetUserId, serverId)) throw new Error('Cannot kick the server owner.');
   const actorBits = await computeServerPermissions(userId, serverId);
   if (!hasPerm(actorBits, PERMISSIONS.KICK_MEMBERS) && !(await isServerOwner(userId, serverId))) {
     throw new Error('You need Kick Members to remove members.');
   }
+  await assertCanModerate(userId, serverId, targetUserId);
   await requireMembership(targetUserId, serverId);
   await removeMemberFromAllChannels(serverId, targetUserId);
   await pool.execute('DELETE FROM server_member_roles WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
   await pool.execute('DELETE FROM server_members WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
   audit(userId, serverId, 'member.kick', 'member', targetUserId);
+  return null;
+}
+
+export async function banMember(userId, serverId, targetUserId, reason) {
+  if (targetUserId === userId) throw new Error('You cannot ban yourself.');
+  if (await isServerOwner(targetUserId, serverId)) throw new Error('Cannot ban the server owner.');
+  const actorBits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(actorBits, PERMISSIONS.BAN_MEMBERS) && !(await isServerOwner(userId, serverId))) {
+    throw new Error('You need Ban Members to ban members.');
+  }
+  await assertCanModerate(userId, serverId, targetUserId);
+  await requireMembership(userId, serverId);
+  const cleanReason = reason ? String(reason).slice(0, 500) : null;
+  const [memberRows] = await pool.execute('SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+  if (memberRows.length) {
+    await removeMemberFromAllChannels(serverId, targetUserId);
+    await pool.execute('DELETE FROM server_member_roles WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+    await pool.execute('DELETE FROM server_members WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+  }
+  await pool.execute(
+    'INSERT IGNORE INTO server_bans (id, server_id, user_id, banned_by, reason) VALUES (?, ?, ?, ?, ?)',
+    [newId(), serverId, targetUserId, userId, cleanReason],
+  );
+  await pool.execute(
+    'UPDATE server_bans SET banned_by = ?, reason = ? WHERE server_id = ? AND user_id = ?',
+    [userId, cleanReason, serverId, targetUserId],
+  );
+  audit(userId, serverId, 'member.ban', 'member', targetUserId, cleanReason ? { reason: cleanReason } : {});
+  return null;
+}
+
+export async function unbanMember(userId, serverId, targetUserId) {
+  const actorBits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(actorBits, PERMISSIONS.BAN_MEMBERS) && !(await isServerOwner(userId, serverId))) {
+    throw new Error('You need Ban Members to unban members.');
+  }
+  await requireMembership(userId, serverId);
+  await pool.execute('DELETE FROM server_bans WHERE server_id = ? AND user_id = ?', [serverId, targetUserId]);
+  audit(userId, serverId, 'member.unban', 'member', targetUserId);
+  return null;
+}
+
+export async function listBannedMembers(userId, serverId) {
+  const actorBits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(actorBits, PERMISSIONS.BAN_MEMBERS) && !hasPerm(actorBits, PERMISSIONS.MANAGE_GUILD) && !(await isServerOwner(userId, serverId))) {
+    throw new Error('You need Ban Members to view banned members.');
+  }
+  await requireMembership(userId, serverId);
+  const [rows] = await readPool().execute(
+    `SELECT b.id, b.user_id, b.reason, b.created_at, b.banned_by,
+            p.username, p.display_name, p.avatar_url
+     FROM server_bans b JOIN profiles p ON p.id = b.user_id
+     WHERE b.server_id = ? ORDER BY b.created_at DESC`,
+    [serverId],
+  );
+  return rows;
+}
+
+export async function timeoutMember(userId, serverId, targetUserId, minutes) {
+  if (targetUserId === userId) throw new Error('You cannot time out yourself.');
+  if (await isServerOwner(targetUserId, serverId)) throw new Error('Cannot time out the server owner.');
+  const actorBits = await computeServerPermissions(userId, serverId);
+  if (!hasPerm(actorBits, PERMISSIONS.MODERATE_MEMBERS) && !(await isServerOwner(userId, serverId))) {
+    throw new Error('You need Moderate Members to time out members.');
+  }
+  await assertCanModerate(userId, serverId, targetUserId);
+  await requireMembership(userId, serverId);
+  await requireMembership(targetUserId, serverId);
+  const safeMinutes = Math.max(0, Math.min(40320, Number(minutes) || 0));
+  const until = safeMinutes > 0
+    ? new Date(Date.now() + safeMinutes * 60_000).toISOString().slice(0, 19).replace('T', ' ')
+    : null;
+  await pool.execute('UPDATE server_members SET timeout_until = ? WHERE server_id = ? AND user_id = ?', [until, serverId, targetUserId]);
+  audit(userId, serverId, safeMinutes > 0 ? 'member.timeout' : 'member.timeout_remove', 'member', targetUserId, safeMinutes > 0 ? { minutes: safeMinutes } : {});
   return null;
 }
 
@@ -1192,7 +1296,7 @@ export async function listMyExpressions(userId) {
   return { emojis, stickers };
 }
 
-export async function listServerAuditLog(userId, serverId, limit = 50) {
+export async function listServerAuditLog(userId, serverId, limit = 50, offset = 0) {
   await requireMembership(userId, serverId);
   const isOwner = await isServerOwner(userId, serverId);
   if (!isOwner) {
@@ -1202,12 +1306,13 @@ export async function listServerAuditLog(userId, serverId, limit = 50) {
     }
   }
   const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+  const safeOffset = Math.max(0, Math.min(10000, Number(offset) || 0));
   const [rows] = await readPool().execute(
     `SELECT a.id, a.action, a.target_type, a.target_id, a.details, a.created_at,
             p.username AS actor_username, p.display_name AS actor_display_name, p.avatar_url AS actor_avatar_url
      FROM server_audit_log a LEFT JOIN profiles p ON p.id = a.actor_id
-     WHERE a.server_id = ? ORDER BY a.created_at DESC LIMIT ?`,
-    [serverId, safeLimit],
+     WHERE a.server_id = ? ORDER BY a.created_at DESC LIMIT ? OFFSET ?`,
+    [serverId, safeLimit, safeOffset],
   );
   return rows.map((r) => ({ ...r, details: r.details ? safeJson(r.details) : null }));
 }

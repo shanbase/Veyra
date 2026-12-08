@@ -27,6 +27,23 @@ export default function ChatLayout() {
   const [searchParams, setSearchParams] = useSearchParams();
   const isMobile = useIsMobile();
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [vvHeight, setVvHeight] = useState<number | null>(null);
+
+  // Track the visual viewport on mobile so the layout shrinks with the
+  // on-screen keyboard instead of hiding the composer behind it (iOS Safari
+  // does not shrink 100dvh for the keyboard).
+  useEffect(() => {
+    if (!isMobile || !window.visualViewport) return;
+    const vv = window.visualViewport;
+    const update = () => setVvHeight(vv.height);
+    update();
+    vv.addEventListener("resize", update);
+    vv.addEventListener("scroll", update);
+    return () => {
+      vv.removeEventListener("resize", update);
+      vv.removeEventListener("scroll", update);
+    };
+  }, [isMobile]);
 
   useEffect(() => {
     if (!loading && !user) navigate("/auth");
@@ -222,7 +239,10 @@ export default function ChatLayout() {
     <>
       <UsernameSetupGate />
       {isMobile ? (
-        <div className="h-[100dvh] flex flex-col">
+        <div
+          className="h-[100dvh] flex flex-col"
+          style={vvHeight ? { height: vvHeight } : undefined}
+        >
           {active === "friends" || active === "requests" ? (
             <div className="flex-1 min-h-0 relative pt-[env(safe-area-inset-top)]">
               {active === "friends" ? (

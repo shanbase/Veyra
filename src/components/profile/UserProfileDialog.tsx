@@ -69,14 +69,19 @@ interface ProfileLinkItem {
   position: number;
 }
 
-type ParsedGradient = { enabled: boolean; from: string; to: string } | null;
+type ParsedGradient = { enabled: boolean; from: string; to: string; angle: number } | null;
 
 function parseGradient(raw: string | null | undefined): ParsedGradient {
   if (!raw) return null;
   try {
     const g = JSON.parse(raw);
     if (typeof g?.from === "string" && typeof g?.to === "string") {
-      return { enabled: !!g.enabled, from: g.from, to: g.to };
+      return {
+        enabled: !!g.enabled,
+        from: g.from,
+        to: g.to,
+        angle: typeof g.angle === "number" ? g.angle : 0,
+      };
     }
   } catch {
     /* ignore */
@@ -336,7 +341,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
   const displayName = profile?.display_name || profile?.username || "User";
   const grad = parseGradient(profile?.banner_gradient);
   const gradActive = !!grad?.enabled;
-  const gradientCss = grad ? `linear-gradient(0deg, ${grad.from}, ${grad.to})` : undefined;
+  const gradientCss = grad ? `linear-gradient(${grad.angle}deg, ${grad.from}, ${grad.to})` : undefined;
   const avgLum = grad ? (hexLuminance(grad.from) + hexLuminance(grad.to)) / 2 : 1;
   const onLight = avgLum > 0.5;
   const textColor = gradActive ? (onLight ? "#000000" : "#ffffff") : undefined;

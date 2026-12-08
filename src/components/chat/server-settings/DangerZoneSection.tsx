@@ -6,6 +6,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
 import { Loader2, Trash2, LogOut, AlertTriangle } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { deleteServer, leaveServer, type ServerDetail } from "@/lib/chat/servers";
 
 interface DangerZoneSectionProps {
@@ -18,6 +19,7 @@ interface DangerZoneSectionProps {
 export function DangerZoneSection({ detail, isOwner, onDeleted, onLeft }: DangerZoneSectionProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmLeave, setConfirmLeave] = useState(false);
+  const [deleteText, setDeleteText] = useState("");
   const [busy, setBusy] = useState(false);
 
   const handleDelete = async () => {
@@ -89,7 +91,13 @@ export function DangerZoneSection({ detail, isOwner, onDeleted, onLeft }: Danger
         )}
       </div>
 
-      <AlertDialog open={confirmDelete} onOpenChange={setConfirmDelete}>
+      <AlertDialog
+        open={confirmDelete}
+        onOpenChange={(open) => {
+          setConfirmDelete(open);
+          if (!open) setDeleteText("");
+        }}
+      >
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Delete {detail.server.name}?</AlertDialogTitle>
@@ -98,11 +106,23 @@ export function DangerZoneSection({ detail, isOwner, onDeleted, onLeft }: Danger
               message ever sent. This cannot be undone.
             </AlertDialogDescription>
           </AlertDialogHeader>
+          <div className="space-y-2 py-2">
+            <p className="text-sm text-muted-foreground">
+              Type <span className="font-mono font-semibold text-foreground">{detail.server.name}</span> to
+              confirm:
+            </p>
+            <Input
+              value={deleteText}
+              onChange={(e) => setDeleteText(e.target.value)}
+              placeholder={detail.server.name}
+              autoFocus
+            />
+          </div>
           <AlertDialogFooter>
             <AlertDialogCancel disabled={busy}>Cancel</AlertDialogCancel>
             <AlertDialogAction
               onClick={handleDelete}
-              disabled={busy}
+              disabled={busy || deleteText !== detail.server.name}
               className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
             >
               {busy && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}

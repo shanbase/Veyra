@@ -143,6 +143,7 @@ export type Database = {
       }
       conversation_members: {
         Row: {
+          closed_at: string | null
           conversation_id: string
           id: string
           joined_at: string
@@ -151,6 +152,7 @@ export type Database = {
           user_id: string
         }
         Insert: {
+          closed_at?: string | null
           conversation_id: string
           id?: string
           joined_at?: string
@@ -159,6 +161,7 @@ export type Database = {
           user_id: string
         }
         Update: {
+          closed_at?: string | null
           conversation_id?: string
           id?: string
           joined_at?: string
@@ -882,6 +885,7 @@ export type Database = {
         Args: { _conversation_id: string; _accept: boolean }
         Returns: string
       }
+      close_dm: { Args: { _conversation_id: string }; Returns: string }
       get_user_dm_list: {
         Args: never
         Returns: {

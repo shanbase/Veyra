@@ -22,7 +22,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell, Hand, Mail } from "lucide-react";
+import { Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell, Hand, Mail, X } from "lucide-react";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
@@ -444,6 +444,20 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     }
   };
 
+  const closeConversation = async (conv: Conversation) => {
+    const { error } = await supabase.rpc("close_dm", { _conversation_id: conv.id });
+    if (error) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+      return;
+    }
+    setConversations((prev) => prev.filter((c) => c.id !== conv.id));
+    if (selectedConversationId === conv.id) {
+      window.dispatchEvent(
+        new CustomEvent("friend-removed", { detail: { conversationId: conv.id } }),
+      );
+    }
+  };
+
   const unfriend = async () => {
     if (!showUnfriendDialog || !user) return;
     const removed = showUnfriendDialog;
@@ -822,6 +836,14 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                             )}
                           </Button>
                           <Button
+                            variant="outline"
+                            className="w-full mb-2"
+                            onClick={() => void closeConversation(conv)}
+                          >
+                            <X className="h-4 w-4 mr-2" />
+                            Close Chat
+                          </Button>
+                          <Button
                             variant="destructive"
                             className="w-full"
                             onClick={() => setShowUnfriendDialog(conv)}
@@ -891,7 +913,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className="p-2">
+      <div className="p-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         <div className="flex items-center gap-2 rounded-2xl border border-sidebar-border bg-sidebar-accent/60 backdrop-blur p-2 shadow-sm">
           <button
             type="button"

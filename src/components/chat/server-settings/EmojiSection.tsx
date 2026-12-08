@@ -10,7 +10,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, SmilePlus, Trash2, ImagePlus, Copy } from "lucide-react";
+import { Loader2, SmilePlus, Trash2, ImagePlus, Copy, Search } from "lucide-react";
 import {
   listServerEmojis, createServerEmoji, deleteServerEmoji,
   type ServerEmoji,
@@ -28,6 +28,7 @@ interface EmojiSectionProps {
 export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
   const { user } = useAuth();
   const [emojis, setEmojis] = useState<ServerEmoji[]>([]);
+  const [emojiQuery, setEmojiQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [name, setName] = useState("");
@@ -98,6 +99,10 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
     }
   };
 
+  const filteredEmojis = emojiQuery.trim()
+    ? emojis.filter((e) => e.name.toLowerCase().includes(emojiQuery.trim().toLowerCase()))
+    : emojis;
+
   const copyCode = async (emojiName: string) => {
     try {
       await navigator.clipboard.writeText(`:${emojiName}:`);
@@ -123,19 +128,32 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
         )}
       </div>
 
+      <div className="relative max-w-sm">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={emojiQuery}
+          onChange={(e) => setEmojiQuery(e.target.value)}
+          placeholder="Search emoji"
+          className="h-9 bg-muted/70 border-transparent pl-9"
+          aria-label="Search emoji"
+        />
+      </div>
+
       {loading ? (
         <div className="flex justify-center py-10">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
-      ) : emojis.length === 0 ? (
+      ) : filteredEmojis.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border py-12 text-center">
           <SmilePlus className="h-8 w-8 text-muted-foreground/50 mx-auto mb-2" />
-          <p className="text-sm text-muted-foreground">No custom emoji yet.</p>
-          {canManage && <p className="text-xs text-muted-foreground/70 mt-1">Upload your first emoji to get started.</p>}
+          <p className="text-sm text-muted-foreground">
+            {emojiQuery.trim() ? `No emoji match “${emojiQuery.trim()}”.` : "No custom emoji yet."}
+          </p>
+          {canManage && !emojiQuery.trim() && <p className="text-xs text-muted-foreground/70 mt-1">Upload your first emoji to get started.</p>}
         </div>
       ) : (
         <div className="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-2">
-          {emojis.map((emoji) => (
+          {filteredEmojis.map((emoji) => (
             <div
               key={emoji.id}
               className="group relative rounded-lg border border-border bg-sidebar/40 p-2 flex flex-col items-center gap-1 hover:border-primary/40 transition-colors"

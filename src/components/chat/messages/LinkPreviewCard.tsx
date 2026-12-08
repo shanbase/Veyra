@@ -105,7 +105,7 @@ export function LinkPreviewCard({ url }: { url: string }) {
     return (
       <div className="mt-2 w-full max-w-[400px] overflow-hidden rounded-xl border border-border/70 bg-muted/30 shadow-sm">
         <div
-          className="h-24 w-full bg-muted"
+          className="h-28 w-full bg-muted"
           style={
             showBannerImg
               ? undefined
@@ -128,7 +128,7 @@ export function LinkPreviewCard({ url }: { url: string }) {
           )}
         </div>
         <div className="px-3 pb-3">
-          <div className="relative -mt-6 mb-2 h-12 w-12 overflow-hidden rounded-xl border-4 border-card bg-sidebar-accent">
+          <div className="relative -mt-7 mb-2 h-14 w-14 overflow-hidden rounded-xl border-4 border-card bg-sidebar-accent">
             {signedCardIcon && !cardIconFailed ? (
               <img
                 src={signedCardIcon}
@@ -150,7 +150,7 @@ export function LinkPreviewCard({ url }: { url: string }) {
           {card.description && (
             <p className="mt-1.5 line-clamp-2 text-sm text-foreground/90">{card.description}</p>
           )}
-          <div className="mt-3 flex justify-end">
+          <div className="mt-3">
             {card.expired ? (
               <span className="text-sm text-muted-foreground">This invite has expired</span>
             ) : (
@@ -159,7 +159,7 @@ export function LinkPreviewCard({ url }: { url: string }) {
                 target="_blank"
                 rel="noopener noreferrer"
                 onClick={(e) => e.stopPropagation()}
-                className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+                className="flex h-9 w-full items-center justify-center rounded-md bg-primary text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
               >
                 Join Server
               </a>

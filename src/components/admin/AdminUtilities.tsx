@@ -5,6 +5,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   PieChart,
@@ -33,6 +34,9 @@ import {
   Calendar,
   Trophy,
   Crown,
+  Server,
+  Ban,
+  Clock,
 } from "lucide-react";
 import { format } from "date-fns";
 
@@ -43,6 +47,11 @@ interface Stats {
   totalFriendships: number;
   totalGlobalMessages: number;
   totalAnnouncements: number;
+  totalServers: number;
+  totalGroups: number;
+  totalBlocked: number;
+  totalIgnored: number;
+  pendingFriendRequests: number;
   admins: number;
   superAdmins: number;
 }
@@ -69,11 +78,19 @@ interface TopUser {
 
 // Type for RPC response
 interface AnalyticsResponse {
+  totalUsers: number;
+  totalServers: number;
+  totalConversations: number;
+  totalGroups: number;
   totalMessages: number;
+  totalFriendships: number;
+  pendingFriendRequests: number;
   totalGlobalMessages: number;
   totalAnnouncements: number;
-  totalConversations: number;
-  totalFriendships: number;
+  totalBlocked: number;
+  totalIgnored: number;
+  totalAdmins: number;
+  totalSuperAdmins: number;
 }
 
 interface DailyStatsRow {
@@ -98,6 +115,7 @@ export function AdminUtilities() {
   const [loading, setLoading] = useState(true);
   const [loadingDaily, setLoadingDaily] = useState(true);
   const [loadingTopUsers, setLoadingTopUsers] = useState(true);
+  const [dailyDays, setDailyDays] = useState(7);
 
   useEffect(() => {
     fetchStats();
@@ -108,36 +126,31 @@ export function AdminUtilities() {
   const fetchStats = async () => {
     setLoading(true);
     try {
-      // Fetch counts using secure admin function + public data
-      const [
-        { count: totalMembers },
-        { data: analyticsData, error: analyticsError },
-        { data: roles },
-      ] = await Promise.all([
-        supabase.from("profiles").select("*", { count: "exact", head: true }),
-        supabase.rpc("get_admin_analytics_counts"),
-        supabase.from("user_roles").select("role"),
-      ]);
+      // Single aggregate RPC (cached server-side) instead of three queries.
+      const { data: analyticsData, error: analyticsError } =
+        await supabase.rpc("get_admin_analytics_counts");
 
       if (analyticsError) {
         console.error("Error fetching analytics:", analyticsError);
         throw analyticsError;
       }
 
-      const admins = (roles || []).filter((r) => r.role === "admin").length;
-      const superAdmins = (roles || []).filter((r) => r.role === "super_admin").length;
-
       const analytics = analyticsData as unknown as AnalyticsResponse | null;
 
       setStats({
-        totalMembers: totalMembers || 0,
+        totalMembers: analytics?.totalUsers || 0,
         totalMessages: analytics?.totalMessages || 0,
         totalConversations: analytics?.totalConversations || 0,
         totalFriendships: analytics?.totalFriendships || 0,
         totalGlobalMessages: analytics?.totalGlobalMessages || 0,
         totalAnnouncements: analytics?.totalAnnouncements || 0,
-        admins,
-        superAdmins,
+        totalServers: analytics?.totalServers || 0,
+        totalGroups: analytics?.totalGroups || 0,
+        totalBlocked: analytics?.totalBlocked || 0,
+        totalIgnored: analytics?.totalIgnored || 0,
+        pendingFriendRequests: analytics?.pendingFriendRequests || 0,
+        admins: analytics?.totalAdmins || 0,
+        superAdmins: analytics?.totalSuperAdmins || 0,
       });
     } catch (error) {
       console.error("Error fetching stats:", error);
@@ -146,10 +159,10 @@ export function AdminUtilities() {
     }
   };
 
-  const fetchDailyStats = async () => {
+  const fetchDailyStats = async (days = dailyDays) => {
     setLoadingDaily(true);
     try {
-      const { data, error } = await supabase.rpc("get_admin_daily_stats", { days_count: 7 });
+      const { data, error } = await supabase.rpc("get_admin_daily_stats", { days_count: days });
 
       if (error) {
         console.error("Error fetching daily stats:", error);
@@ -329,6 +342,33 @@ export function AdminUtilities() {
             />
           </div>
 
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <StatCard
+              title="Servers"
+              value={stats.totalServers}
+              icon={Server}
+              description="Communities created"
+            />
+            <StatCard
+              title="Group Chats"
+              value={stats.totalGroups}
+              icon={Users}
+              description="Group conversations"
+            />
+            <StatCard
+              title="Pending Friend Requests"
+              value={stats.pendingFriendRequests}
+              icon={Clock}
+              description="Awaiting response"
+            />
+            <StatCard
+              title="Blocked / Ignored"
+              value={`${stats.totalBlocked} / ${stats.totalIgnored}`}
+              icon={Ban}
+              description="Blocked / ignored users"
+            />
+          </div>
+
           {/* Message Distribution Chart */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card>
@@ -405,9 +445,25 @@ export function AdminUtilities() {
           {/* Activity Over Time */}
           <Card>
             <CardHeader>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Calendar className="h-5 w-5 text-muted-foreground" />
-                <CardTitle>Message Activity (Last 7 Days)</CardTitle>
+                <CardTitle>Message Activity (Last {dailyDays} Days)</CardTitle>
+                <div className="ml-auto flex gap-1">
+                  {[7, 14, 30].map((days) => (
+                    <Button
+                      key={days}
+                      type="button"
+                      size="sm"
+                      variant={dailyDays === days ? "default" : "ghost"}
+                      onClick={() => {
+                        setDailyDays(days);
+                        void fetchDailyStats(days);
+                      }}
+                    >
+                      {days}D
+                    </Button>
+                  ))}
+                </div>
               </div>
               <CardDescription>
                 Daily message count across all channels

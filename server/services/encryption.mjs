@@ -11,6 +11,7 @@ const ENCRYPTED_FIELDS = {
   global_messages: ['content'],
   announcement_messages: ['content'],
   polls: ['question'],
+  notification_preferences: ['ntfy_topic'],
 };
 
 let cachedKeys = null;

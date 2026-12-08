@@ -45,11 +45,23 @@ export interface ServerMember {
   user_id: string;
   nickname: string | null;
   joined_at: string;
+  timeout_until?: string | null;
   username: string;
   display_name: string | null;
   avatar_url: string | null;
   tag_server_id?: string | null;
   role_ids?: string[];
+}
+
+export interface BannedMember {
+  id: string;
+  user_id: string;
+  reason: string | null;
+  created_at: string;
+  banned_by: string | null;
+  username: string;
+  display_name: string | null;
+  avatar_url: string | null;
 }
 
 export interface ServerRole {
@@ -274,6 +286,35 @@ export async function kickServerMember(serverId: string, userId: string) {
   if (error) throw error;
 }
 
+export async function banServerMember(serverId: string, userId: string, reason?: string | null) {
+  const { error } = await rpc("ban_server_member", {
+    _server_id: serverId,
+    _user_id: userId,
+    _reason: reason ?? null,
+  });
+  if (error) throw error;
+}
+
+export async function unbanServerMember(serverId: string, userId: string) {
+  const { error } = await rpc("unban_server_member", { _server_id: serverId, _user_id: userId });
+  if (error) throw error;
+}
+
+export async function listBannedMembers(serverId: string): Promise<BannedMember[]> {
+  const { data, error } = await rpc("list_banned_members", { _server_id: serverId });
+  if (error) throw error;
+  return (data as BannedMember[]) || [];
+}
+
+export async function timeoutServerMember(serverId: string, userId: string, minutes: number) {
+  const { error } = await rpc("timeout_server_member", {
+    _server_id: serverId,
+    _user_id: userId,
+    _minutes: minutes,
+  });
+  if (error) throw error;
+}
+
 export async function setServerMemberNickname(serverId: string, userId: string, nickname: string | null) {
   const { error } = await rpc("set_server_member_nickname", { _server_id: serverId, _user_id: userId, _nickname: nickname });
   if (error) throw error;
@@ -427,8 +468,8 @@ export interface ServerAuditEntry {
   actor_avatar_url: string | null;
 }
 
-export async function listServerAuditLog(serverId: string, limit = 50): Promise<ServerAuditEntry[]> {
-  const { data, error } = await rpc("list_server_audit_log", { _server_id: serverId, _limit: limit });
+export async function listServerAuditLog(serverId: string, limit = 50, offset = 0): Promise<ServerAuditEntry[]> {
+  const { data, error } = await rpc("list_server_audit_log", { _server_id: serverId, _limit: limit, _offset: offset });
   if (error) throw error;
   return (data as ServerAuditEntry[]) || [];
 }

@@ -1,5 +1,27 @@
 import { pool, readPool } from '../../core/db.mjs';
 import { adminCheck } from './shared.mjs';
+import { redisGetJson, redisSetJson } from '../../services/redis.mjs';
+
+// Short-lived cache for expensive admin aggregates (counts/group-bys over
+// the full message history). Memory first, Redis second; degrades to a
+// plain compute when Redis is absent.
+const adminCache = new Map();
+async function cachedAdmin(key, ttlMs, fn) {
+  const now = Date.now();
+  const hit = adminCache.get(key);
+  if (hit && hit.expires > now) return hit.value;
+  try {
+    const redisHit = await redisGetJson(key);
+    if (redisHit) {
+      adminCache.set(key, { value: redisHit, expires: now + ttlMs });
+      return redisHit;
+    }
+  } catch { void 0; }
+  const value = await fn();
+  adminCache.set(key, { value, expires: now + ttlMs });
+  try { await redisSetJson(key, value, Math.max(1, Math.round(ttlMs / 1000))); } catch { void 0; }
+  return value;
+}
 
 export async function getUserRoleForAdmin(userId, targetUserId) {
   if (!await adminCheck(userId)) throw new Error('Admin access required.');
@@ -9,38 +31,74 @@ export async function getUserRoleForAdmin(userId, targetUserId) {
 
 export async function getAdminAnalyticsCounts(userId) {
   if (!await adminCheck(userId)) throw new Error('Admin access required.');
-  const [rows] = await readPool().query(`SELECT
-    (SELECT COUNT(*) FROM conversations WHERE is_group = 0) AS totalConversations,
-    (SELECT COUNT(*) FROM messages) AS totalMessages,
-    (SELECT COUNT(*) FROM friend_requests WHERE status = 'accepted') AS totalFriendships,
-    (SELECT COUNT(*) FROM global_messages) AS totalGlobalMessages,
-    (SELECT COUNT(*) FROM announcement_messages) AS totalAnnouncements`);
-  return rows[0];
+  return cachedAdmin('veyra:v1:admin:counts', 60_000, async () => {
+    const [rows] = await readPool().query(`SELECT
+      (SELECT COUNT(*) FROM profiles) AS totalUsers,
+      (SELECT COUNT(*) FROM servers) AS totalServers,
+      (SELECT COUNT(*) FROM conversations WHERE is_group = 0 AND server_id IS NULL) AS totalConversations,
+      (SELECT COUNT(*) FROM conversations WHERE is_group = 1 AND server_id IS NULL) AS totalGroups,
+      (SELECT COUNT(*) FROM messages) AS totalMessages,
+      (SELECT COUNT(*) FROM friend_requests WHERE status = 'accepted') AS totalFriendships,
+      (SELECT COUNT(*) FROM friend_requests WHERE status = 'pending') AS pendingFriendRequests,
+      (SELECT COUNT(*) FROM global_messages) AS totalGlobalMessages,
+      (SELECT COUNT(*) FROM announcement_messages) AS totalAnnouncements,
+      (SELECT COUNT(*) FROM blocked_users) AS totalBlocked,
+      (SELECT COUNT(*) FROM ignored_users) AS totalIgnored,
+      (SELECT COALESCE(SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END), 0) FROM user_roles) AS totalAdmins,
+      (SELECT COALESCE(SUM(CASE WHEN role = 'super_admin' THEN 1 ELSE 0 END), 0) FROM user_roles) AS totalSuperAdmins`);
+    return rows[0];
+  });
 }
 
 export async function getAdminDailyStats(userId, daysCount) {
   if (!await adminCheck(userId)) throw new Error('Admin access required.');
   const days = Math.min(Math.max(Number(daysCount || 7), 1), 90);
-  const [rows] = await readPool().query(`SELECT calendar.day,
-    COALESCE((SELECT COUNT(*) FROM messages WHERE DATE(created_at) = calendar.day), 0) AS messages,
-    COALESCE((SELECT COUNT(*) FROM global_messages WHERE DATE(created_at) = calendar.day), 0) AS global_messages,
-    COALESCE((SELECT COUNT(*) FROM profiles WHERE DATE(created_at) = calendar.day), 0) AS new_users
-    FROM (SELECT DATE_SUB(CURRENT_DATE(), INTERVAL seq DAY) AS day FROM (
-      SELECT 0 AS seq UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3 UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6 UNION ALL SELECT 7 UNION ALL SELECT 8 UNION ALL SELECT 9 UNION ALL SELECT 10 UNION ALL SELECT 11 UNION ALL SELECT 12 UNION ALL SELECT 13 UNION ALL SELECT 14 UNION ALL SELECT 15 UNION ALL SELECT 16 UNION ALL SELECT 17 UNION ALL SELECT 18 UNION ALL SELECT 19 UNION ALL SELECT 20 UNION ALL SELECT 21 UNION ALL SELECT 22 UNION ALL SELECT 23 UNION ALL SELECT 24 UNION ALL SELECT 25 UNION ALL SELECT 26 UNION ALL SELECT 27 UNION ALL SELECT 28 UNION ALL SELECT 29 UNION ALL SELECT 30 UNION ALL SELECT 31 UNION ALL SELECT 32 UNION ALL SELECT 33 UNION ALL SELECT 34 UNION ALL SELECT 35 UNION ALL SELECT 36 UNION ALL SELECT 37 UNION ALL SELECT 38 UNION ALL SELECT 39 UNION ALL SELECT 40 UNION ALL SELECT 41 UNION ALL SELECT 42 UNION ALL SELECT 43 UNION ALL SELECT 44 UNION ALL SELECT 45 UNION ALL SELECT 46 UNION ALL SELECT 47 UNION ALL SELECT 48 UNION ALL SELECT 49 UNION ALL SELECT 50 UNION ALL SELECT 51 UNION ALL SELECT 52 UNION ALL SELECT 53 UNION ALL SELECT 54 UNION ALL SELECT 55 UNION ALL SELECT 56 UNION ALL SELECT 57 UNION ALL SELECT 58 UNION ALL SELECT 59 UNION ALL SELECT 60 UNION ALL SELECT 61 UNION ALL SELECT 62 UNION ALL SELECT 63 UNION ALL SELECT 64 UNION ALL SELECT 65 UNION ALL SELECT 66 UNION ALL SELECT 67 UNION ALL SELECT 68 UNION ALL SELECT 69 UNION ALL SELECT 70 UNION ALL SELECT 71 UNION ALL SELECT 72 UNION ALL SELECT 73 UNION ALL SELECT 74 UNION ALL SELECT 75 UNION ALL SELECT 76 UNION ALL SELECT 77 UNION ALL SELECT 78 UNION ALL SELECT 79 UNION ALL SELECT 80 UNION ALL SELECT 81 UNION ALL SELECT 82 UNION ALL SELECT 83 UNION ALL SELECT 84 UNION ALL SELECT 85 UNION ALL SELECT 86 UNION ALL SELECT 87 UNION ALL SELECT 88 UNION ALL SELECT 89 UNION ALL SELECT 90
-    ) seqs WHERE seq < ${days}) calendar ORDER BY calendar.day`);
-  return rows;
+  return cachedAdmin(`veyra:v1:admin:daily:${days}`, 60_000, async () => {
+    const start = new Date();
+    start.setUTCDate(start.getUTCDate() - (days - 1));
+    start.setUTCHours(0, 0, 0, 0);
+    const startStr = start.toISOString().slice(0, 10);
+    const dayKey = (value) => (value instanceof Date ? value.toISOString().slice(0, 10) : String(value).slice(0, 10));
+    const fetchCounts = async (table) => {
+      const [rows] = await readPool().query(
+        `SELECT DATE(created_at) AS day, COUNT(*) AS c FROM ${table} WHERE created_at >= ? GROUP BY DATE(created_at)`,
+        [startStr],
+      );
+      return new Map(rows.map((r) => [dayKey(r.day), Number(r.c || 0)]));
+    };
+    const [dmCounts, globalCounts, userCounts] = await Promise.all([
+      fetchCounts('messages'),
+      fetchCounts('global_messages'),
+      fetchCounts('profiles'),
+    ]);
+    const out = [];
+    for (let i = 0; i < days; i++) {
+      const d = new Date(start);
+      d.setUTCDate(d.getUTCDate() + i);
+      const key = d.toISOString().slice(0, 10);
+      out.push({
+        day: key,
+        messages: dmCounts.get(key) || 0,
+        global_messages: globalCounts.get(key) || 0,
+        new_users: userCounts.get(key) || 0,
+      });
+    }
+    return out;
+  });
 }
 
 export async function getAdminTopUsers(userId, limitCount) {
   if (!await adminCheck(userId)) throw new Error('Admin access required.');
   const limit = Math.min(Math.max(Number(limitCount || 10), 1), 100);
-  const [rows] = await readPool().execute(`SELECT p.id, p.username, p.display_name, p.avatar_url,
-    COALESCE(m.message_count, 0) + COALESCE(gm.message_count, 0) AS message_count
-    FROM profiles p
-    LEFT JOIN (SELECT sender_id, COUNT(*) AS message_count FROM messages GROUP BY sender_id) m ON m.sender_id = p.id
-    LEFT JOIN (SELECT sender_id, COUNT(*) AS message_count FROM global_messages GROUP BY sender_id) gm ON gm.sender_id = p.id
-    ORDER BY message_count DESC LIMIT ?`, [limit]);
-  return rows;
+  return cachedAdmin(`veyra:v1:admin:topusers:${limit}`, 60_000, async () => {
+    const [rows] = await readPool().execute(`SELECT p.id, p.username, p.display_name, p.avatar_url,
+      COALESCE(m.message_count, 0) + COALESCE(gm.message_count, 0) AS message_count
+      FROM profiles p
+      LEFT JOIN (SELECT sender_id, COUNT(*) AS message_count FROM messages GROUP BY sender_id) m ON m.sender_id = p.id
+      LEFT JOIN (SELECT sender_id, COUNT(*) AS message_count FROM global_messages GROUP BY sender_id) gm ON gm.sender_id = p.id
+      ORDER BY message_count DESC LIMIT ?`, [limit]);
+    return rows;
+  });
 }
 
 export async function adminSetProfileBadges(userId, targetUserId, badges) {

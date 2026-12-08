@@ -10,7 +10,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, Sticker as StickerIcon, Trash2, ImagePlus, Copy } from "lucide-react";
+import { Loader2, Sticker as StickerIcon, Trash2, ImagePlus, Copy, Search } from "lucide-react";
 import {
   listServerStickers, createServerSticker, deleteServerSticker,
   type ServerSticker,
@@ -28,6 +28,7 @@ interface StickerSectionProps {
 export function StickerSection({ serverId, canManage }: StickerSectionProps) {
   const { user } = useAuth();
   const [stickers, setStickers] = useState<ServerSticker[]>([]);
+  const [stickerQuery, setStickerQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [uploadOpen, setUploadOpen] = useState(false);
   const [name, setName] = useState("");
@@ -98,6 +99,10 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
     }
   };
 
+  const filteredStickers = stickerQuery.trim()
+    ? stickers.filter((s) => s.name.toLowerCase().includes(stickerQuery.trim().toLowerCase()))
+    : stickers;
+
   const copyName = async (stickerName: string) => {
     try {
       await navigator.clipboard.writeText(`:${stickerName}:`);
@@ -123,19 +128,32 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
         )}
       </div>
 
+      <div className="relative max-w-sm">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={stickerQuery}
+          onChange={(e) => setStickerQuery(e.target.value)}
+          placeholder="Search stickers"
+          className="h-9 bg-muted/70 border-transparent pl-9"
+          aria-label="Search stickers"
+        />
+      </div>
+
       {loading ? (
         <div className="flex justify-center py-10">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
         </div>
-      ) : stickers.length === 0 ? (
+      ) : filteredStickers.length === 0 ? (
         <div className="rounded-lg border border-dashed border-border py-12 text-center">
           <StickerIcon className="h-8 w-8 text-muted-foreground/50 mx-auto mb-2" />
-          <p className="text-sm text-muted-foreground">No stickers yet.</p>
-          {canManage && <p className="text-xs text-muted-foreground/70 mt-1">Upload your first sticker to get started.</p>}
+          <p className="text-sm text-muted-foreground">
+            {stickerQuery.trim() ? `No stickers match “${stickerQuery.trim()}”.` : "No stickers yet."}
+          </p>
+          {canManage && !stickerQuery.trim() && <p className="text-xs text-muted-foreground/70 mt-1">Upload your first sticker to get started.</p>}
         </div>
       ) : (
         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2">
-          {stickers.map((sticker) => (
+          {filteredStickers.map((sticker) => (
             <div
               key={sticker.id}
               className="group relative rounded-lg border border-border bg-sidebar/40 p-2 flex flex-col items-center gap-1 hover:border-primary/40 transition-colors"

@@ -10,7 +10,7 @@ import {
   Popover, PopoverContent, PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  Hand, Search, MessageCircle, MoreVertical, X, Info, ArrowLeft, Loader2,
+  Hand, Search, MessageCircle, MoreVertical, X, Info, ArrowLeft, Loader2, Ban, ShieldOff,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
@@ -50,9 +50,15 @@ export default function FriendsPage({ onBack }: { onBack?: () => void }) {
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
   const [addUsername, setAddUsername] = useState("");
   const [sending, setSending] = useState(false);
+  const [blockedIds, setBlockedIds] = useState<Set<string>>(new Set());
 
   const load = async () => {
     if (!user) return;
+    const { data: blockedRows } = await supabase
+      .from("blocked_users")
+      .select("blocked_id")
+      .eq("blocker_id", user.id);
+    setBlockedIds(new Set((blockedRows ?? []).map((r: any) => r.blocked_id as string)));
     const { data, error } = await supabase
       .from("friend_requests")
       .select("id, sender_id, receiver_id, status");
@@ -113,10 +119,59 @@ export default function FriendsPage({ onBack }: { onBack?: () => void }) {
     [friends, onlineUsers, search],
   );
   const allFriends = useMemo(
-    () => friends.filter(matchesSearch),
+    () =>
+      friends
+        .filter(matchesSearch)
+        .sort((a, b) => {
+          const aOnline = onlineUsers.has(a.id) ? 0 : 1;
+          const bOnline = onlineUsers.has(b.id) ? 0 : 1;
+          if (aOnline !== bOnline) return aOnline - bOnline;
+          return (a.display_name || a.username).localeCompare(b.display_name || b.username);
+        }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [friends, search],
+    [friends, search, onlineUsers],
   );
+
+  const blockFriend = async (profile: FriendProfile) => {
+    if (!user) return;
+    const { error } = await supabase
+      .from("blocked_users")
+      .insert({ blocker_id: user.id, blocked_id: profile.id });
+    if (error && !error.message.toLowerCase().includes("duplicate")) {
+      toast({ title: "Couldn't block user", description: error.message, variant: "destructive" });
+      return;
+    }
+    await supabase
+      .from("friend_requests")
+      .delete()
+      .or(
+        `and(sender_id.eq.${user.id},receiver_id.eq.${profile.id}),and(sender_id.eq.${profile.id},receiver_id.eq.${user.id})`,
+      );
+    setBlockedIds((prev) => new Set(prev).add(profile.id));
+    setFriends((prev) => prev.filter((f) => f.id !== profile.id));
+    setIncoming((prev) => prev.filter((r) => r.sender_id !== profile.id));
+    setOutgoing((prev) => prev.filter((r) => r.receiver_id !== profile.id));
+    toast({ title: "User blocked" });
+  };
+
+  const unblockFriend = async (profile: FriendProfile) => {
+    if (!user) return;
+    const { error } = await supabase
+      .from("blocked_users")
+      .delete()
+      .eq("blocker_id", user.id)
+      .eq("blocked_id", profile.id);
+    if (error) {
+      toast({ title: "Couldn't unblock user", description: error.message, variant: "destructive" });
+      return;
+    }
+    setBlockedIds((prev) => {
+      const next = new Set(prev);
+      next.delete(profile.id);
+      return next;
+    });
+    toast({ title: "User unblocked" });
+  };
 
   const statusText = (p: FriendProfile) => {
     const customActive =
@@ -312,6 +367,23 @@ export default function FriendsPage({ onBack }: { onBack?: () => void }) {
                 >
                   Remove Friend
                 </button>
+                {blockedIds.has(p.id) ? (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-accent"
+                    onClick={() => void unblockFriend(p)}
+                  >
+                    <ShieldOff className="h-4 w-4" /> Unblock User
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-destructive transition-colors hover:bg-destructive/10"
+                    onClick={() => void blockFriend(p)}
+                  >
+                    <Ban className="h-4 w-4" /> Block User
+                  </button>
+                )}
               </PopoverContent>
             </Popover>
           </>
@@ -350,6 +422,16 @@ export default function FriendsPage({ onBack }: { onBack?: () => void }) {
         </div>
         {direction === "in" ? (
           <div className="flex flex-shrink-0 items-center gap-2">
+            <Button
+              type="button"
+              size="icon"
+              variant="ghost"
+              title="Block user"
+              aria-label={`Block ${p.display_name || p.username}`}
+              onClick={() => void blockFriend(p)}
+            >
+              <Ban className="h-4 w-4 text-destructive" />
+            </Button>
             <Button
               type="button"
               size="sm"
@@ -400,7 +482,7 @@ export default function FriendsPage({ onBack }: { onBack?: () => void }) {
   return (
     <div className="flex h-full min-h-0">
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-12 items-center gap-1.5 border-b border-border px-3 sm:gap-2 sm:px-4">
+        <div className="flex min-h-12 flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-border px-3 py-1.5 sm:gap-2 sm:px-4">
           {onBack && (
             <Button
               type="button"

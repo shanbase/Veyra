@@ -1,6 +1,6 @@
 import { adminCheck } from './rpc/shared.mjs';
 import { userDmList, userGroupList, userConversationLists, createGroupChat, renameGroup, addGroupMembers, removeGroupMember, setMemberRole, transferOwnership, leaveGroup } from './rpc/conversations.mjs';
-import { ensureDirectMessage, getOrCreateRequestDm, getUserMessageRequests, respondMessageRequest } from './rpc/dm.mjs';
+import { ensureDirectMessage, getOrCreateRequestDm, getUserMessageRequests, respondMessageRequest, closeDm } from './rpc/dm.mjs';
 import { getOrCreateFriendCode, rotateFriendCode, setFriendCodeAutoAccept, revokeFriendCode, redeemFriendCode } from './rpc/friend-codes.mjs';
 import { createPoll, finalizePoll } from './rpc/polls.mjs';
 import { markMessage, markConversationRead, markConversationDelivered, markGlobalMentionsRead } from './rpc/receipts.mjs';
@@ -11,6 +11,7 @@ import {
   createCategory, updateCategory, deleteCategory,
   createInvite, listInvites, revokeInvite, joinServerByCode, leaveServer,
   createRole, updateRole, deleteRole, reorderServerRoles, setMemberRoles, kickMember,
+  banMember, unbanMember, listBannedMembers, timeoutMember,
   setMemberNickname, transferOwnership as transferServerOwnership,
   setChannelOverwrite, deleteChannelOverwrite, createThread, listChannelOverwrites,
   listServerEmojis, createServerEmoji, deleteServerEmoji, listServerAuditLog,
@@ -34,6 +35,7 @@ export async function callRpc(userId, name, args = {}) {
     case 'get_or_create_request_dm': return getOrCreateRequestDm(userId, args._other_user_id);
     case 'get_user_message_requests': return getUserMessageRequests(userId);
     case 'respond_message_request': return respondMessageRequest(userId, args._conversation_id, args._accept);
+    case 'close_dm': return closeDm(userId, args._conversation_id);
     case 'create_group_chat': return createGroupChat(userId, args._name, args._member_ids || []);
     case 'rename_group': return renameGroup(userId, args._conv, args._name);
     case 'add_group_members': return addGroupMembers(userId, args._conv, args._user_ids || []);
@@ -81,6 +83,10 @@ export async function callRpc(userId, name, args = {}) {
     case 'delete_category_overwrite': return deleteCategoryOverwrite(userId, args._overwrite_id);
     case 'set_server_member_roles': return setMemberRoles(userId, args._server_id, args._user_id, args._role_ids || []);
     case 'kick_server_member': return kickMember(userId, args._server_id, args._user_id);
+    case 'ban_server_member': return banMember(userId, args._server_id, args._user_id, args._reason);
+    case 'unban_server_member': return unbanMember(userId, args._server_id, args._user_id);
+    case 'list_banned_members': return listBannedMembers(userId, args._server_id);
+    case 'timeout_server_member': return timeoutMember(userId, args._server_id, args._user_id, args._minutes);
     case 'set_server_member_nickname': return setMemberNickname(userId, args._server_id, args._user_id, args._nickname ?? null);
     case 'transfer_server_ownership': return transferServerOwnership(userId, args._server_id, args._user_id);
     case 'set_channel_overwrite': return setChannelOverwrite(userId, args._channel_id, args._target || {}, args._allow || 0, args._deny || 0);
@@ -94,7 +100,7 @@ export async function callRpc(userId, name, args = {}) {
     case 'create_server_sticker': return createServerSticker(userId, args._server_id, args._name, args._url);
     case 'delete_server_sticker': return deleteServerSticker(userId, args._sticker_id);
     case 'list_my_expressions': return listMyExpressions(userId);
-    case 'list_server_audit_log': return listServerAuditLog(userId, args._server_id, args._limit);
+    case 'list_server_audit_log': return listServerAuditLog(userId, args._server_id, args._limit, args._offset);
     case 'get_user_sessions':
     case 'revoke_user_session':
       throw new Error('Session management is not available through the data RPC API.');

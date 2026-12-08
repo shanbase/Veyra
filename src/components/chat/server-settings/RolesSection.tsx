@@ -8,14 +8,14 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, Plus, Trash2, ShieldCheck, ChevronLeft, GripVertical, ArrowUpDown, Users, Palette, Lock } from "lucide-react";
+import { Loader2, Plus, Trash2, ShieldCheck, ChevronLeft, GripVertical, ArrowUpDown, Users, Palette, Lock, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
   createServerRole, updateServerRole, deleteServerRole, reorderServerRoles,
   type ServerDetail, type ServerRole,
 } from "@/lib/chat/servers";
-import { PERMISSION_GROUPS, permBits } from "@/lib/chat/permissions";
+import { PERMISSION_GROUPS, PERMISSIONS, permBits } from "@/lib/chat/permissions";
 import { RoleMembersEditor } from "./RoleMembersEditor";
 import {
   DndContext,
@@ -188,6 +188,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
   const [deleting, setDeleting] = useState(false);
   const [tab, setTab] = useState<EditorTab>("display");
   const [reorderSaving, setReorderSaving] = useState(false);
+  const [roleQuery, setRoleQuery] = useState("");
 
   const everyoneRole = useMemo(() => roles.find((r) => r.is_everyone), [roles]);
   const customRoles = useMemo(
@@ -200,6 +201,54 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
     setPrevRoles(detail.roles);
     setRoles(detail.roles);
   }
+
+  const filteredRoles = useMemo(() => {
+    const q = roleQuery.trim().toLowerCase();
+    if (!q) return customRoles;
+    return customRoles.filter((r) => r.name.toLowerCase().includes(q));
+  }, [customRoles, roleQuery]);
+
+  const PERMISSION_PRESETS = [
+    { label: "None", bits: 0n },
+    {
+      label: "Basic",
+      bits:
+        PERMISSIONS.VIEW_CHANNEL |
+        PERMISSIONS.SEND_MESSAGES |
+        PERMISSIONS.ADD_REACTIONS |
+        PERMISSIONS.EMBED_LINKS |
+        PERMISSIONS.ATTACH_FILES |
+        PERMISSIONS.READ_MESSAGE_HISTORY |
+        PERMISSIONS.USE_EXTERNAL_EMOJIS |
+        PERMISSIONS.CREATE_PUBLIC_THREADS |
+        PERMISSIONS.CREATE_PRIVATE_THREADS |
+        PERMISSIONS.SEND_MESSAGES_IN_THREADS |
+        PERMISSIONS.CHANGE_NICKNAME,
+    },
+    {
+      label: "Moderator",
+      bits:
+        PERMISSIONS.VIEW_CHANNEL |
+        PERMISSIONS.SEND_MESSAGES |
+        PERMISSIONS.ADD_REACTIONS |
+        PERMISSIONS.EMBED_LINKS |
+        PERMISSIONS.ATTACH_FILES |
+        PERMISSIONS.READ_MESSAGE_HISTORY |
+        PERMISSIONS.USE_EXTERNAL_EMOJIS |
+        PERMISSIONS.CREATE_PUBLIC_THREADS |
+        PERMISSIONS.CREATE_PRIVATE_THREADS |
+        PERMISSIONS.SEND_MESSAGES_IN_THREADS |
+        PERMISSIONS.CHANGE_NICKNAME |
+        PERMISSIONS.MANAGE_MESSAGES |
+        PERMISSIONS.MANAGE_NICKNAMES |
+        PERMISSIONS.KICK_MEMBERS |
+        PERMISSIONS.BAN_MEMBERS |
+        PERMISSIONS.VIEW_AUDIT_LOG |
+        PERMISSIONS.MENTION_EVERYONE |
+        PERMISSIONS.MODERATE_MEMBERS,
+    },
+    { label: "Administrator", bits: PERMISSIONS.ADMINISTRATOR },
+  ];
 
   const selectedRole = customRoles.find((r) => r.id === selectedId) || null;
   const isEditingEveryone = selectedId === (everyoneRole?.id ?? null) && !!everyoneRole;
@@ -447,11 +496,28 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
       )}
 
       {tab === "permissions" && (
-        <PermissionMatrix
-          bits={form.permissions}
-          disabled={!canManage}
-          onChange={(p) => update({ permissions: p })}
-        />
+        <>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="mr-1 text-xs font-medium text-muted-foreground">Presets:</span>
+            {PERMISSION_PRESETS.map((preset) => (
+              <Button
+                key={preset.label}
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={!canManage}
+                onClick={() => update({ permissions: preset.bits })}
+              >
+                {preset.label}
+              </Button>
+            ))}
+          </div>
+          <PermissionMatrix
+            bits={form.permissions}
+            disabled={!canManage}
+            onChange={(p) => update({ permissions: p })}
+          />
+        </>
       )}
 
       {tab === "members" && form.id && !isEditingEveryone && selectedRole && (
@@ -525,9 +591,19 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
 
   const listPane = (
     <div className="space-y-0.5">
+      <div className="relative mb-2">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={roleQuery}
+          onChange={(e) => setRoleQuery(e.target.value)}
+          placeholder="Search roles"
+          className="h-9 border-transparent bg-muted/70 pl-9"
+          aria-label="Search roles"
+        />
+      </div>
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-        <SortableContext items={customRoles.map((r) => r.id)} strategy={verticalListSortingStrategy}>
-          {customRoles.map((role) => (
+        <SortableContext items={filteredRoles.map((r) => r.id)} strategy={verticalListSortingStrategy}>
+          {filteredRoles.map((role) => (
             <SortableRoleRow
               key={role.id}
               role={role}
@@ -539,6 +615,11 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
           ))}
         </SortableContext>
       </DndContext>
+      {filteredRoles.length === 0 && customRoles.length > 0 && (
+        <p className="text-sm text-muted-foreground px-3 py-4 text-center">
+          No roles match “{roleQuery.trim()}”
+        </p>
+      )}
       {customRoles.length === 0 && (
         <p className="text-sm text-muted-foreground px-3 py-4 text-center">No custom roles yet.</p>
       )}

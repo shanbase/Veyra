@@ -7,6 +7,10 @@ import {
 } from './shared.mjs';
 import { verifyCaptcha, createEmailToken } from './email.mjs';
 
+// Valid-format stand-in hash so login always pays the scrypt cost, even for
+// unknown emails (no account-enumeration timing oracle).
+const DUMMY_PASSWORD_HASH = `${'0'.repeat(32)}:${'0'.repeat(128)}`;
+
 export function registerAccountAuthRoutes(app) {
   app.post('/api/auth/signup', async (req, res) => {
     if (!await allowRequest(req, res, 'signup', 5, 60 * 60 * 1000)) return;
@@ -56,7 +60,8 @@ export function registerAccountAuthRoutes(app) {
     const email = normalizeEmail(req.body?.email);
     const [rows] = await pool.execute('SELECT id, email, password_hash, email_verified_at FROM auth_users WHERE email = ? LIMIT 1', [email]);
     const user = rows[0];
-    if (!user || !(await passwordMatches(String(req.body?.password || ''), user.password_hash))) return res.status(401).json({ error: 'Email or password is incorrect.' });
+    const passwordOk = await passwordMatches(String(req.body?.password || ''), user?.password_hash || DUMMY_PASSWORD_HASH);
+    if (!user || !passwordOk) return res.status(401).json({ error: 'Email or password is incorrect.' });
     if (!user.email_verified_at) return res.status(403).json({ error: 'Please confirm your email before signing in.' });
     await createSession(user.id, res);
     res.json({ ok: true });

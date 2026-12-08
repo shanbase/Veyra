@@ -15,7 +15,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Hash, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { Hash, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
   createChannel, createCategory, updateCategory, deleteCategory, reorderServerLayout,
@@ -169,6 +169,7 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
   const [deletingCategory, setDeletingCategory] = useState<ServerCategory | null>(null);
   const [deletingCategoryBusy, setDeletingCategoryBusy] = useState(false);
   const [permsCategory, setPermsCategory] = useState<ServerCategory | null>(null);
+  const [channelQuery, setChannelQuery] = useState("");
 
   const canManageRoles = !!detail && (detail.is_owner || hasPerm(permBits(detail.my_permissions), PERMISSIONS.MANAGE_ROLES));
 
@@ -287,6 +288,11 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
     const cat = catId ? categoryById.get(catId) : null;
     const isCollapsed = catId ? !!collapsed[catId] : false;
     const groupKey = catId ?? UNCATEGORIZED_KEY;
+    const query = channelQuery.trim().toLowerCase();
+    const visibleIds = query
+      ? group.channelIds.filter((id) => channelById(channels, id)?.name.toLowerCase().includes(query))
+      : group.channelIds;
+    if (query && visibleIds.length === 0) return null;
 
     return (
       <div key={groupKey} className={cn(!isUncategorized && "pt-1")}>
@@ -339,13 +345,13 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
           </div>
           {!isCollapsed && (
             <div className="px-1 pb-1">
-              <SortableContext items={group.channelIds} strategy={verticalListSortingStrategy}>
-                {group.channelIds.map((id) => {
+              <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
+                {visibleIds.map((id) => {
                   const ch = channelById(channels, id);
                   return ch ? <SortableChannelRow key={id} channel={ch} canManage={canManage} /> : null;
                 })}
               </SortableContext>
-              {group.channelIds.length === 0 && (
+              {visibleIds.length === 0 && (
                 <p className="px-3 py-1.5 text-xs text-muted-foreground/70 italic">
                   {isUncategorized ? "—" : "No channels — drag one here"}
                 </p>
@@ -383,6 +389,17 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
         )}
       </div>
 
+      <div className="relative max-w-sm">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+        <Input
+          value={channelQuery}
+          onChange={(e) => setChannelQuery(e.target.value)}
+          placeholder="Search channels"
+          className="h-9 bg-muted/70 border-transparent pl-9"
+          aria-label="Search channels"
+        />
+      </div>
+
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
         <div className="rounded-lg border border-border bg-sidebar/30 divide-y divide-border overflow-hidden p-1.5">
           {categorizedGroups.map((g) => renderGroup(g, false))}
@@ -390,6 +407,13 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
           {channels.length === 0 && (
             <p className="px-3 py-6 text-sm text-muted-foreground text-center">No channels yet.</p>
           )}
+          {channelQuery.trim() &&
+            channels.length > 0 &&
+            !channels.some((c) => c.name.toLowerCase().includes(channelQuery.trim().toLowerCase())) && (
+              <p className="px-3 py-6 text-sm text-muted-foreground text-center">
+                No channels match “{channelQuery.trim()}”
+              </p>
+            )}
         </div>
         <DragOverlay>
           {activeChannel ? (

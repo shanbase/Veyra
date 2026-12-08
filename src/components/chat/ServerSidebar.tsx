@@ -170,7 +170,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
       <div
         key={channel.id}
         className={cn(
-          "group relative flex items-center gap-1 rounded-md mx-2 px-2 py-1.5 text-sm cursor-pointer transition-colors",
+          "group relative flex items-center gap-1 rounded-md mx-2 px-2 py-2.5 sm:py-1.5 text-sm cursor-pointer transition-colors",
           active ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium" : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
         )}
       >

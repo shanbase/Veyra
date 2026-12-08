@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from "react";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { supabase } from "@/integrations/supabase/client";
 import { apiFetch, isNativeVeyraApp } from "@/lib/api/nativeSession";
 import { Capacitor } from "@capacitor/core";
@@ -9,11 +9,12 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search } from "lucide-react";
+import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search, Bell } from "lucide-react";
 import PasswordSettings from "@/components/settings/PasswordSettings";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import { ProfileDetailsEditor } from "@/components/settings/ProfileDetailsEditor";
 import { ServerTagPicker } from "@/components/settings/ServerTagPicker";
+import { NotificationsSettings } from "@/components/settings/NotificationsSettings";
 import { Input } from "@/components/ui/input";
 import { FriendCodeCard } from "@/components/settings/FriendCodeCard";
 import { AvatarCard } from "@/components/settings/AvatarCard";
@@ -68,7 +69,7 @@ const probeVideoDurationMs = (file: File) =>
     video.src = url;
   });
 
-const DEFAULT_GRADIENT: ProfileGradient = { enabled: false, from: "#5865F2", to: "#EB459E" };
+const DEFAULT_GRADIENT: ProfileGradient = { enabled: false, from: "#5865F2", to: "#EB459E", angle: 0 };
 
 const parseGradient = (raw: string | null | undefined): ProfileGradient => {
   if (!raw) return DEFAULT_GRADIENT;
@@ -79,6 +80,7 @@ const parseGradient = (raw: string | null | undefined): ProfileGradient => {
         enabled: !!g.enabled,
         from: g.from,
         to: g.to,
+        angle: typeof g.angle === "number" ? g.angle : 0,
       };
     }
   } catch {
@@ -134,8 +136,18 @@ export default function Settings() {
   const [bannerMediaKind, setBannerMediaKind] = useState<"image" | "video">("image");
   const [shellVersion, setShellVersion] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
-  const [activeSection, setActiveSection] = useState("profile");
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [activeSection, setActiveSectionState] = useState(() => {
+    const fromUrl = searchParams.get("section");
+    const valid = ["profile", "username", "about", "appearance", "notifications", "privacy", "session"];
+    return fromUrl && valid.includes(fromUrl) ? fromUrl : "profile";
+  });
+  const setActiveSection = (sectionId: string) => {
+    setActiveSectionState(sectionId);
+    setSearchParams(sectionId === "profile" ? {} : { section: sectionId }, { replace: true });
+  };
   const [settingsQuery, setSettingsQuery] = useState("");
+  const [searchActiveIdx, setSearchActiveIdx] = useState(0);
   const signedFooterAvatar = useSignedChatUrl(avatarUrl);
 
   // Native shells only: show the installed binary version in the updates card.
@@ -571,6 +583,7 @@ export default function Settings() {
     { section: "username", anchor: "settings-username", label: "Username", keywords: "username name change handle" },
     { section: "about", anchor: "settings-about", label: "Bio & pronouns", keywords: "bio about pronouns about me description" },
     { section: "appearance", anchor: "settings-appearance", label: "Appearance", keywords: "theme appearance dark light color font mode" },
+    { section: "notifications", anchor: "settings-notifications", label: "Notifications", keywords: "notifications ntfy push alerts digest mentions desktop mobile ping" },
     { section: "privacy", anchor: "settings-password", label: "Password", keywords: "password change security login credential" },
     { section: "privacy", anchor: "settings-requests", label: "Friend & message requests", keywords: "friend requests message requests privacy allow who can contact" },
     { section: "privacy", anchor: "settings-blocked", label: "Blocked & ignored users", keywords: "block ignored unblock unignore banned mute people" },
@@ -732,6 +745,18 @@ export default function Settings() {
       ),
     },
     {
+      id: "notifications",
+      label: "Notifications",
+      icon: Bell,
+      content: (
+        <div className="space-y-6">
+          <div id="settings-notifications" className="scroll-mt-4">
+            <NotificationsSettings />
+          </div>
+        </div>
+      ),
+    },
+    {
       id: "privacy",
       label: "Privacy & Security",
       icon: Shield,
@@ -787,15 +812,28 @@ export default function Settings() {
           </div>
         </div>
         <h2 className="sr-only">Account preferences</h2>
-        <div className="relative hidden px-3 pt-3 sm:block">
+        <div className="relative px-3 pt-3">
           <Search className="pointer-events-none absolute left-5 top-[30px] h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={settingsQuery}
-            onChange={(e) => setSettingsQuery(e.target.value)}
+            onChange={(e) => {
+              setSettingsQuery(e.target.value);
+              setSearchActiveIdx(0);
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && settingsSearchResults[0]) {
-                const first = settingsSearchResults[0];
-                goToSetting(first.section, first.anchor);
+              if (settingsSearchResults.length === 0) return;
+              if (e.key === "ArrowDown") {
+                e.preventDefault();
+                setSearchActiveIdx((i) => (i + 1) % settingsSearchResults.length);
+              } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                setSearchActiveIdx(
+                  (i) => (i - 1 + settingsSearchResults.length) % settingsSearchResults.length,
+                );
+              } else if (e.key === "Enter") {
+                const target =
+                  settingsSearchResults[Math.min(searchActiveIdx, settingsSearchResults.length - 1)];
+                if (target) goToSetting(target.section, target.anchor);
               }
             }}
             placeholder="Search settings"
@@ -809,11 +847,17 @@ export default function Settings() {
                   No settings match “{settingsQuery.trim()}”
                 </p>
               ) : (
-                settingsSearchResults.map((result) => (
+                settingsSearchResults.map((result, idx) => (
                   <button
                     key={`${result.section}-${result.anchor}`}
                     type="button"
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-accent"
+                    className={cn(
+                      "flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors",
+                      idx === Math.min(searchActiveIdx, settingsSearchResults.length - 1)
+                        ? "bg-accent"
+                        : "hover:bg-accent/60",
+                    )}
+                    onMouseEnter={() => setSearchActiveIdx(idx)}
                     onClick={() => goToSetting(result.section, result.anchor)}
                   >
                     <span className="flex-1 truncate">{result.label}</span>

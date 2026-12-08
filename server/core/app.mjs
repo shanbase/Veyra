@@ -129,6 +129,7 @@ export function createApp() {
       "object-src 'none'",
       "base-uri 'self'",
       "frame-ancestors 'none'",
+      "form-action 'self'",
     ].join('; '));
     if (process.env.NODE_ENV === 'production' && String(process.env.APP_URL || '').startsWith('https://')) {
       res.set('Strict-Transport-Security', 'max-age=63072000; includeSubDomains');

@@ -26,7 +26,7 @@ export async function userDmList(userId) {
      JOIN conversation_members mine ON mine.conversation_id = c.id AND mine.user_id = ?
      JOIN conversation_members other ON other.conversation_id = c.id AND other.user_id <> ?
      JOIN profiles p ON p.id = other.user_id
-     WHERE c.is_group = 0 AND c.server_id IS NULL
+     WHERE c.is_group = 0 AND c.server_id IS NULL AND mine.closed_at IS NULL
        AND NOT (c.is_message_request = ? AND c.created_by <> ?)
      ORDER BY is_pinned DESC, last_message_at DESC`,
     [userId, userId, userId, userId, userId, boolParam(true), userId],

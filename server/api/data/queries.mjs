@@ -102,6 +102,8 @@ export async function queryDataUncached(userId, payload) {
         void notifyNewMessage(table, row).catch((error) => console.error('Notification delivery failed:', error));
         if (table === 'messages') {
           void bumpThreadReplyCount(row.conversation_id).catch(() => {});
+          // A new message makes a closed DM visible to everyone again.
+          void pool.execute('UPDATE conversation_members SET closed_at = NULL WHERE conversation_id = ? AND closed_at IS NOT NULL', [row.conversation_id]).catch(() => {});
         }
       }
     }

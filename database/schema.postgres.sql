@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS conversation_members (
   user_id VARCHAR(36) NOT NULL,
   role VARCHAR(24) NOT NULL DEFAULT 'member',
   muted BOOLEAN NOT NULL DEFAULT FALSE,
+  closed_at TIMESTAMP(3) NULL,
   joined_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   CONSTRAINT uq_conversation_member UNIQUE (conversation_id, user_id),
   CONSTRAINT fk_conversation_members_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
@@ -488,6 +489,23 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS traits TEXT NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_name VARCHAR(4) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_badge VARCHAR(16) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_color VARCHAR(16) NULL;
+ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP(3) NULL;
+CREATE INDEX IF NOT EXISTS idx_messages_created ON messages (created_at);
+CREATE INDEX IF NOT EXISTS idx_profiles_created ON profiles (created_at);
+
+CREATE TABLE IF NOT EXISTS server_bans (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  server_id VARCHAR(36) NOT NULL,
+  user_id VARCHAR(36) NOT NULL,
+  banned_by VARCHAR(36) NULL,
+  reason VARCHAR(500) NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_server_bans_pair UNIQUE (server_id, user_id),
+  CONSTRAINT fk_server_bans_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_bans_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_server_bans_user ON server_bans (user_id);
+ALTER TABLE server_members ADD COLUMN IF NOT EXISTS timeout_until TIMESTAMP(3) NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
 
 -- Thread linkage on the parent message: thread_conversation_id points at the

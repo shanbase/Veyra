@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS conversation_members (
   user_id CHAR(36) NOT NULL,
   role VARCHAR(24) NOT NULL DEFAULT 'member',
   muted BOOLEAN NOT NULL DEFAULT FALSE,
+  closed_at DATETIME(3) NULL,
   joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   UNIQUE KEY uq_conversation_member (conversation_id, user_id),
   KEY idx_conversation_members_user (user_id),
@@ -462,6 +463,23 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS traits TEXT NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_name VARCHAR(4) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_badge VARCHAR(16) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_color VARCHAR(16) NULL;
+ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS closed_at DATETIME(3) NULL;
+ALTER TABLE messages ADD INDEX IF NOT EXISTS idx_messages_created (created_at);
+ALTER TABLE profiles ADD INDEX IF NOT EXISTS idx_profiles_created (created_at);
+
+CREATE TABLE IF NOT EXISTS server_bans (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  server_id CHAR(36) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  banned_by CHAR(36) NULL,
+  reason VARCHAR(500) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  UNIQUE KEY uq_server_bans_pair (server_id, user_id),
+  KEY idx_server_bans_user (user_id),
+  CONSTRAINT fk_server_bans_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_server_bans_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE server_members ADD COLUMN IF NOT EXISTS timeout_until DATETIME(3) NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
 CREATE INDEX IF NOT EXISTS idx_server_categories_server ON server_categories (server_id, position);
 CREATE INDEX IF NOT EXISTS idx_server_members_server ON server_members (server_id, joined_at);

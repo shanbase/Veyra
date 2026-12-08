@@ -12,10 +12,14 @@ export async function ensureDirectMessage(userId, otherId) {
   const [existing] = await pool.execute('SELECT conversation_id FROM dm_pairs WHERE user_low = ? AND user_high = ?', [low, high]);
   if (existing.length) {
     // Friendship just got accepted — a pending message request between the
-    // pair is now a normal DM.
+    // pair is now a normal DM. Opening it also un-closes it for the caller.
     await pool.execute(
       'UPDATE conversations SET is_message_request = ? WHERE id = ? AND is_message_request <> ?',
       [boolParam(false), existing[0].conversation_id, boolParam(false)],
+    );
+    await pool.execute(
+      'UPDATE conversation_members SET closed_at = NULL WHERE conversation_id = ? AND user_id = ? AND closed_at IS NOT NULL',
+      [existing[0].conversation_id, userId],
     );
     return existing[0].conversation_id;
   }
@@ -43,6 +47,34 @@ export async function ensureDirectMessage(userId, otherId) {
   } finally { connection.release(); }
 }
 
+// Per-user "Close Chat": hides the DM from the caller's list only. Messages
+// stay untouched until EVERY member has closed it — then the conversation
+// and its messages are deleted for real.
+export async function closeDm(userId, conversationId) {
+  const [rows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [conversationId]);
+  const conv = rows[0];
+  if (!conv || conv.server_id) throw new Error('Direct message not found.');
+  const [member] = await pool.execute('SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1', [conversationId, userId]);
+  if (!member.length) throw new Error('You are not a member of this conversation.');
+  await pool.execute('UPDATE conversation_members SET closed_at = CURRENT_TIMESTAMP(3) WHERE conversation_id = ? AND user_id = ?', [conversationId, userId]);
+  const [members] = await pool.execute('SELECT closed_at FROM conversation_members WHERE conversation_id = ?', [conversationId]);
+  const allClosed = members.length > 0 && members.every((m) => m.closed_at);
+  if (!allClosed) return 'closed';
+  const connection = await pool.getConnection();
+  try {
+    await connection.beginTransaction();
+    await connection.execute('DELETE FROM messages WHERE conversation_id = ?', [conversationId]);
+    await connection.execute('DELETE FROM conversation_members WHERE conversation_id = ?', [conversationId]);
+    await connection.execute('DELETE FROM dm_pairs WHERE conversation_id = ?', [conversationId]);
+    await connection.execute('DELETE FROM conversations WHERE id = ?', [conversationId]);
+    await connection.commit();
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally { connection.release(); }
+  return 'deleted';
+}
+
 // DM-without-friendship entry point (Message button on a non-friend's
 // profile). Accepted friends get the normal DM; everyone else needs the
 // recipient's allow_message_requests setting on, and the conversation is
@@ -55,7 +87,13 @@ export async function getOrCreateRequestDm(userId, otherId) {
   if (friendship.length) return ensureDirectMessage(userId, otherId);
   const [low, high] = [userId, otherId].sort();
   const [existing] = await pool.execute('SELECT conversation_id FROM dm_pairs WHERE user_low = ? AND user_high = ?', [low, high]);
-  if (existing.length) return existing[0].conversation_id;
+  if (existing.length) {
+    await pool.execute(
+      'UPDATE conversation_members SET closed_at = NULL WHERE conversation_id = ? AND user_id = ? AND closed_at IS NOT NULL',
+      [existing[0].conversation_id, userId],
+    );
+    return existing[0].conversation_id;
+  }
   const [target] = await pool.execute('SELECT allow_message_requests FROM profiles WHERE id = ? LIMIT 1', [otherId]);
   if (target.length && !target[0].allow_message_requests) {
     throw new Error('This user is not accepting message requests.');

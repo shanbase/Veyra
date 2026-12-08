@@ -2,7 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, ScrollText, Plus, Minus, Pencil, Trash2, UserPlus, LogIn, Crown, ShieldCheck, SmilePlus, Link2, FolderPlus, FolderMinus } from "lucide-react";
+import { Loader2, ScrollText, Plus, Minus, Pencil, Trash2, UserPlus, LogIn, Crown, ShieldCheck, SmilePlus, Link2, FolderPlus, FolderMinus, Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { listServerAuditLog, type ServerAuditEntry } from "@/lib/chat/servers";
 
@@ -65,18 +70,50 @@ export function AuditLogSection({ serverId }: AuditLogSectionProps) {
   const [entries, setEntries] = useState<ServerAuditEntry[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [actionFilter, setActionFilter] = useState("all");
+  const [actorQuery, setActorQuery] = useState("");
+  const [loadedCount, setLoadedCount] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const refresh = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      setEntries(await listServerAuditLog(serverId, 100));
+      const rows = await listServerAuditLog(serverId, 100);
+      setEntries(rows);
+      setLoadedCount(rows.length);
+      setHasMore(rows.length >= 100);
     } catch (e: any) {
       setError(e?.message || "Couldn't load audit log");
     } finally {
       setLoading(false);
     }
   }, [serverId]);
+
+  const loadMore = async () => {
+    if (loadingMore) return;
+    setLoadingMore(true);
+    try {
+      const rows = await listServerAuditLog(serverId, 100, loadedCount);
+      setEntries((prev) => [...prev, ...rows]);
+      setLoadedCount((prev) => prev + rows.length);
+      setHasMore(rows.length >= 100);
+    } catch (e: any) {
+      toast({ title: "Couldn't load more", description: e?.message, variant: "destructive" });
+    } finally {
+      setLoadingMore(false);
+    }
+  };
+
+  const availableActions = [...new Set(entries.map((e) => e.action))].sort();
+  const filteredEntries = entries.filter((entry) => {
+    if (actionFilter !== "all" && entry.action !== actionFilter) return false;
+    const q = actorQuery.trim().toLowerCase();
+    if (!q) return true;
+    const haystack = `${entry.actor_display_name || ""} ${entry.actor_username || ""} ${describeTarget(entry)} ${ACTION_META[entry.action]?.label || entry.action}`.toLowerCase();
+    return haystack.includes(q);
+  });
 
   useEffect(() => { void refresh(); }, [refresh]);
 
@@ -91,6 +128,32 @@ export function AuditLogSection({ serverId }: AuditLogSectionProps) {
         </p>
       </div>
 
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={actorQuery}
+            onChange={(e) => setActorQuery(e.target.value)}
+            placeholder="Search actor, action, or target"
+            className="h-9 bg-muted/70 border-transparent pl-9"
+            aria-label="Search audit log"
+          />
+        </div>
+        <Select value={actionFilter} onValueChange={setActionFilter}>
+          <SelectTrigger className="h-9 w-48">
+            <SelectValue placeholder="All actions" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All actions</SelectItem>
+            {availableActions.map((action) => (
+              <SelectItem key={action} value={action}>
+                {ACTION_META[action]?.label || action}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
       {loading ? (
         <div className="flex justify-center py-10">
           <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
@@ -102,9 +165,15 @@ export function AuditLogSection({ serverId }: AuditLogSectionProps) {
           No actions recorded yet.
         </p>
       ) : (
+        <>
         <ScrollArea className="h-[28rem] rounded-lg border border-border">
           <div className="divide-y divide-border">
-            {entries.map((entry) => {
+            {filteredEntries.length === 0 && (
+              <p className="px-4 py-10 text-sm text-muted-foreground text-center">
+                No actions match your filters.
+              </p>
+            )}
+            {filteredEntries.map((entry) => {
               const meta = ACTION_META[entry.action] || { label: entry.action, icon: Pencil, color: "text-muted-foreground" };
               const Icon = meta.icon;
               const actorName = entry.actor_display_name || entry.actor_username || "Unknown";
@@ -134,6 +203,15 @@ export function AuditLogSection({ serverId }: AuditLogSectionProps) {
             })}
           </div>
         </ScrollArea>
+        {hasMore && (
+          <div className="flex justify-center">
+            <Button type="button" variant="outline" onClick={() => void loadMore()} disabled={loadingMore}>
+              {loadingMore ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+              Load more
+            </Button>
+          </div>
+        )}
+        </>
       )}
     </div>
   );

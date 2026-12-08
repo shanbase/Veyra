@@ -28,6 +28,7 @@ export function registerNativeAuthRoutes(app) {
   });
 
   app.post('/api/auth/native/exchange', async (req, res) => {
+    if (!await allowRequest(req, res, 'native-exchange', 20)) return;
     const code = String(req.body?.code || '');
     const clientId = String(req.body?.clientId || '');
     if (code.length < 32 || code.length > 128 || !['android', 'desktop'].includes(clientId)) {
