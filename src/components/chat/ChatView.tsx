@@ -38,7 +38,7 @@ import { MobileActionSheet } from "./MobileActionSheet";
 import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
   Smile, ArrowDown, Reply, MessageSquare,
-  Forward, Crown,
+  Forward, Crown, Star,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls, firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
@@ -65,6 +65,10 @@ import { isGifOnlyMessage, resolveGifCopyUrl } from "@/lib/chat/linkPreviews";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import type { MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
 import type { GifItem } from "@/lib/media/giphy";
+import {
+  getFavoriteGifs, hydrateGifFavorites, subscribeGifFavorites,
+  toggleFavoriteGif, gifItemFromChatUrl, isGifUrl,
+} from "@/lib/media/gifFavorites";
 import { PollCard, PollResultCard } from "@/components/chat/PollCard";
 import { GroupSettingsDialog } from "@/components/chat/dialogs/GroupSettingsDialog";
 import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messages/messageRealtime";
@@ -326,6 +330,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaPreviews, setMediaPreviews] = useState<MediaPreview[]>([]);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
+  const [favoriteGifIds, setFavoriteGifIds] = useState<Set<string>>(
+    () => new Set(getFavoriteGifs().map((gif) => gif.id)),
+  );
+  useEffect(
+    () =>
+      subscribeGifFavorites(() =>
+        setFavoriteGifIds(new Set(getFavoriteGifs().map((gif) => gif.id))),
+      ),
+    [],
+  );
+  useEffect(() => { void hydrateGifFavorites(); }, []);
   useEffect(() => {
     if (!user?.id) { setMuted(false); return; }
     if (isGlobal) {
@@ -1464,6 +1479,33 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     );
   };
 
+  // Discord-style star on GIFs already sent in chat: hover a GIF attachment
+  // and click to save it to your favorites (same store as the picker).
+  const renderGifFavoriteStar = (url: string, title?: string) => {
+    if (!isGifUrl(url)) return null;
+    const item = gifItemFromChatUrl(url, title);
+    const favorited = favoriteGifIds.has(item.id);
+    return (
+      <button
+        type="button"
+        aria-label={favorited ? "Remove from favorites" : "Favorite this GIF"}
+        aria-pressed={favorited}
+        title={favorited ? "Remove from favorites" : "Favorite this GIF"}
+        onClick={(event) => {
+          event.stopPropagation();
+          toggleFavoriteGif(item);
+        }}
+        className={`absolute left-1 top-1 z-30 flex h-7 w-7 items-center justify-center rounded-md bg-black/60 backdrop-blur-sm transition-all hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300 ${
+          favorited
+            ? "opacity-100"
+            : "opacity-0 group-hover/tile:opacity-100 focus-visible:opacity-100"
+        }`}
+      >
+        <Star className={`h-4 w-4 ${favorited ? "fill-yellow-400 text-yellow-400" : "text-white/90"}`} />
+      </button>
+    );
+  };
+
   const handleStickerSelect = async (sticker: ServerSticker) => {
     if (!conversationId || !user || !canPost) return;
     const ref = encodeSticker({ url: sticker.url, name: sticker.name, server_id: sticker.server_id });
@@ -2536,22 +2578,25 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                 })}
 
                                 {images.length === 1 ? (
-                                  <ChatImage
-                                    src={images[0]}
-                                    alt="Shared image 1"
-                                    placeholderClassName="h-48 w-full max-w-md"
-                                    className="max-w-full max-h-64 rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
-                                    onClick={() => {
-                                      setLightboxImages(images);
-                                      setLightboxIndex(0);
-                                    }}
-                                  />
+                                  <div className="group/tile relative inline-block max-w-full">
+                                    <ChatImage
+                                      src={images[0]}
+                                      alt="Shared image 1"
+                                      placeholderClassName="h-48 w-full max-w-md"
+                                      className="max-w-full max-h-64 rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
+                                      onClick={() => {
+                                        setLightboxImages(images);
+                                        setLightboxIndex(0);
+                                      }}
+                                    />
+                                    {renderGifFavoriteStar(images[0])}
+                                  </div>
                                 ) : images.length > 1 ? (
                                   <div className="grid grid-cols-2 gap-1 w-full">
                                     {displayImages.map((url, idx) => (
                                       <div
                                         key={idx}
-                                        className={`relative overflow-hidden rounded-lg [&>span]:block [&>span]:h-full ${images.length === 3 && idx === 0 ? 'col-span-2' : ''} ${getTileHeightClass(images.length, idx)}`}
+                                        className={`group/tile relative overflow-hidden rounded-lg [&>span]:block [&>span]:h-full ${images.length === 3 && idx === 0 ? 'col-span-2' : ''} ${getTileHeightClass(images.length, idx)}`}
                                       >
                                         <ChatImage
                                           src={url}
@@ -2563,6 +2608,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                             setLightboxIndex(idx);
                                           }}
                                         />
+                                        {renderGifFavoriteStar(url)}
                                         {images.length > 4 && idx === 3 && remainingCount > 0 && (
                                           <div
                                             className="absolute inset-0 bg-black/60 flex items-center justify-center cursor-pointer"

@@ -4,7 +4,7 @@ vi.mock("@/lib/api/nativeSession", () => ({
   apiFetch: vi.fn(async () => new Response("{}", { status: 200 })),
 }));
 
-import { extractLinks } from "./linkPreviews";
+import { extractLinks, isGifOnlyMessage, isGifPageUrl } from "./linkPreviews";
 
 describe("extractLinks", () => {
   it("extracts links, dedupes, and caps at max", () => {
@@ -32,5 +32,67 @@ describe("extractLinks", () => {
     expect(extractLinks(undefined)).toEqual([]);
     expect(extractLinks("")).toEqual([]);
     expect(extractLinks("no links here, just www.example.com")).toEqual([]);
+  });
+});
+
+describe("isGifPageUrl / isGifOnlyMessage", () => {
+  const tenorPage = "https://tenor.com/view/cat-cute-kitten-tail-suck-tail-gif-21243409";
+  const giphyPage = "https://giphy.com/gifs/some-cat-abc123XYZ";
+  const discordUnsigned =
+    "https://cdn.discordapp.com/attachments/1487093417556316235/1503649138556932126/ezgif.com-gif-to-apng-converter.gif";
+  const discordSigned =
+    "https://cdn.discordapp.com/attachments/1487093417556316235/1503649138556932126/ezgif.com-gif-to-apng-converter.gif?ex=660000000000000000&is=650000000000000000&hm=abcdef0123456789";
+
+  it("recognizes Tenor/Giphy pages and direct .gif URLs on any host", () => {
+    expect(isGifPageUrl(tenorPage)).toBe(true);
+    expect(isGifPageUrl(giphyPage)).toBe(true);
+    expect(isGifPageUrl(discordUnsigned)).toBe(true);
+    expect(isGifPageUrl(discordSigned)).toBe(true);
+    expect(isGifPageUrl("https://media.tenor.com/abc/cat.gif")).toBe(true);
+    expect(isGifPageUrl("https://example.com/article")).toBe(false);
+    expect(isGifPageUrl("https://example.com/photo.png")).toBe(false);
+    expect(isGifPageUrl("not a url")).toBe(false);
+  });
+
+  it("treats a lone GIF link (or lone GIF attachment, no text) as GIF-only", () => {
+    expect(isGifOnlyMessage({ content: tenorPage })).toBe(true);
+    expect(isGifOnlyMessage({ content: giphyPage })).toBe(true);
+    expect(isGifOnlyMessage({ content: discordUnsigned })).toBe(true);
+    expect(isGifOnlyMessage({ content: discordSigned })).toBe(true);
+    expect(isGifOnlyMessage({ content: `  ${tenorPage}  ` })).toBe(true);
+    expect(
+      isGifOnlyMessage({ content: "", image_url: JSON.stringify([discordSigned]) }),
+    ).toBe(true);
+    expect(
+      isGifOnlyMessage({ content: null, image_url: "https://media.giphy.com/media/x/giphy.gif" }),
+    ).toBe(true);
+  });
+
+  it("does not treat text-plus-link, plain links, or multi-media as GIF-only", () => {
+    expect(isGifOnlyMessage({ content: `look ${tenorPage}` })).toBe(false);
+    expect(isGifOnlyMessage({ content: "https://example.com/article" })).toBe(false);
+    expect(isGifOnlyMessage({ content: "" })).toBe(false);
+    expect(isGifOnlyMessage({ content: null, image_url: null })).toBe(false);
+    expect(
+      isGifOnlyMessage({
+        content: "caption",
+        image_url: JSON.stringify(["https://media.giphy.com/media/x/giphy.gif"]),
+      }),
+    ).toBe(false);
+    expect(
+      isGifOnlyMessage({
+        content: "",
+        image_url: JSON.stringify([
+          "https://media.giphy.com/media/x/giphy.gif",
+          "https://cdn.discordapp.com/attachments/1/2/other.gif",
+        ]),
+      }),
+    ).toBe(false);
+    expect(
+      isGifOnlyMessage({
+        content: "",
+        image_url: JSON.stringify(["video:https://cdn.discordapp.com/attachments/1/2/clip.mp4"]),
+      }),
+    ).toBe(false);
   });
 });

@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
-import { ExternalLink, Music, Play } from "lucide-react";
+import { ExternalLink, ImageOff, Music, Play, Star } from "lucide-react";
 import { extractLinks, fetchLinkPreview, type LinkPreview } from "@/lib/chat/linkPreviews";
+import {
+  getFavoriteGifs, subscribeGifFavorites, toggleFavoriteGif, gifItemFromChatUrl,
+} from "@/lib/media/gifFavorites";
 
 function hostnameOf(url: string): string {
   try {
@@ -38,6 +41,17 @@ export function LinkPreviewCard({ url }: { url: string }) {
   const [loaded, setLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [iconFailed, setIconFailed] = useState(false);
+  const [favoriteGifIds, setFavoriteGifIds] = useState<Set<string>>(
+    () => new Set(getFavoriteGifs().map((gif) => gif.id)),
+  );
+
+  useEffect(
+    () =>
+      subscribeGifFavorites(() =>
+        setFavoriteGifIds(new Set(getFavoriteGifs().map((gif) => gif.id))),
+      ),
+    [],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -81,21 +95,60 @@ export function LinkPreviewCard({ url }: { url: string }) {
   // Tenor declares its og:image at 220px, which the generic card would
   // demote to a tiny tile. Falls back to the generic card if it fails.
   if (hasImage && isGifImageUrl(preview.image)) {
+    const gifItem = gifItemFromChatUrl(preview.image as string, preview.title || undefined);
+    const favorited = favoriteGifIds.has(gifItem.id);
     return (
       <a
         href={href}
         target="_blank"
         rel="noopener noreferrer"
-        className="group mt-2 block w-full max-w-[400px] overflow-hidden rounded-xl border border-border/70 bg-muted/30 shadow-sm transition-colors hover:bg-muted/50"
+        className="group relative mt-2 block w-full max-w-[400px] overflow-hidden rounded-xl border border-border/70 bg-muted/30 shadow-sm transition-colors hover:bg-muted/50"
         onClick={(e) => e.stopPropagation()}
       >
         <img
           src={preview.image as string}
           alt={preview.title || ""}
           loading="lazy"
+          referrerPolicy="no-referrer"
           className="block max-h-80 w-full bg-muted/40 object-contain"
           onError={() => setImageFailed(true)}
         />
+        <button
+          type="button"
+          aria-label={favorited ? "Remove from favorites" : "Favorite this GIF"}
+          aria-pressed={favorited}
+          title={favorited ? "Remove from favorites" : "Favorite this GIF"}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleFavoriteGif(gifItem);
+          }}
+          className={`absolute left-1 top-1 z-10 flex h-7 w-7 items-center justify-center rounded-md bg-black/60 backdrop-blur-sm transition-all hover:bg-black/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300 ${
+            favorited
+              ? "opacity-100"
+              : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+          }`}
+        >
+          <Star className={`h-4 w-4 ${favorited ? "fill-yellow-400 text-yellow-400" : "text-white/90"}`} />
+        </button>
+      </a>
+    );
+  }
+
+  // The GIF itself is gone (e.g. an expired Discord CDN link): show a slim
+  // unavailable tile instead of the generic text card.
+  if (preview.image && isGifImageUrl(preview.image) && imageFailed) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="group mt-2 flex w-full max-w-[400px] items-center gap-2 rounded-xl border border-dashed border-border/70 bg-muted/30 px-3 py-2.5 text-xs text-muted-foreground shadow-sm transition-colors hover:bg-muted/50"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <ImageOff className="h-4 w-4 flex-shrink-0" />
+        <span className="truncate">GIF unavailable · {domain}</span>
+        <ExternalLink className="h-3 w-3 flex-shrink-0 opacity-60" />
       </a>
     );
   }

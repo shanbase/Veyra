@@ -94,3 +94,74 @@ export function subscribeGifFavorites(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
+
+export function isGifUrl(rawUrl: string): boolean {
+  try {
+    return /\.gif$/i.test(new URL(rawUrl).pathname);
+  } catch {
+    return /\.gif($|[?#])/i.test(rawUrl);
+  }
+}
+
+function hashId(text: string): string {
+  let hash = 5381;
+  for (let i = 0; i < text.length; i++) {
+    hash = ((hash << 5) + hash + text.charCodeAt(i)) >>> 0;
+  }
+  return hash.toString(36);
+}
+
+/**
+ * Builds a favoritable GifItem from a GIF URL already shown in chat (picker
+ * sends, Tenor/Giphy embeds, uploaded .gif files). Giphy media URLs carry
+ * the same id the picker uses, so a chat-favorited GIF and its picker twin
+ * dedupe; other providers key off a stable hash of the canonical URL.
+ */
+export function gifItemFromChatUrl(rawUrl: string, title?: string): GifItem {
+  let provider = "custom";
+  let id = "";
+  let fileName = "GIF";
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.hostname.includes("giphy.com")) provider = "giphy";
+    else if (parsed.hostname.includes("tenor.com")) provider = "tenor";
+    else if (
+      parsed.hostname.endsWith("discordapp.com") ||
+      parsed.hostname.endsWith("discordapp.net") ||
+      parsed.hostname.endsWith("discord.com")
+    ) {
+      provider = "discord";
+    }
+    const parts = parsed.pathname.split("/").filter(Boolean);
+    if (parts.length) {
+      try {
+        fileName = decodeURIComponent(parts[parts.length - 1]);
+      } catch {
+        fileName = parts[parts.length - 1];
+      }
+    }
+    const mediaIndex = parts.indexOf("media");
+    if (provider === "giphy" && mediaIndex >= 0 && parts[mediaIndex + 1]) {
+      id = parts[mediaIndex + 1];
+    }
+    // Discord attachments: /attachments/<channelId>/<attachmentId>/<file> —
+    // the attachment id is stable across signed/unsigned URL variants.
+    const attachmentIndex = parts.indexOf("attachments");
+    if (provider === "discord" && attachmentIndex >= 0 && parts[attachmentIndex + 2]) {
+      id = parts[attachmentIndex + 2];
+    }
+    if (!id) id = `${provider}-${hashId(parsed.origin + parsed.pathname)}`;
+  } catch {
+    id = `custom-${hashId(rawUrl)}`;
+  }
+  return {
+    id: id.slice(0, 64),
+    title: (title || fileName.replace(/\.[^.]+$/, "") || "GIF").slice(0, 200),
+    previewUrl: rawUrl,
+    sendUrl: rawUrl,
+    sendCandidates: [rawUrl],
+    width: 0,
+    height: 0,
+    provider,
+  };
+}
