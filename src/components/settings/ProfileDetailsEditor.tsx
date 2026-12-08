@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { PROFILE_SONG_AUTOPLAY_KEY, profileSongAutoplayEnabled } from "@/lib/chat/profileFields";
 import { supabase } from "@/integrations/supabase/client";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, syncAuthUserProfile } from "@/hooks/useAuth";
+import { refreshAuthUser, type AuthProfilePatch } from "@/lib/api/authApi";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -125,6 +126,14 @@ export function ProfileDetailsEditor() {
     if (error) {
       toast.error(error.message || "Could not save profile");
       return false;
+    }
+    const authPatch: AuthProfilePatch = {};
+    if (typeof values.username === "string") authPatch.username = values.username;
+    if (typeof values.display_name === "string") authPatch.display_name = values.display_name;
+    if (values.avatar_url === null || typeof values.avatar_url === "string") authPatch.avatar_url = values.avatar_url;
+    if (Object.keys(authPatch).length) {
+      syncAuthUserProfile(authPatch);
+      void refreshAuthUser();
     }
     toast.success(successMessage);
     return true;

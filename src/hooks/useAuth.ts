@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { authRequest, getAuthChangeVersion, notifyAuthChanged, type VeyraUser } from "@/lib/api/authApi";
+import { authRequest, getAuthChangeVersion, mergeAuthUserProfile, notifyAuthChanged, type AuthProfilePatch, type VeyraUser } from "@/lib/api/authApi";
 import { setMariaDbRealtimeUserId } from "@/integrations/supabase/api-realtime";
 import { clearNativeSessionToken } from "@/lib/api/nativeSession";
 import { clearPasswordRecoveryFlag } from "@/lib/api/passwordRecoveryFlag";
@@ -41,6 +41,21 @@ export function preloadAuth() {
   void loadCurrentUser();
 }
 
+// Pushes a just-saved identity patch (username, display_name, avatar_url)
+// into the cached auth user so own-profile surfaces update immediately,
+// without waiting for a reload or a server round trip. Callers must only
+// invoke this after the profile update itself succeeded.
+export function syncAuthUserProfile(patch: AuthProfilePatch): VeyraUser | null {
+  if (!currentUser) return null;
+  const merged = mergeAuthUserProfile(currentUser, patch);
+  if (!merged) return null;
+  setCurrentUser(merged);
+  return merged;
+}
+
+let lastResumeAuthRefresh = 0;
+const RESUME_AUTH_REFRESH_MS = 60_000;
+
 export function useAuth() {
   const [user, setUser] = useState<VeyraUser | null>(currentUser ?? null);
   const [loading, setLoading] = useState(currentUser === undefined);
@@ -59,6 +74,18 @@ export function useAuth() {
     };
     authListeners.add(listener);
     window.addEventListener("veyra-auth-changed", handleAuthChanged);
+    // Mobile shells (Android WebView) can stay alive for days without a
+    // reload, so the startup auth load alone leaves own-profile surfaces
+    // stale after edits made elsewhere. Refresh once per minute whenever
+    // the app becomes visible again; loadCurrentUser dedupes in-flight calls.
+    const onVisible = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastResumeAuthRefresh < RESUME_AUTH_REFRESH_MS) return;
+      lastResumeAuthRefresh = now;
+      void loadCurrentUser(true);
+    };
+    document.addEventListener("visibilitychange", onVisible);
     if (currentUser === undefined || loadedAuthVersion !== getAuthChangeVersion()) {
       setLoading(true);
       void loadCurrentUser(true);
@@ -68,6 +95,7 @@ export function useAuth() {
       active = false;
       authListeners.delete(listener);
       window.removeEventListener("veyra-auth-changed", handleAuthChanged);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, []);
 

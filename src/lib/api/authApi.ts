@@ -9,6 +9,26 @@ export type VeyraUser = {
   user_metadata: { username: string; display_name: string };
 };
 
+export type AuthProfilePatch = Partial<Pick<VeyraUser, "username" | "display_name" | "avatar_url">>;
+
+// Applies a just-saved identity patch to a cached auth user. Only defined
+// patch fields change; user_metadata mirrors username/display_name because
+// several consumers read the fallback from there.
+export function mergeAuthUserProfile(
+  user: VeyraUser | null | undefined,
+  patch: AuthProfilePatch,
+): VeyraUser | null | undefined {
+  if (!user) return user;
+  const merged: VeyraUser = { ...user };
+  if (patch.username !== undefined) merged.username = patch.username;
+  if (patch.display_name !== undefined) merged.display_name = patch.display_name;
+  if (patch.avatar_url !== undefined) merged.avatar_url = patch.avatar_url;
+  merged.user_metadata = { ...user.user_metadata };
+  if (patch.username !== undefined) merged.user_metadata.username = patch.username;
+  if (patch.display_name !== undefined) merged.user_metadata.display_name = patch.display_name;
+  return merged;
+}
+
 let authChangeVersion = 0;
 export function getAuthChangeVersion() { return authChangeVersion; }
 

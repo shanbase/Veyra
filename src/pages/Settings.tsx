@@ -4,7 +4,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { apiFetch, isNativeVeyraApp } from "@/lib/api/nativeSession";
 import { Capacitor } from "@capacitor/core";
 import { App } from "@capacitor/app";
-import { useAuth } from "@/hooks/useAuth";
+import { useAuth, syncAuthUserProfile } from "@/hooks/useAuth";
+import { refreshAuthUser } from "@/lib/api/authApi";
 import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
@@ -343,6 +344,8 @@ export default function Settings() {
       );
       if (newUrl) {
         setAvatarUrl(newUrl);
+        syncAuthUserProfile({ avatar_url: newUrl });
+        void refreshAuthUser();
         const next = Date.now() + AVATAR_COOLDOWN_MS;
         localStorage.setItem(`rl:avatar:${user.id}`, String(next));
         setAvatarNextAt(next);
@@ -493,6 +496,8 @@ export default function Settings() {
       if (error) throw error;
 
       setCurrentUsername(username.trim());
+      syncAuthUserProfile({ username: username.trim(), display_name: username.trim() });
+      void refreshAuthUser();
       const next = Date.now() + USERNAME_COOLDOWN_MS;
       localStorage.setItem(`rl:username:${user.id}`, String(next));
       setUsernameNextAt(next);

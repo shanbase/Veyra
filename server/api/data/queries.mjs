@@ -5,6 +5,7 @@ import { notifyNewMessage } from '../../services/notifications.mjs';
 import { bumpThreadReplyCount } from '../../services/threads.mjs';
 import { invalidateUserRole } from '../../services/redis.mjs';
 import { encryptRowForTable } from '../../services/encryption.mjs';
+import { invalidateSessionHashes } from '../auth/shared.mjs';
 import { columnsFor } from './schema.mjs';
 import { filterSql, parseOr, selection, identifier, normalizeRowTemporalValues } from './filters.mjs';
 import { policy } from './policies.mjs';
@@ -12,6 +13,10 @@ import { canInsert, sanitizeProfileFields, validateProfileLinkPatch, messagePayl
 import { EZMSG_ENABLED, ezmsgEnqueue } from './ezmsg.mjs';
 
 const MAX_WRITE_ROWS = 200;
+// Profile fields mirrored into the cached session row by authenticateRequest.
+// When one changes, cached sessions for that user must be invalidated or
+// /api/auth/me keeps serving the old values for up to a minute.
+const IDENTITY_PROFILE_FIELDS = ['username', 'display_name', 'avatar_url', 'banner_url'];
 
 export async function queryDataUncached(userId, payload) {
   const { table, operation = 'select' } = payload || {};
@@ -146,8 +151,15 @@ export async function queryDataUncached(userId, payload) {
     const roleUserIds = table === 'user_roles'
       ? (await pool.execute(`SELECT user_id FROM \`${table}\` t WHERE ${whereSql}`, whereArgs))[0].map((row) => row.user_id)
       : [];
+    const identityProfileIds = table === 'profiles' && keys.some((key) => IDENTITY_PROFILE_FIELDS.includes(key))
+      ? (await pool.execute(`SELECT id FROM \`${table}\` t WHERE ${whereSql}`, whereArgs))[0].map((row) => row.id)
+      : [];
     const [result] = await pool.execute(`UPDATE \`${table}\` t SET ${keys.map((key) => `\`${key}\` = ?`).join(', ')} WHERE ${whereSql}`, [...keys.map((key) => patch[key]), ...whereArgs]);
     if (roleUserIds.length) await invalidateUserRole(...roleUserIds);
+    for (const profileId of identityProfileIds) {
+      const [sessions] = await pool.execute('SELECT token_hash FROM auth_sessions WHERE user_id = ?', [profileId]);
+      await invalidateSessionHashes(...sessions.map((row) => row.token_hash));
+    }
     for (const friendship of friendRows) await ensureDirectMessage(friendship.sender_id, friendship.receiver_id);
     return { data: payload.returning ? await fetchSelection(table, requested, whereSql, whereArgs) : null, count: result.affectedRows };
   }
