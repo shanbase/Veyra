@@ -16,6 +16,15 @@ function parseStorageUrl(value) {
   } catch { return null; }
 }
 
+function parseBucketStorageUrl(value) {
+  try {
+    const url = new URL(value);
+    const match = url.pathname.match(/^\/b\/(chat-images|chat-videos|chat-voice)\/(.+)$/);
+    if (!match) return null;
+    return { bucket: match[1], path: decodeURIComponent(match[2]).split('?')[0] };
+  } catch { return null; }
+}
+
 function extractUrl(value) {
   if (value.startsWith('video:')) return value.slice(6);
   if (value.startsWith('audio:')) {
@@ -65,20 +74,34 @@ export async function purgeExpiredAttachments() {
         } catch { items = [row.image_url]; }
         if (!items.some((item) => typeof item === 'string' && !item.startsWith('expired:'))) continue;
 
+        // Only our own storage refs expire. External refs (hotlinked remote
+        // GIFs) are preserved untouched, and a message with no storage refs
+        // is never rewritten.
         const byBucket = new Map();
-        for (const item of items) {
-          if (typeof item !== 'string') continue;
-          const parsed = parseStorageUrl(extractUrl(item) || '');
-          if (!parsed) continue;
-          if (!byBucket.has(parsed.bucket)) byBucket.set(parsed.bucket, []);
-          byBucket.get(parsed.bucket).push(parsed.path);
-        }
+        let hasStorageRef = false;
+        const nextItems = items.map((item) => {
+          if (typeof item !== 'string' || item.startsWith('expired:')) return item;
+          const raw = extractUrl(item) || '';
+          const parsed = parseStorageUrl(raw);
+          if (parsed) {
+            hasStorageRef = true;
+            if (!byBucket.has(parsed.bucket)) byBucket.set(parsed.bucket, []);
+            byBucket.get(parsed.bucket).push(parsed.path);
+            return `expired:${placeholder}`;
+          }
+          if (parseBucketStorageUrl(raw)) {
+            hasStorageRef = true;
+            return `expired:${placeholder}`;
+          }
+          return item;
+        });
+        if (!hasStorageRef) continue;
         for (const [bucket, paths] of byBucket) {
           const { error } = await storage.storage.from(bucket).remove(paths);
           if (!error) summary[table].objectsDeleted += paths.length;
           else console.warn(`Storage delete failed (${bucket}):`, error.message);
         }
-        await pool.execute(`UPDATE \`${table}\` SET image_url = ? WHERE id = ?`, [JSON.stringify([`expired:${placeholder}`]), row.id]);
+        await pool.execute(`UPDATE \`${table}\` SET image_url = ? WHERE id = ?`, [JSON.stringify(nextItems), row.id]);
         summary[table].purged++;
       }
       if (rows.length < 500) break;

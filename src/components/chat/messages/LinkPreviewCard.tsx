@@ -24,6 +24,15 @@ function isSmallImage(preview: LinkPreview): boolean {
   return longest > 0 && longest < 300;
 }
 
+function isGifImageUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    return /\.gif$/i.test(new URL(url).pathname);
+  } catch {
+    return /\.gif($|[?#])/i.test(url);
+  }
+}
+
 export function LinkPreviewCard({ url }: { url: string }) {
   const [preview, setPreview] = useState<LinkPreview | null>(null);
   const [loaded, setLoaded] = useState(false);
@@ -66,6 +75,43 @@ export function LinkPreviewCard({ url }: { url: string }) {
     : !hasImage && preview.icon && !iconFailed ? preview.icon : null;
   const isVideo = preview.media_type === "video";
   const isAudio = preview.media_type === "audio" || preview.media_type === "music";
+
+  // GIF pages (Tenor/Giphy share pages, direct .gif links): show the GIF
+  // itself as the embed — Discord-style — instead of a thumbnail card.
+  // Tenor declares its og:image at 220px, which the generic card would
+  // demote to a tiny tile. Falls back to the generic card if it fails.
+  if (hasImage && isGifImageUrl(preview.image)) {
+    return (
+      <a
+        href={href}
+        target="_blank"
+        rel="noopener noreferrer"
+        className="group mt-2 block w-full max-w-[400px] overflow-hidden rounded-xl border border-border/70 bg-muted/30 shadow-sm transition-colors hover:bg-muted/50"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <img
+          src={preview.image as string}
+          alt={preview.title || ""}
+          loading="lazy"
+          className="block max-h-80 w-full bg-muted/40 object-contain"
+          onError={() => setImageFailed(true)}
+        />
+        <div className="flex items-center gap-1.5 px-3 py-2 text-xs text-muted-foreground">
+          {preview.icon && !iconFailed && (
+            <img
+              src={preview.icon}
+              alt=""
+              loading="lazy"
+              className="h-4 w-4 flex-shrink-0 rounded-[3px] object-contain"
+              onError={() => setIconFailed(true)}
+            />
+          )}
+          <span className="truncate">{domain}</span>
+          <ExternalLink className="h-3 w-3 flex-shrink-0 opacity-60" />
+        </div>
+      </a>
+    );
+  }
 
   return (
     <a

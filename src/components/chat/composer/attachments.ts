@@ -4,6 +4,8 @@ export interface MediaPreview {
   file?: File;
   pendingFile?: Promise<File>;
   compressedFile?: File;
+  /** Remote image URL stored as-is instead of uploading a file (GIF picker). */
+  remoteUrl?: string;
   url: string;
   type: AttachmentKind;
 }

@@ -176,20 +176,5 @@ export function fetchTrendingGifs(): Promise<GifItem[]> {
   return fetchGifs("trending");
 }
 
-export async function downloadGif(gif: GifItem): Promise<File> {
-  const candidates = gif.sendCandidates?.length ? gif.sendCandidates : [gif.sendUrl];
-  let lastError: unknown = null;
-  for (const candidate of candidates) {
-    try {
-      const response = await fetch(candidate);
-      if (!response.ok) throw new Error(`Download failed (${response.status}).`);
-      const blob = await response.blob();
-      const type = blob.type.startsWith("image/") ? blob.type : "image/gif";
-      if (!blob.size) throw new Error("Download returned an empty file.");
-      return new File([blob], `${gif.id}.gif`, { type });
-    } catch (error) {
-      lastError = error;
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error("Could not download the GIF.");
-}
+// GIFs are sent by their Giphy CDN URL (see handleGifSelect in ChatView) —
+// no downloadGif helper anymore: nothing fetches the file to re-upload it.
