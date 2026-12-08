@@ -12,7 +12,7 @@ interface EmojiAutocompleteProps {
   registerKeyHandler?: (handler: (e: KeyboardEvent) => boolean) => void;
 }
 
-const MAX_RESULTS = 8;
+const MAX_RESULTS = 64;
 
 export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, registerKeyHandler }: EmojiAutocompleteProps) {
   const emojiMap = useExpressions((s) => s.emojiMap);
@@ -24,7 +24,8 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
   const suggestions = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
-    const out: Array<{ name: string; url?: string; unicode?: string; serverName?: string }> = [];
+    type Suggestion = { name: string; url?: string; unicode?: string; serverName?: string };
+    const out: Suggestion[] = [];
 
     const serverNameById = new Map(servers.map((s) => [s.id, s.name]));
     for (const [serverId, list] of Object.entries(emojisByServer)) {
@@ -35,14 +36,21 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
       }
     }
     for (const [name, unicode] of Object.entries(EMOJI_SHORTCODES)) {
-      if (out.length >= MAX_RESULTS) break;
       if (name.includes(q) && !(name in emojiMap)) out.push({ name, unicode });
     }
+    // Discord-style ranking: prefix matches first, then server emoji, then
+    // earliest substring position, then shorter names.
+    const tierOf = (it: Suggestion) => (it.name.startsWith(q) ? 0 : 1);
     out.sort((a, b) => {
+      const byTier = tierOf(a) - tierOf(b);
+      if (byTier) return byTier;
       const aCustom = a.url ? 0 : 1;
       const bCustom = b.url ? 0 : 1;
       if (aCustom !== bCustom) return aCustom - bCustom;
-      return a.name.length - b.name.length;
+      const byPos = a.name.indexOf(q) - b.name.indexOf(q);
+      if (byPos) return byPos;
+      if (a.name.length !== b.name.length) return a.name.length - b.name.length;
+      return a.name.localeCompare(b.name);
     });
     return out.slice(0, MAX_RESULTS);
   }, [query, emojiMap, emojisByServer, servers]);
@@ -50,6 +58,12 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
   useEffect(() => {
     setActiveIdx((idx) => Math.min(idx, Math.max(0, suggestions.length - 1)));
   }, [suggestions.length]);
+
+  useEffect(() => {
+    panelRef.current
+      ?.querySelector<HTMLElement>("[data-active='true']")
+      ?.scrollIntoView({ block: "nearest" });
+  }, [activeIdx]);
 
   useEffect(() => {
     if (!registerKeyHandler) return;
@@ -86,9 +100,13 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
   useEffect(() => {
     if (!anchorEl) return;
     const update = () => {
-      const r = anchorEl.getBoundingClientRect();
-      const width = Math.max(300, Math.min(640, window.innerWidth - 16, r.width + 180));
-      setPos({ left: Math.min(r.left, window.innerWidth - width - 8), bottom: window.innerHeight - r.top + 6, width });
+      // Span the full composer bar width, edge to edge, like Discord —
+      // measured from the bar itself, not estimated from the textarea.
+      const bar = anchorEl.closest<HTMLElement>("[data-emoji-anchor]");
+      const r = (bar ?? anchorEl).getBoundingClientRect();
+      const width = Math.max(300, Math.min(r.width, window.innerWidth - 16));
+      const left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8));
+      setPos({ left, bottom: window.innerHeight - r.top + 6, width });
     };
     update();
     window.addEventListener("resize", update);
@@ -111,16 +129,17 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
       <div className="px-3 pt-2 pb-1 text-xs text-muted-foreground">
         Emoji matching :{query}
       </div>
-      <div className="max-h-72 overflow-y-auto px-1.5 pb-1.5 space-y-0.5">
+      <div className="max-h-[clamp(200px,min(560px,calc(100dvh-240px)),560px)] overflow-y-auto px-1.5 pb-1.5 space-y-0.5">
         {suggestions.map((it, idx) => {
           const isActive = idx === activeIdx;
           return (
             <button
               key={it.name}
               type="button"
+              data-active={isActive}
               onMouseEnter={() => setActiveIdx(idx)}
               onClick={() => onSelect(it.name)}
-              className={`flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[15px] ${isActive ? "bg-accent text-accent-foreground" : "text-foreground/90 hover:bg-accent/60"}`}
+              className={`flex w-full items-center gap-2.5 rounded-md px-2 py-2 text-left text-base ${isActive ? "bg-accent text-accent-foreground" : "text-foreground/90 hover:bg-accent/60"}`}
             >
               {it.url ? (
                 <SignedChatImage

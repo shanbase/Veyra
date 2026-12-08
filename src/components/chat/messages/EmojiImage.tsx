@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { splitEmojiGraphemes, twemojiUrl, isSingleEmoji } from "@/lib/chat/twemoji";
 
 interface EmojiImageProps {
@@ -14,18 +14,41 @@ const SIZE_CLASSES = {
   picker: "h-6 w-6",
 } as const;
 
+// URLs the CDN 404'd this session — fall back to the native glyph instantly
+// instead of re-requesting (and flashing a broken image) on every remount.
+const failedUrls = new Set<string>();
+
+const FALLBACK_CLASSES: Record<keyof typeof SIZE_CLASSES, string> = {
+  inline: "inline-block text-[1.375em] leading-none align-[-0.3em]",
+  reaction: "inline-flex h-5 w-5 items-center justify-center text-base leading-none",
+  picker: "inline-flex h-6 w-6 items-center justify-center text-xl leading-none",
+};
+
 export function EmojiImage({ emoji, size = "inline", title, className }: EmojiImageProps) {
-  if (!isSingleEmoji(emoji)) {
-    return <span className={className ?? "text-base leading-none"}>{emoji}</span>;
-  }
   const clean = emoji.trim();
+  const url = twemojiUrl(clean);
+  const [failed, setFailed] = useState(() => failedUrls.has(url));
+  if (!isSingleEmoji(emoji) || failed) {
+    return (
+      <span
+        title={title ?? clean}
+        className={`${FALLBACK_CLASSES[size]} ${className ?? ""}`}
+      >
+        {clean}
+      </span>
+    );
+  }
   return (
     <img
-      src={twemojiUrl(clean)}
+      src={url}
       alt={clean}
       title={title ?? clean}
       draggable={false}
       loading="lazy"
+      onError={() => {
+        failedUrls.add(url);
+        setFailed(true);
+      }}
       className={`inline-block object-contain select-none ${SIZE_CLASSES[size]} ${className ?? ""}`}
     />
   );

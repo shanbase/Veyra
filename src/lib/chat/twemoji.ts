@@ -32,11 +32,14 @@ export const EMOJI_GRAPHEME_RE = new RegExp(
 );
 
 export function twemojiUrl(grapheme: string): string {
-  const cps = [...grapheme]
-    .map((ch) => ch.codePointAt(0)!)
-    .filter((cp) => cp !== 0xfe0f)
+  // Twemoji strips VS16 everywhere EXCEPT between U+2764 and a following ZWJ
+  // (e.g. 1f468-200d-2764-fe0f-200d-1f468, 2764-fe0f-200d-1f525) — dropping it
+  // there 404s on the CDN.
+  const cps = [...grapheme].map((ch) => ch.codePointAt(0)!);
+  const file = cps
+    .filter((cp, i) => cp !== 0xfe0f || (cps[i - 1] === 0x2764 && cps[i + 1] === 0x200d))
     .map((cp) => cp.toString(16));
-  return `${TWEMOJI_BASE}${cps.join("-")}.png`;
+  return `${TWEMOJI_BASE}${file.join("-")}.png`;
 }
 
 export function splitEmojiGraphemes(text: string): Array<{ emoji: string } | { text: string }> {
