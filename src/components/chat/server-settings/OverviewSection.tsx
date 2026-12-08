@@ -12,6 +12,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
+import { signChatUrl } from "@/lib/media/mediaUrl";
+import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
 import { cn } from "@/lib/utils";
 
@@ -88,6 +90,7 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
   const [tagBadge, setTagBadge] = useState<string | null>(server.tag_badge ?? null);
   const [tagColor, setTagColor] = useState<string | null>(server.tag_color ?? null);
   const [saving, setSaving] = useState(false);
+  const [cropBannerFile, setCropBannerFile] = useState<File | null>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
   const cleanTraits = traits.map((t) => t.trim()).filter(Boolean);
@@ -120,15 +123,41 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
     }
   };
 
-  const handleBannerPick = async (file: File | undefined) => {
+  const handleBannerPick = (file: File | undefined) => {
     if (!file) return;
-    setBannerPreview(URL.createObjectURL(file));
+    if (!file.type.startsWith("image/")) {
+      toast({ title: "Server banner must be an image", variant: "destructive" });
+      return;
+    }
+    // Open the cropper (drag to reposition, slider to zoom) like profile banners.
+    setCropBannerFile(file);
+  };
+
+  const handleCroppedBanner = async (blob: Blob) => {
+    setCropBannerFile(null);
+    setBannerPreview(URL.createObjectURL(blob));
     try {
+      const ext = blob.type.includes("gif") ? "gif" : "jpg";
+      const file = new File([blob], `banner.${ext}`, { type: blob.type || "image/jpeg" });
       setBannerUrl(await uploadFor(file, "server-banners"));
       setBannerGradient(null);
     } catch (error: any) {
       toast({ title: "Banner upload failed", description: error.message, variant: "destructive" });
       setBannerPreview(server.banner_url);
+    }
+  };
+
+  const handleRepositionBanner = async () => {
+    if (!bannerUrl) return;
+    try {
+      const signed = await signChatUrl(bannerUrl).catch(() => "");
+      const response = await fetch(signed || bannerUrl);
+      if (!response.ok) throw new Error("Couldn't load the current banner.");
+      const blob = await response.blob();
+      const ext = blob.type.includes("gif") ? "gif" : "jpg";
+      setCropBannerFile(new File([blob], `banner.${ext}`, { type: blob.type || "image/jpeg" }));
+    } catch (error: any) {
+      toast({ title: "Couldn't load banner", description: error.message, variant: "destructive" });
     }
   };
 
@@ -195,13 +224,24 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
               <div className="h-full w-full bg-gradient-to-r from-primary/20 via-primary/10 to-transparent" />
             ) : null}
             {canEdit && (
-              <button
-                type="button"
-                onClick={() => bannerInputRef.current?.click()}
-                className="absolute bottom-3 right-3 rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/80 transition-colors"
-              >
-                {bannerUrl ? "Change Banner" : "Upload Banner"}
-              </button>
+              <div className="absolute bottom-3 right-3 flex gap-2">
+                {bannerUrl && (
+                  <button
+                    type="button"
+                    onClick={() => void handleRepositionBanner()}
+                    className="rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/80 transition-colors"
+                  >
+                    Reposition
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => bannerInputRef.current?.click()}
+                  className="rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/80 transition-colors"
+                >
+                  {bannerUrl ? "Change Banner" : "Upload Banner"}
+                </button>
+              </div>
             )}
             <input
               ref={bannerInputRef}
@@ -484,6 +524,19 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
           </div>
         </div>
       </div>
+
+      {cropBannerFile && (
+        <AvatarCropDialog
+          open={!!cropBannerFile}
+          file={cropBannerFile}
+          onCancel={() => setCropBannerFile(null)}
+          onCropped={(blob) => void handleCroppedBanner(blob)}
+          aspect={3}
+          shape="rect"
+          title="Crop your banner"
+          outputWidth={1500}
+        />
+      )}
     </div>
   );
 }
