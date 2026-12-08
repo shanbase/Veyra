@@ -1,6 +1,6 @@
 import { adminCheck } from './rpc/shared.mjs';
 import { userDmList, userGroupList, userConversationLists, createGroupChat, renameGroup, addGroupMembers, removeGroupMember, setMemberRole, transferOwnership, leaveGroup } from './rpc/conversations.mjs';
-import { ensureDirectMessage } from './rpc/dm.mjs';
+import { ensureDirectMessage, getOrCreateRequestDm, getUserMessageRequests, respondMessageRequest } from './rpc/dm.mjs';
 import { getOrCreateFriendCode, rotateFriendCode, setFriendCodeAutoAccept, revokeFriendCode, redeemFriendCode } from './rpc/friend-codes.mjs';
 import { createPoll, finalizePoll } from './rpc/polls.mjs';
 import { markMessage, markConversationRead, markConversationDelivered, markGlobalMentionsRead } from './rpc/receipts.mjs';
@@ -31,6 +31,9 @@ export async function callRpc(userId, name, args = {}) {
     case 'get_admin_daily_stats': return getAdminDailyStats(userId, args.days_count);
     case 'get_admin_top_users': return getAdminTopUsers(userId, args.limit_count);
     case 'get_or_create_dm': return ensureDirectMessage(userId, args._other_user_id);
+    case 'get_or_create_request_dm': return getOrCreateRequestDm(userId, args._other_user_id);
+    case 'get_user_message_requests': return getUserMessageRequests(userId);
+    case 'respond_message_request': return respondMessageRequest(userId, args._conversation_id, args._accept);
     case 'create_group_chat': return createGroupChat(userId, args._name, args._member_ids || []);
     case 'rename_group': return renameGroup(userId, args._conv, args._name);
     case 'add_group_members': return addGroupMembers(userId, args._conv, args._user_ids || []);

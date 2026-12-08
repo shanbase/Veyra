@@ -1,11 +1,10 @@
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, type ReactNode } from "react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
 import { useGlobalPresence } from "@/hooks/usePresence";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Popover,
@@ -23,9 +22,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { UserPlus, Check, X, Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell } from "lucide-react";
-import { Separator } from "@/components/ui/separator";
-import { useNavigate } from "react-router-dom";
+import { Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell, Hand, Mail } from "lucide-react";
+import { useNavigate, useLocation } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
 import { markAnnouncementsRead } from "@/lib/chat/announcements";
@@ -34,7 +32,7 @@ import { prefetchConversationMessages } from "@/components/chat/messages/message
 import { isStatusActive } from "@/lib/chat/customStatus";
 import { CreateGroupDialog } from "@/components/chat/dialogs/CreateGroupDialog";
 import { GroupAvatar, type GroupAvatarMember } from "@/components/chat/GroupAvatar";
-import { ConversationListSkeleton, GroupListSkeleton } from "@/components/Skeletons";
+import { ConversationListSkeleton } from "@/components/Skeletons";
 
 interface Profile {
   id: string;
@@ -85,17 +83,54 @@ interface FriendsListProps {
   selectedConversationId: string | null;
 }
 
+function SidebarNavRow({
+  active,
+  onClick,
+  icon,
+  label,
+  badge,
+  trailing,
+}: {
+  active?: boolean;
+  onClick: () => void;
+  icon: ReactNode;
+  label: string;
+  badge?: number;
+  trailing?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors ${
+        active
+          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
+          : "text-sidebar-foreground/75 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+      }`}
+    >
+      {icon}
+      <span className="flex-1 text-left">{label}</span>
+      {trailing}
+      {badge != null && badge > 0 && (
+        <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">
+          {badge > 99 ? "99+" : badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
 export function FriendsList({ onSelectConversation, selectedConversationId }: FriendsListProps) {
   const { user, signOut } = useAuth();
   const { isAdmin, isSuperAdmin } = useUserRole();
   const navigate = useNavigate();
+  const pathname = useLocation().pathname;
   const { onlineUsers } = useGlobalPresence();
   const [friendRequests, setFriendRequests] = useState<FriendRequest[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [groups, setGroups] = useState<GroupEntry[]>([]);
   const sidebarRefreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [searchUsername, setSearchUsername] = useState("");
-  const [loading, setLoading] = useState(false);
+  const [messageRequestCount, setMessageRequestCount] = useState(0);
   const [showUnfriendDialog, setShowUnfriendDialog] = useState<Conversation | null>(null);
   const [unfriending, setUnfriending] = useState(false);
   const [unreadAnnouncementCount, setUnreadAnnouncementCount] = useState(0);
@@ -205,7 +240,14 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     if (user) cachedSet(`groups:${user.id}`, mapped);
   };
 
+  const fetchMessageRequestCount = async () => {
+    if (!user) return;
+    const { data, error } = await supabase.rpc("get_user_message_requests");
+    if (!error && data) setMessageRequestCount(data.length);
+  };
+
   const fetchSidebarLists = async () => {
+    void fetchMessageRequestCount();
     if (!user) return;
     const { data, error } = await supabase.rpc("get_user_conversation_lists");
     if (error || !data) {
@@ -548,219 +590,57 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     };
   }, []);
 
-  const sendFriendRequest = async () => {
-    if (!user || !searchUsername.trim()) return;
-    setLoading(true);
-
-    try {
-      const { data: targetUser, error: findError } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("username", searchUsername.trim())
-        .single();
-
-      if (findError || !targetUser) {
-        toast({ title: "User not found", variant: "destructive" });
-        return;
-      }
-
-      if (targetUser.id === user.id) {
-        toast({ title: "You can't add yourself", variant: "destructive" });
-        return;
-      }
-
-      const { data: existingRequest } = await supabase
-        .from("friend_requests")
-        .select("*")
-        .or(`sender_id.eq.${targetUser.id},receiver_id.eq.${targetUser.id}`);
-
-      const blocking = existingRequest?.find(
-        (r) =>
-          ((r.sender_id === user.id && r.receiver_id === targetUser.id) ||
-            (r.sender_id === targetUser.id && r.receiver_id === user.id)) &&
-          (r.status === "pending" || r.status === "accepted"),
-      );
-
-      if (blocking) {
-        toast({
-          title: blocking.status === "accepted"
-            ? "You're already friends"
-            : "Friend request already pending",
-          variant: "destructive",
-        });
-        return;
-      }
-
-      await supabase
-        .from("friend_requests")
-        .delete()
-        .eq("sender_id", targetUser.id)
-        .eq("receiver_id", user.id);
-
-      const { error } = await supabase
-        .from("friend_requests")
-        .upsert(
-          { sender_id: user.id, receiver_id: targetUser.id, status: "pending" },
-          { onConflict: "sender_id,receiver_id" },
-        );
-
-      if (error) throw error;
-
-      toast({ title: "Friend request sent!" });
-      setSearchUsername("");
-    } catch (error: any) {
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleFriendRequest = async (requestId: string, accept: boolean) => {
-    const previous = friendRequests;
-    setFriendRequests((prev) => prev.filter((r) => r.id !== requestId));
-    const { error } = await supabase
-      .from("friend_requests")
-      .update({ status: accept ? "accepted" : "rejected" })
-      .eq("id", requestId);
-
-    if (error) {
-      setFriendRequests(previous);
-      toast({ title: "Error", description: error.message, variant: "destructive" });
-      return;
-    }
-
-    toast({ title: accept ? "Friend added!" : "Request declined" });
-    if (accept) {
-      setTimeout(fetchConversations, 500);
-    }
-  };
-
   const isUserOnline = (userId: string) => onlineUsers.has(userId);
 
   return (
     <div className="flex flex-col h-full bg-transparent">
-      <div className="p-4">
-        <h2 className="text-lg font-semibold text-sidebar-foreground mb-3">Veyra</h2>
-        <div className="flex gap-2">
-          <Input
-            placeholder="Add friend by username"
-            value={searchUsername}
-            onChange={(e) => setSearchUsername(e.target.value)}
-            className="text-sm"
-            onKeyDown={(e) => e.key === "Enter" && sendFriendRequest()}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            name="friend-search"
-            id="friend-search"
-            data-lpignore="true"
-            data-form-type="other"
+      <div className="p-3 pb-2">
+        <h2 className="px-1 pb-1.5 text-[15px] font-semibold text-sidebar-foreground">Veyra</h2>
+        <nav className="space-y-0.5">
+          <SidebarNavRow
+            active={pathname.startsWith("/friends")}
+            onClick={() => navigate("/friends")}
+            icon={<Hand className="h-5 w-5 flex-shrink-0" />}
+            label="Friends"
+            badge={friendRequests.length}
           />
-          <Button size="icon" onClick={sendFriendRequest} disabled={loading} aria-label="Send friend request">
-            <UserPlus className="h-4 w-4" />
-          </Button>
-        </div>
-      </div>
-
-      {friendRequests.length > 0 && (
-        <div className="p-4">
-          <h3 className="text-sm font-medium text-sidebar-foreground mb-2">
-            Friend Requests ({friendRequests.length})
-          </h3>
-          <div className="space-y-2">
-            {friendRequests.map((request) => (
-              <div
-                key={request.id}
-                className="flex items-center justify-between p-2 rounded-lg bg-sidebar-accent"
-              >
-                <div className="flex items-center gap-2">
-                  <div className="relative">
-                    <Avatar className="h-8 w-8">
-                      <AvatarImage src={request.sender?.avatar_url || undefined} />
-                      <AvatarFallback>
-                        {request.sender?.username?.[0]?.toUpperCase() || "?"}
-                      </AvatarFallback>
-                    </Avatar>
-                    {request.sender && isUserOnline(request.sender.id) && (
-                      <span className="absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full bg-green-500 border-2 border-sidebar-accent" />
-                    )}
-                  </div>
-                  <span className="text-sm text-sidebar-accent-foreground">
-                    {request.sender?.display_name || request.sender?.username}
-                  </span>
-                </div>
-                <div className="flex gap-1">
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7"
-                    onClick={() => handleFriendRequest(request.id, true)}
-                    aria-label="Accept friend request"
-                  >
-                    <Check className="h-4 w-4 text-green-500" />
-                  </Button>
-                  <Button
-                    size="icon"
-                    variant="ghost"
-                    className="h-7 w-7"
-                    onClick={() => handleFriendRequest(request.id, false)}
-                    aria-label="Decline friend request"
-                  >
-                    <X className="h-4 w-4 text-destructive" />
-                  </Button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="px-4 py-2 space-y-2">
-        <Button
-          variant="outline"
-          className="w-full justify-between"
-          onClick={() => {
-            if (user?.id) {
-              setUnreadAnnouncementCount(0);
-              void markAnnouncementsRead(user.id).catch((error) =>
-                console.error("Error marking announcements as read:", error),
-              );
-            }
-            navigate("/announcements");
-          }}
-        >
-          <span className="flex items-center gap-2">
-            <Megaphone className="h-4 w-4" />
-            Announcements
-          </span>
-          {unreadAnnouncementCount > 0 && (
-            <Badge variant="default" className="h-5 min-w-5 flex items-center justify-center rounded-full px-1.5 text-xs">
-              {unreadAnnouncementCount > 99 ? "99+" : unreadAnnouncementCount}
-            </Badge>
-          )}
-        </Button>
-        <Separator className="my-2" />
-        <Button
-          variant="outline"
-          className="w-full justify-between"
-          onClick={() => navigate("/global-chat")}
-        >
-          <span className="flex items-center gap-2">
-            <Globe className="h-4 w-4" />
-            Global Chat
-          </span>
-          {myProfile?.global_muted && (
-            <BellOff className="h-4 w-4 text-muted-foreground" />
-          )}
-        </Button>
+          <SidebarNavRow
+            active={pathname.startsWith("/message-requests")}
+            onClick={() => navigate("/message-requests")}
+            icon={<Mail className="h-5 w-5 flex-shrink-0" />}
+            label="Message Requests"
+            badge={messageRequestCount}
+          />
+          <SidebarNavRow
+            active={pathname.startsWith("/announcements")}
+            onClick={() => {
+              if (user?.id) {
+                setUnreadAnnouncementCount(0);
+                void markAnnouncementsRead(user.id).catch((error) =>
+                  console.error("Error marking announcements as read:", error),
+                );
+              }
+              navigate("/announcements");
+            }}
+            icon={<Megaphone className="h-5 w-5 flex-shrink-0" />}
+            label="Announcements"
+            badge={unreadAnnouncementCount}
+          />
+          <SidebarNavRow
+            active={pathname.startsWith("/global-chat")}
+            onClick={() => navigate("/global-chat")}
+            icon={<Globe className="h-5 w-5 flex-shrink-0" />}
+            label="Global Chat"
+            trailing={myProfile?.global_muted ? <BellOff className="h-4 w-4 text-muted-foreground" /> : null}
+          />
+        </nav>
       </div>
 
       <div className="flex-1 overflow-hidden flex flex-col">
         <ScrollArea className="flex-1">
           <div className="px-2 pb-2">
             <div className="flex items-center justify-between px-2 pt-3 pb-1">
-              <h3 className="text-sm font-medium text-sidebar-foreground">Groups</h3>
+              <h3 className="text-sm font-medium text-sidebar-foreground">Direct Messages</h3>
               <Button
                 size="sm"
                 variant="ghost"
@@ -774,12 +654,8 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
               </Button>
             </div>
 
-            {!listLoaded && groups.length === 0 ? (
-              <GroupListSkeleton />
-            ) : groups.length === 0 ? (
-              <p className="text-xs text-muted-foreground text-center py-2 px-3">
-                No groups yet.
-              </p>
+            {!listLoaded && groups.length === 0 && conversations.length === 0 ? (
+              <ConversationListSkeleton />
             ) : (
               groups.map((g) => {
                 const displayName =
@@ -797,16 +673,16 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                     onMouseEnter={() => prefetchMessages(g.id, false)}
                     onTouchStart={() => prefetchMessages(g.id, false)}
                     onFocus={() => prefetchMessages(g.id, false)}
-                    className={`flex items-center gap-3 p-3 rounded-lg transition-colors w-full text-left ${
+                    className={`flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors w-full text-left ${
                       selectedConversationId === g.id
                         ? "bg-sidebar-accent"
                         : "hover:bg-sidebar-accent/50"
                     }`}
                   >
-                    <GroupAvatar members={g.member_previews} name={g.name} />
+                    <GroupAvatar members={g.member_previews} name={g.name} size="sm" />
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-1.5 min-w-0">
-                        <p className="font-medium text-sidebar-foreground truncate">
+                        <p className="text-[15px] font-medium leading-tight text-sidebar-foreground truncate">
                           {displayName}
                         </p>
                         {g.is_pinned && (
@@ -816,7 +692,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                           <BellOff className="h-3 w-3 text-muted-foreground flex-shrink-0" />
                         )}
                       </div>
-                      <p className="text-xs text-muted-foreground flex items-center gap-1">
+                      <p className="text-xs leading-tight text-muted-foreground flex items-center gap-1">
                         <Users className="h-3 w-3" />
                         {g.member_count} {g.member_count === 1 ? "member" : "members"}
                       </p>
@@ -831,16 +707,17 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
               })
             )}
 
-            <h3 className="text-sm font-medium text-sidebar-foreground px-2 pt-4 pb-1">
-              Direct Messages
-            </h3>
-            {!listLoaded && conversations.length === 0 && <ConversationListSkeleton />}
+            {listLoaded && groups.length === 0 && conversations.length === 0 && (
+              <p className="text-xs text-muted-foreground text-center py-2 px-3">
+                No conversations yet.
+              </p>
+            )}
             {conversations.map((conv) => {
               const isOnline = conv.other_user && isUserOnline(conv.other_user.id);
               return (
                 <div
                   key={conv.id}
-                  className={`flex items-center gap-3 p-3 rounded-lg transition-colors ${
+                  className={`flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors ${
                     selectedConversationId === conv.id
                       ? "bg-sidebar-accent"
                       : "hover:bg-sidebar-accent/50"
@@ -851,26 +728,26 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                     onMouseEnter={() => prefetchMessages(conv.id)}
                     onTouchStart={() => prefetchMessages(conv.id)}
                     onFocus={() => prefetchMessages(conv.id)}
-                    className="flex items-center gap-3 flex-1 min-w-0"
+                    className="flex items-center gap-2.5 flex-1 min-w-0"
                   >
                     <div className="relative flex-shrink-0">
-                      <Avatar className="h-10 w-10">
+                      <Avatar className="h-8 w-8">
                         <AvatarImage src={conv.other_user?.avatar_url || undefined} />
                         <AvatarFallback>
                           {conv.other_user?.username?.[0]?.toUpperCase() || "?"}
                         </AvatarFallback>
                       </Avatar>
                       <span
-                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-sidebar ${
+                        className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-sidebar ${
                           isOnline ? "bg-green-500" : "bg-muted-foreground"
                         }`}
                       />
                     </div>
                     <div className="text-left flex-1 min-w-0">
-                      <p className="font-medium text-sidebar-foreground truncate">
+                      <p className="text-[15px] font-medium leading-tight text-sidebar-foreground truncate">
                         {conv.other_user?.display_name || conv.other_user?.username || "Unknown"}
                       </p>
-                      <p className="text-xs text-muted-foreground">
+                      <p className="text-xs leading-tight text-muted-foreground">
                         {isOnline ? "Online" : "Offline"}
                       </p>
                     </div>
@@ -1014,7 +891,7 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         </AlertDialogContent>
       </AlertDialog>
 
-      <div className="p-3">
+      <div className="p-2">
         <div className="flex items-center gap-2 rounded-2xl border border-sidebar-border bg-sidebar-accent/60 backdrop-blur p-2 shadow-sm">
           <button
             type="button"

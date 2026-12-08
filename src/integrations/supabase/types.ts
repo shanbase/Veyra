@@ -161,6 +161,7 @@ export type Database = {
           created_by: string | null
           id: string
           is_group: boolean
+          is_message_request: boolean
           name: string | null
           updated_at: string
         }
@@ -169,6 +170,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           is_group?: boolean
+          is_message_request?: boolean
           name?: string | null
           updated_at?: string
         }
@@ -177,6 +179,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           is_group?: boolean
+          is_message_request?: boolean
           name?: string | null
           updated_at?: string
         }
@@ -690,6 +693,7 @@ export type Database = {
       profiles: {
         Row: {
           allow_friend_requests: boolean
+          allow_message_requests: boolean
           announcements_last_read_at: string
           avatar_url: string | null
           badges: Json | null
@@ -720,6 +724,7 @@ export type Database = {
         }
         Insert: {
           allow_friend_requests?: boolean
+          allow_message_requests?: boolean
           announcements_last_read_at?: string
           avatar_url?: string | null
           badges?: Json | null
@@ -750,6 +755,7 @@ export type Database = {
         }
         Update: {
           allow_friend_requests?: boolean
+          allow_message_requests?: boolean
           announcements_last_read_at?: string
           avatar_url?: string | null
           badges?: Json | null
@@ -836,6 +842,22 @@ export type Database = {
         }
       }
       get_or_create_dm: { Args: { _other_user_id: string }; Returns: string }
+      get_or_create_request_dm: { Args: { _other_user_id: string }; Returns: string }
+      get_user_message_requests: {
+        Args: never
+        Returns: {
+          conversation_id: string
+          created_at: string
+          other_user_id: string
+          username: string
+          display_name: string | null
+          avatar_url: string | null
+        }[]
+      }
+      respond_message_request: {
+        Args: { _conversation_id: string; _accept: boolean }
+        Returns: string
+      }
       get_user_dm_list: {
         Args: never
         Returns: {

@@ -7,6 +7,8 @@ import { ServerRail } from "@/components/chat/ServerRail";
 import { ServerSidebar } from "@/components/chat/ServerSidebar";
 import { ServerMembersPanel } from "@/components/chat/ServerMembersPanel";
 import { ChatView } from "@/components/chat/ChatView";
+import FriendsPage from "@/pages/Friends";
+import MessageRequestsPage from "@/pages/MessageRequests";
 import { registerNativePush } from "@/lib/api/pushNotifications";
 import { useServerBundle } from "@/hooks/useServerBundle";
 import {
@@ -15,7 +17,7 @@ import {
 import { BootScreen } from "@/components/BootScreen";
 import UsernameSetupGate from "@/components/UsernameSetupGate";
 
-type ActivePane = "global" | "announcements" | "dm" | "server" | "list";
+type ActivePane = "global" | "announcements" | "dm" | "server" | "list" | "friends" | "requests";
 
 export default function ChatLayout() {
   const { user, loading } = useAuth();
@@ -44,7 +46,11 @@ export default function ChatLayout() {
   const serverId = params.serverId || null;
   const channelId = searchParams.get("ch");
 
-  const active: ActivePane = path.startsWith("/global-chat")
+  const active: ActivePane = path.startsWith("/friends")
+    ? "friends"
+    : path.startsWith("/message-requests")
+    ? "requests"
+    : path.startsWith("/global-chat")
     ? "global"
     : path.startsWith("/announcements")
     ? "announcements"
@@ -217,7 +223,15 @@ export default function ChatLayout() {
       <UsernameSetupGate />
       {isMobile ? (
         <div className="h-[100dvh] flex flex-col">
-          {active === "list" ? (
+          {active === "friends" || active === "requests" ? (
+            <div className="flex-1 min-h-0 relative pt-[env(safe-area-inset-top)]">
+              {active === "friends" ? (
+                <FriendsPage onBack={handleBack} />
+              ) : (
+                <MessageRequestsPage onBack={handleBack} />
+              )}
+            </div>
+          ) : active === "list" ? (
             <div className="flex-1 min-h-0 flex">
               <div className="w-[72px] flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border pt-[env(safe-area-inset-top)]">
                 <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
@@ -264,6 +278,8 @@ export default function ChatLayout() {
           </div>
           <div className="flex-1 min-w-0 flex">
             <div className="flex-1 min-w-0 relative float-panel overflow-hidden">
+              {active === "friends" && <FriendsPage />}
+              {active === "requests" && <MessageRequestsPage />}
               {active === "list" && (
                 <div className="flex h-full items-center justify-center">
                   <p className="text-lg text-muted-foreground">

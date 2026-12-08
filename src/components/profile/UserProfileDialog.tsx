@@ -47,6 +47,7 @@ interface ProfileData {
   pronouns: string | null;
   status: string | null;
   allow_friend_requests: boolean | null;
+  allow_message_requests: boolean | null;
   custom_status_text: string | null;
   custom_status_emoji: string | null;
   custom_status_expires_at: string | null;
@@ -208,7 +209,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
     supabase
       .from("profiles")
       .select(
-        "id, username, display_name, avatar_url, banner_url, banner_gradient, created_at, bio, pronouns, status, allow_friend_requests, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout, banner_media_kind, badges",
+        "id, username, display_name, avatar_url, banner_url, banner_gradient, created_at, bio, pronouns, status, allow_friend_requests, allow_message_requests, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout, banner_media_kind, badges",
       )
       .eq("id", userId)
       .maybeSingle()
@@ -588,6 +589,24 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
     }
   };
 
+  const handleRequestMessage = async () => {
+    if (!user || !userId || messagePending) return;
+    if (rel === "unavailable" || rel === "self") return;
+    setMessagePending(true);
+    try {
+      const { data: newConvId, error: rpcErr } = await supabase.rpc("get_or_create_request_dm", {
+        _other_user_id: userId,
+      });
+      if (rpcErr) throw rpcErr;
+      onOpenChange(false);
+      navigate(`/chat?c=${newConvId as unknown as string}`);
+    } catch (e: any) {
+      toast.error(e?.message || "Could not open conversation");
+    } finally {
+      setMessagePending(false);
+    }
+  };
+
   // ---- Button styling ----
 
   const renderFriendButton = () => {
@@ -667,6 +686,25 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
         onClick={handleMessage}
         disabled={disabled}
         className="flex-1 inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border transition-all hover:brightness-125 active:brightness-95 disabled:opacity-60 disabled:cursor-not-allowed"
+        style={{ background: c.bg, borderColor: c.border, color: c.fg }}
+      >
+        {messagePending ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
+        Message
+      </button>
+    );
+  };
+
+  // Non-friends who accept message requests get a Message button under the
+  // friend button — it opens a request-tagged chat (see /message-requests).
+  const renderRequestMessageButton = () => {
+    if (rel === "friends" || rel === "self" || rel === "loading" || rel === "unavailable") return null;
+    if (profile?.allow_message_requests === false) return null;
+    const c = buttonColors("#0f0f0f", gradActive, onLight, grad?.from, grad?.to);
+    return (
+      <button
+        onClick={handleRequestMessage}
+        disabled={messagePending}
+        className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border transition-all hover:brightness-125 active:brightness-95 disabled:opacity-60 disabled:cursor-not-allowed"
         style={{ background: c.bg, borderColor: c.border, color: c.fg }}
       >
         {messagePending ? <Loader2 className="h-4 w-4 animate-spin" /> : <MessageSquare className="h-4 w-4" />}
@@ -827,6 +865,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
                     {renderFriendButton()}
                     {renderMessageButton()}
                   </div>
+                  {renderRequestMessageButton()}
                   <button
                     onClick={block}
                     disabled={blockPending}

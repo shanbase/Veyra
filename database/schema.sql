@@ -69,6 +69,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   status VARCHAR(32) NULL,
   username_set BOOLEAN NOT NULL DEFAULT FALSE,
   allow_friend_requests BOOLEAN NOT NULL DEFAULT TRUE,
+  allow_message_requests BOOLEAN NOT NULL DEFAULT TRUE,
   announcements_last_read_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   global_mentions_last_read_at DATETIME(3) NULL,
   global_muted BOOLEAN NOT NULL DEFAULT FALSE,
@@ -441,6 +442,8 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEF
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INT NOT NULL DEFAULT 0;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id CHAR(36) NULL;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_message_request BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS allow_message_requests BOOLEAN NOT NULL DEFAULT TRUE;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
 CREATE INDEX IF NOT EXISTS idx_server_categories_server ON server_categories (server_id, position);
 CREATE INDEX IF NOT EXISTS idx_server_members_server ON server_members (server_id, joined_at);

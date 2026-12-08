@@ -106,6 +106,8 @@ const App = () => (
               <Route path="/reset-password" element={<ResetPassword />} />
               <Route path="/pair" element={<Pair />} />
               <Route path="/chat" element={<ChatLayout />} />
+              <Route path="/friends" element={<ChatLayout />} />
+              <Route path="/message-requests" element={<ChatLayout />} />
               <Route path="/global-chat" element={<ChatLayout />} />
               <Route path="/announcements" element={<ChatLayout />} />
               <Route path="/s/:serverId" element={<ChatLayout />} />

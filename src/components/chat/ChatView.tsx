@@ -300,6 +300,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [otherUser, setOtherUser] = useState<Profile | null>(null);
+  const [convMessageRequest, setConvMessageRequest] = useState<{ pending: boolean; createdBy: string | null }>({
+    pending: false,
+    createdBy: null,
+  });
+  const isMessageRequest = isDM && !isGroupConv && convMessageRequest.pending;
+  const requestAwaitingMe =
+    isMessageRequest && !!user && convMessageRequest.createdBy !== user.id;
+  const canPostChat = canPost && !requestAwaitingMe;
   const [muted, setMuted] = useState(false);
 
   useEffect(() => {
@@ -1079,7 +1087,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
     const { data: conv } = await supabase
       .from("conversations")
-      .select("id, is_group, name, kind, server_id, topic")
+      .select("id, is_group, name, kind, server_id, topic, is_message_request, created_by")
       .eq("id", conversationId)
       .maybeSingle();
 
@@ -1088,6 +1096,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
     const serverIdForEmoji = conv?.server_id || null;
     setActiveServerId(serverIdForEmoji);
+    if (isCurrent()) {
+      setConvMessageRequest({
+        pending: !!(conv as any)?.is_message_request,
+        createdBy: (conv as any)?.created_by ?? null,
+      });
+    }
     if (serverIdForEmoji) {
       void useExpressions.getState().loadServerExpressions(serverIdForEmoji);
     }
@@ -1504,6 +1518,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         <Star className={`h-4 w-4 ${favorited ? "fill-yellow-400 text-yellow-400" : "text-white/90"}`} />
       </button>
     );
+  };
+
+  const respondToMessageRequest = async (accept: boolean) => {
+    if (!conversationIdProp) return;
+    const { error } = await supabase.rpc("respond_message_request", {
+      _conversation_id: conversationIdProp,
+      _accept: accept,
+    });
+    if (error) {
+      toast({ title: "Error", description: error.message, variant: "destructive" });
+      return;
+    }
+    if (accept) {
+      setConvMessageRequest((prev) => ({ ...prev, pending: false }));
+      toast({ title: "Message request accepted" });
+    } else {
+      toast({ title: "Message request declined" });
+      window.dispatchEvent(
+        new CustomEvent("friend-removed", {
+          detail: { conversationId: conversationIdProp },
+        }),
+      );
+    }
   };
 
   const handleStickerSelect = async (sticker: ServerSticker) => {
@@ -2860,8 +2897,41 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         )}
       </ScrollArea>
 
+      {isMessageRequest && (
+        <div className="mx-3 mb-1 flex items-center gap-3 rounded-lg border border-border bg-muted/50 px-3 py-2.5 sm:mx-4">
+          {requestAwaitingMe ? (
+            <>
+              <p className="flex-1 text-sm text-muted-foreground">
+                Accept the request to send a message, view attachments, and use links.
+              </p>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                className="flex-shrink-0"
+                onClick={() => void respondToMessageRequest(false)}
+              >
+                Decline
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                className="flex-shrink-0"
+                onClick={() => void respondToMessageRequest(true)}
+              >
+                Accept DM
+              </Button>
+            </>
+          ) : (
+            <p className="flex-1 text-sm text-muted-foreground">
+              Message request sent — waiting for them to accept.
+            </p>
+          )}
+        </div>
+      )}
+
       <ChatComposer
-        canPost={canPost}
+        canPost={canPostChat}
         isMobile={isMobile}
         isDM={isDM}
         isGroupConv={isGroupConv}

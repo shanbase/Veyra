@@ -342,6 +342,15 @@ const RPC_CHANGES = {
     { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result } },
     { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result } },
   ] : [],
+  get_or_create_request_dm: (_args, result) => result ? [
+    { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result } },
+    { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result } },
+  ] : [],
+  respond_message_request: (args, result) => result === 'accepted' ? [
+    { table: 'conversations', eventType: 'UPDATE', operation: 'rpc', values: { id: args._conversation_id }, columns: ['is_message_request'] },
+  ] : result === 'declined' ? [
+    { table: 'conversations', eventType: 'DELETE', operation: 'rpc', values: { id: args._conversation_id } },
+  ] : [],
   rename_group: (args) => [{ table: 'conversations', eventType: 'UPDATE', operation: 'rpc', values: { id: args._conv }, columns: ['name'] }],
   add_group_members: (args) => [{ table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: args._conv }, columns: ['conversation_id', 'user_id'] }],
   remove_group_member: (args) => [{ table: 'conversation_members', eventType: 'DELETE', operation: 'rpc', values: { conversation_id: args._conv, user_id: args._user_id }, columns: ['conversation_id', 'user_id'] }],
