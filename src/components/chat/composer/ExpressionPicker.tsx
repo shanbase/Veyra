@@ -9,10 +9,8 @@ import { prefetchChatUrls, signChatUrl } from "@/lib/media/mediaUrl";
 export type ExpressionKind = "emoji" | "custom-emoji" | "sticker";
 
 interface ExpressionPickerProps {
-  /** Composer mode: pick inserts the value, sticker sends immediately. */
   onSelectEmoji: (emoji: string) => void;
   onSelectSticker?: (sticker: ServerSticker) => void;
-  /** Reaction mode: no sticker tab, custom emoji still offered. */
   mode?: "composer" | "reaction";
   className?: string;
 }
@@ -37,7 +35,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
     void ensureLoaded(userId);
   }, [ensureLoaded, userId]);
 
-  // Keep every joined server's set warm so the sections render instantly.
   useEffect(() => {
     for (const s of servers) void loadServerExpressions(s.id);
   }, [servers, loadServerExpressions]);
@@ -63,8 +60,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
     return list;
   }, [servers, emojisByServer]);
 
-  // emoji-picker-react takes imgUrl directly — sign before handing them over
-  // so private chat-images URLs don't 403 in the custom emoji grid.
   const [customEmojis, setCustomEmojis] = useState<typeof customEmojisRaw>([]);
   useEffect(() => {
     let cancelled = false;
@@ -95,7 +90,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
       { category: Categories.SYMBOLS, name: "Symbols" },
       { category: Categories.FLAGS, name: "Flags" },
     ];
-    // One custom section per server (grouped by server name), like Discord.
     const seen = new Set<string>();
     for (const c of customEmojis) {
       if (c.group && !seen.has(c.group)) {
@@ -129,7 +123,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
       onTouchStartCapture={(e) => e.stopPropagation()}
       onTouchMoveCapture={(e) => e.stopPropagation()}
     >
-      {/* Tabs */}
       <div className="flex items-center gap-1 border-b border-border px-2 pt-2">
         <button
           type="button"
@@ -173,7 +166,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
             }
           }}
           theme={Theme.DARK}
-          // TWITTER style = Twemoji artwork, the same set Discord ships.
           emojiStyle={EmojiStyle.TWITTER}
           lazyLoadEmojis
           width={width}
@@ -224,7 +216,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
         </div>
       )}
 
-      {/* Footer hint for the emoji tab */}
       {tab === "emoji" && (
         <div className="border-t border-border px-3 py-1.5 text-[11px] text-muted-foreground">
           {customEmojis.length > 0
@@ -236,7 +227,6 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
   );
 }
 
-// Reaction popovers only need emoji (unicode + custom), never stickers.
 export function ReactionEmojiPicker({ onSelect }: { onSelect: (emoji: string) => void }) {
   const [tab, setPickerTab] = useState<string | null>(null);
   void tab;
@@ -244,7 +234,6 @@ export function ReactionEmojiPicker({ onSelect }: { onSelect: (emoji: string) =>
   return <ExpressionPicker mode="reaction" onSelectEmoji={onSelect} />;
 }
 
-// Back-compat: the old unicode-only picker name used across ChatView.
 export function FullEmojiPicker({ onSelect }: { onSelect: (emoji: string) => void }) {
   return <ExpressionPicker mode="reaction" onSelectEmoji={onSelect} />;
 }

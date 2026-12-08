@@ -51,7 +51,6 @@ export async function callRpc(userId, name, args = {}) {
     case 'revoke_friend_code': return revokeFriendCode(userId);
     case 'redeem_friend_code': return redeemFriendCode(userId, args._code);
     case 'admin_set_profile_badges': return adminSetProfileBadges(userId, args._target_user_id, args._badges);
-    // --- Servers ---
     case 'create_server': return createServer(userId, args._name, args._icon_url || null);
     case 'list_my_servers': return listMyServers(userId);
     case 'get_server': return getServer(userId, args._server_id);

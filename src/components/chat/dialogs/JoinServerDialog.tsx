@@ -14,7 +14,6 @@ interface JoinServerDialogProps {
   onJoined: (serverId: string, channelId: string | null) => void;
 }
 
-// Accepts a bare code or a full invite URL (/invite/<code>).
 function parseCode(raw: string): string {
   const trimmed = raw.trim();
   const match = trimmed.match(/\/invite\/([A-Za-z0-9]+)/);

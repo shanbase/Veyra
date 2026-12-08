@@ -1,18 +1,3 @@
-// One-shot MariaDB -> PostgreSQL data migration.
-//
-// Reads every table from the MariaDB database (MARIADB_* env) and copies it
-// into the PostgreSQL database (POSTGRES_* env), applying database/
-// schema.postgres.sql first so the target structure exists.
-//
-// Usage:
-//   npm run db:migrate:postgres                # apply schema + copy data
-//   npm run db:migrate:postgres -- --dry-run   # report row counts only
-//   npm run db:migrate:postgres -- --fresh     # TRUNCATE target tables first
-//   npm run db:migrate:postgres -- --no-schema # skip applying the pg schema
-//
-// Inserts use ON CONFLICT DO NOTHING, so re-running is safe: rows already
-// present in PostgreSQL are skipped rather than duplicated.
-
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,11 +22,6 @@ function requireEnv(name) {
   return value;
 }
 
-// ---------------------------------------------------------------------------
-// Source: MariaDB. `dateStrings` keeps DATETIME(3) values as raw
-// 'YYYY-MM-DD HH:MM:SS.mmm' strings so no timezone interpretation happens on
-// either side — PostgreSQL TIMESTAMP(3) stores them verbatim.
-// ---------------------------------------------------------------------------
 const source = await mysql.createConnection({
   host: requireEnv('MARIADB_HOST'),
   port: Number(process.env.MARIADB_PORT || 3306),
@@ -52,9 +32,6 @@ const source = await mysql.createConnection({
   charset: 'utf8mb4',
 });
 
-// ---------------------------------------------------------------------------
-// Target: PostgreSQL — plain TCP, no TLS (matches the app's pg pool config).
-// ---------------------------------------------------------------------------
 const target = new pg.Client({
   host: requireEnv('POSTGRES_HOST'),
   port: Number(process.env.POSTGRES_PORT || 5432),
@@ -67,15 +44,10 @@ const target = new pg.Client({
 await target.connect();
 await target.query("SET TIME ZONE 'UTC'");
 
-// Table copy order = CREATE TABLE order in schema.postgres.sql, which is
-// already FK-safe (parents before children).
 const schemaSql = await readFile(SCHEMA_PATH, 'utf8');
 const TABLES = [...schemaSql.matchAll(/CREATE TABLE IF NOT EXISTS (\w+)/g)].map((m) => m[1]);
 if (!TABLES.length) throw new Error(`No tables found in ${SCHEMA_PATH}`);
 
-// Column types per table, used to convert MariaDB values for PostgreSQL.
-// tinyint(1) -> boolean, json -> jsonb (string passthrough), datetime strings
-// pass through untouched, everything else is sent as-is.
 async function columnTypes(table) {
   const [cols] = await source.query(`SHOW COLUMNS FROM \`${table}\``);
   const types = new Map();
@@ -94,7 +66,6 @@ function convertValue(value, type) {
 }
 
 async function applySchema() {
-  // pg simple-query protocol handles the multi-statement schema file.
   await target.query(schemaSql);
   console.log(`Applied ${SCHEMA_PATH}`);
 }
@@ -113,7 +84,6 @@ async function rowCountPg(table) {
 }
 
 async function truncateAll() {
-  // Children before parents so FK constraints don't block the truncate.
   for (const table of [...TABLES].reverse()) {
     await target.query(`TRUNCATE TABLE "${table}" CASCADE`);
   }
@@ -189,8 +159,6 @@ try {
     results.push(await copyTable(table));
   }
 
-  // Verification pass: source vs target row counts. In dry-run mode this is
-  // informational only (nothing was written), so mismatches don't fail.
   console.log('\nVerification:');
   let mismatches = 0;
   for (const { table, source: src } of results) {

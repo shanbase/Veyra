@@ -1,8 +1,3 @@
-// Save-as-download for chat media (right-click → Save on an image/video/GIF).
-// The resolved URL is usually a short-lived signed storage URL, so we fetch
-// it as a blob and hand the browser an object URL with a real filename —
-// a plain cross-origin <a download> would be ignored and just navigate.
-
 export type SaveableMediaKind = "image" | "video";
 
 const MIME_EXTENSIONS: Record<string, string> = {
@@ -31,11 +26,6 @@ function sanitizeFilename(name: string): string {
     .trim();
 }
 
-/**
- * Best download filename for a media URL: the last path segment when it
- * already looks like a file name, otherwise a generated name with an
- * extension inferred from the response content type (or the media kind).
- */
 export function mediaFilenameFromUrl(
   url: string,
   contentType?: string | null,
@@ -43,7 +33,6 @@ export function mediaFilenameFromUrl(
 ): string {
   const ext = extensionFor(contentType, kind);
 
-  // Blob previews (optimistic local uploads) have no meaningful path.
   if (url.startsWith("blob:")) {
     return `media-${Date.now()}.${ext}`;
   }
@@ -63,11 +52,6 @@ export function mediaFilenameFromUrl(
   return `${base}.${ext}`;
 }
 
-/**
- * Download a media URL to the user's device. Returns false when the fetch
- * path fails (e.g. storage CORS) so the caller can fall back to opening
- * the URL in a new tab, where the browser's own Save applies.
- */
 export async function downloadMediaFile(url: string, kind?: SaveableMediaKind): Promise<boolean> {
   try {
     const response = await fetch(url);
@@ -85,7 +69,6 @@ export async function downloadMediaFile(url: string, kind?: SaveableMediaKind): 
     document.body.appendChild(link);
     link.click();
     link.remove();
-    // Revoke late enough that the browser has taken the blob reference.
     setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
     return true;
   } catch {

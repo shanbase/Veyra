@@ -22,8 +22,6 @@ function serialize(value) {
 
 try {
   await target.beginTransaction();
-  // MariaDB-only escape hatch; PostgreSQL enforces FKs (import order already
-  // respects them: parents are inserted before children).
   if (!isPostgres) await target.query('SET FOREIGN_KEY_CHECKS = 0');
   for (const table of tables) {
     const [targetColumns] = await target.query(`SHOW COLUMNS FROM \`${table}\``);

@@ -1,23 +1,11 @@
-// Client-side image compression for chat uploads.
-// Goal: never upload raw multi-MB originals. Re-encode to WebP (with AVIF
-// attempt where supported) and downscale oversized images.
-// Uses Web Worker when available for non-blocking compression.
-
-const MAX_DIMENSION = 1920; // px on the longest edge
+const MAX_DIMENSION = 1920;
 const TARGET_QUALITY = 0.82;
-// If the encoded output isn't meaningfully smaller than the original, keep the original.
 const MIN_SAVINGS_RATIO = 0.9;
-// Below this size the decode+encode cost exceeds the upload time it saves —
-// send the file as-is. Keeps images feeling instant; only files big enough
-// to matter on slow connections get re-encoded.
 const SKIP_COMPRESS_UNDER_BYTES = 20 * 1024 * 1024;
-// AVIF encoding is CPU-heavy (canvas.toBlob can take seconds on large images).
-// Only attempt it when the file is big enough that the extra savings pay for
-// the wait; everything else goes straight to WebP.
 const AVIF_MIN_BYTES = 1.5 * 1024 * 1024;
 
 const SKIP_MIME = new Set([
-  "image/gif", // animated frames would be lost
+  "image/gif",
   "image/svg+xml",
   "image/x-icon",
   "image/vnd.microsoft.icon",
@@ -81,7 +69,6 @@ function canvasToBlob(
   return new Promise((resolve) => canvas.toBlob(resolve, type, quality));
 }
 
-// Web Worker compression (off main thread)
 let compressionWorker: Worker | null = null;
 let workerId = 0;
 const workerCallbacks = new Map<number, { resolve: (result: { file: File; compressed: boolean }) => void; reject: (error: Error) => void }>();
@@ -101,7 +88,6 @@ function getWorker(): Worker | null {
       };
       compressionWorker.onerror = (error) => {
         console.error("Compression worker error:", error);
-        // Reject all pending callbacks
         workerCallbacks.forEach((cb) => cb.reject(new Error("Worker error")));
         workerCallbacks.clear();
       };
@@ -121,8 +107,6 @@ async function compressWithWorker(file: File): Promise<{ file: File; compressed:
 
   return new Promise((resolve, reject) => {
     const id = ++workerId;
-    // A stalled decode/canvas job must not hang the send forever — time out
-    // and let the caller fall back to main-thread compression.
     const timer = setTimeout(() => {
       if (workerCallbacks.delete(id)) reject(new Error("Compression timed out"));
     }, WORKER_JOB_TIMEOUT_MS);
@@ -134,7 +118,6 @@ async function compressWithWorker(file: File): Promise<{ file: File; compressed:
   });
 }
 
-// Fallback: main thread compression
 async function compressOnMainThread(file: File): Promise<File> {
   if (!file.type.startsWith("image/")) return file;
   if (SKIP_MIME.has(file.type)) return file;
@@ -187,24 +170,19 @@ async function compressOnMainThread(file: File): Promise<File> {
   }
 }
 
-// Main export: uses worker if available, falls back to main thread
 export async function compressImageForUpload(file: File): Promise<File> {
-  // Skip non-images and small files quickly
   if (!file.type.startsWith("image/")) return file;
   if (SKIP_MIME.has(file.type)) return file;
   if (file.size < SKIP_COMPRESS_UNDER_BYTES) return file;
 
-  // Try worker first
   try {
     const result = await compressWithWorker(file);
     return result.file;
   } catch {
-    // Fallback to main thread
     return compressOnMainThread(file);
   }
 }
 
-// Pre-compression: start compression in background when file is selected
 export function preCompressImage(file: File): Promise<File> {
   return compressImageForUpload(file);
 }

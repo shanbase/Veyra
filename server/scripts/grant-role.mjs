@@ -1,17 +1,3 @@
-// Grant or revoke an application role for a user.
-//
-// Usage:
-//   npm run db:grant-role -- <username-or-email> <user|admin|super_admin|none>
-//
-// Examples:
-//   npm run db:grant-role -- alice admin
-//   npm run db:grant-role -- alice@example.com super_admin
-//   npm run db:grant-role -- alice none        # remove all role rows
-//
-// This is the bootstrap path for the FIRST super_admin: role changes through
-// the API/UI require an existing super_admin, so the initial grant must come
-// from direct database access like this script. Afterwards, super admins can
-// manage roles from the Admin Dashboard → Role Management tab.
 import { randomUUID } from 'node:crypto';
 import { pool } from '../core/db.mjs';
 import { invalidateUserRole, closeRedis } from '../services/redis.mjs';

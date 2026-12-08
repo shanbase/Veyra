@@ -29,9 +29,7 @@ async function closeAndroidBrowser() {
   try {
     const { Browser } = await import('@capacitor/browser');
     await Browser.close();
-  } catch {
-    // The custom tab may already be closed by Android when it returns to Veyra.
-  }
+  } catch { void 0; }
 }
 
 async function handlePairCallback(rawUrl: string) {
@@ -61,8 +59,6 @@ async function handlePairCallback(rawUrl: string) {
       const result = await authRequest<{ token: string; clientId: string }>('native/exchange', { code, clientId });
       if (result.clientId !== expectedClientId || !result.token) throw new Error('The pairing response was invalid.');
       await setNativeSessionToken(result.token);
-      // Resolve the user before emitting completion so the auth page doesn't
-      // bounce back while /api/auth/me is still loading.
       await refreshAuthUser();
       markNativePairComplete(code);
       emit('veyra-native-pair-complete', { code });

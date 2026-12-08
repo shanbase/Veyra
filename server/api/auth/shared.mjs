@@ -20,8 +20,6 @@ export async function allowRequest(req, res, name, limit = 10, windowMs = 15 * 6
   }
   const key = `${name}:${identity}`;
   const now = Date.now();
-  // Evict expired buckets opportunistically so the map cannot grow forever
-  // on long-lived self-hosted instances.
   if (rateBuckets.size > 10000) {
     for (const [bucketKey, bucket] of rateBuckets) {
       if (bucket.until <= now) rateBuckets.delete(bucketKey);
@@ -103,14 +101,9 @@ export async function createSession(userId, res) {
 
 const SESS_CACHE_TTL = 60;
 const sessCacheKey = (tokenHash) => `veyra:v1:sess:${tokenHash}`;
-// In-memory tier in front of Redis: session lookups run on every API call and
-// Redis lives in Singapore — a warm lambda paying ~200ms per GET is the
-// difference between a fast and a slow p75. 15s bounds how long a revoked
-// session can linger on this instance (Redis invalidation still applies to
-// every other instance immediately).
 const SESS_MEM_TTL_MS = 15_000;
 const SESS_MEM_MAX = 10_000;
-const sessionMemoryCache = new Map(); // tokenHash -> { row, until }
+const sessionMemoryCache = new Map();
 
 function memorySession(tokenHash) {
   const hit = sessionMemoryCache.get(tokenHash);
@@ -154,10 +147,6 @@ export async function authenticateRequest(req, res, next) {
   if (!token) return res.status(401).json({ error: 'Authentication required.' });
   const tokenHash = hashToken(token);
   try {
-    // Session lookups run on every API call; cache them briefly — first in
-    // process memory, then Redis. Revocation paths delete both, so a revoked
-    // session dies within SESS_MEM_TTL_MS on this instance and immediately
-    // everywhere else.
     const memoryHit = memorySession(tokenHash);
     if (memoryHit && new Date(memoryHit.expires_at).getTime() > Date.now()) {
       req.user = { ...memoryHit, user_metadata: { username: memoryHit.username, display_name: memoryHit.display_name } };

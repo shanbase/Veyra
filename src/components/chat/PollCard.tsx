@@ -56,13 +56,11 @@ export function PollCard({ pollId }: { pollId: string }) {
   const finalizeAttempted = useRef(false);
   const [, force] = useState(0);
 
-  // Tick clock every 30s for countdown
   useEffect(() => {
     const i = setInterval(() => force((n) => n + 1), 30000);
     return () => clearInterval(i);
   }, []);
 
-  // Load + realtime
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
@@ -79,9 +77,6 @@ export function PollCard({ pollId }: { pollId: string }) {
     };
     load();
 
-    // Live updates come through the MariaDB realtime bridge (the old
-    // postgres_changes subscriptions never fired after the Supabase
-    // migration). Any change just triggers a refetch.
     const unsubscribes = [
       subscribeMariaDbChanges({ event: "*", schema: "public", table: "polls", filter: `id=eq.${pollId}` }, load),
       subscribeMariaDbChanges({ event: "*", schema: "public", table: "poll_options", filter: `poll_id=eq.${pollId}` }, load),
@@ -94,9 +89,6 @@ export function PollCard({ pollId }: { pollId: string }) {
     };
   }, [pollId]);
 
-  // Auto-finalize when expired. result_message_id is never populated by the
-  // current backend, so guard with a ref to avoid calling the RPC on every
-  // render/tick forever.
   useEffect(() => {
     if (!poll || finalizeAttempted.current) return;
     const endMs = serverDateMs(poll.ends_at);
@@ -141,7 +133,6 @@ export function PollCard({ pollId }: { pollId: string }) {
           .insert({ poll_id: pollId, option_id: optionId, user_id: user.id });
         if (error) throw error;
       }
-      // Refetch votes immediately — realtime DELETE events can be unreliable
       const { data: v } = await (supabase as any)
         .from("poll_votes")
         .select("*")

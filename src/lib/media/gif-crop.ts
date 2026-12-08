@@ -2,7 +2,6 @@ import { parseGIF, decompressFrames } from "gifuct-js";
 import { GIFEncoder, quantize, applyPalette } from "gifenc";
 
 export interface GifCropOptions {
-  // Source crop rectangle in image-pixel coordinates
   sx: number;
   sy: number;
   sw: number;
@@ -11,9 +10,6 @@ export interface GifCropOptions {
   outHeight: number;
 }
 
-/**
- * Crop an animated GIF while preserving all frames, timings and looping.
- */
 export async function cropAnimatedGif(file: File | Blob, opts: GifCropOptions): Promise<Blob> {
   const buf = await file.arrayBuffer();
   const gif = parseGIF(buf);
@@ -23,13 +19,11 @@ export async function cropAnimatedGif(file: File | Blob, opts: GifCropOptions): 
   const fullW = (gif as any).lsd?.width ?? frames[0].dims.width;
   const fullH = (gif as any).lsd?.height ?? frames[0].dims.height;
 
-  // Composite each frame onto a full-size canvas to handle disposal/partial frames
   const fullCanvas = document.createElement("canvas");
   fullCanvas.width = fullW;
   fullCanvas.height = fullH;
   const fullCtx = fullCanvas.getContext("2d")!;
 
-  // Output (cropped) canvas
   const outCanvas = document.createElement("canvas");
   outCanvas.width = opts.outWidth;
   outCanvas.height = opts.outHeight;
@@ -43,12 +37,10 @@ export async function cropAnimatedGif(file: File | Blob, opts: GifCropOptions): 
   for (const frame of frames) {
     const { dims, patch, delay, disposalType } = frame as any;
 
-    // Save state for disposal type 3 (restore to previous)
     if (disposalType === 3) {
       prevImageData = fullCtx.getImageData(0, 0, fullW, fullH);
     }
 
-    // Draw frame patch onto full canvas
     const frameImageData = new ImageData(new Uint8ClampedArray(patch), dims.width, dims.height);
     const tmp = document.createElement("canvas");
     tmp.width = dims.width;
@@ -56,7 +48,6 @@ export async function cropAnimatedGif(file: File | Blob, opts: GifCropOptions): 
     tmp.getContext("2d")!.putImageData(frameImageData, 0, 0);
     fullCtx.drawImage(tmp, dims.left, dims.top);
 
-    // Draw cropped/scaled region into output canvas
     outCtx.clearRect(0, 0, opts.outWidth, opts.outHeight);
     outCtx.drawImage(
       fullCanvas,
@@ -72,9 +63,7 @@ export async function cropAnimatedGif(file: File | Blob, opts: GifCropOptions): 
       delay: delay || 100,
     });
 
-    // Apply disposal
     if (disposalType === 2) {
-      // Restore to background (transparent)
       fullCtx.clearRect(dims.left, dims.top, dims.width, dims.height);
     } else if (disposalType === 3 && prevImageData) {
       fullCtx.putImageData(prevImageData, 0, 0);

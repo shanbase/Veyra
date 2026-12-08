@@ -1,9 +1,7 @@
 import { supabase } from "@/integrations/supabase/client";
 
-// Typed wrappers over the server RPCs. The supabase facade's rpc() is loosely
-// typed, so each helper casts once here instead of at every call site.
-// eslint-disable-next-line @typescript-eslint/no-explicit-any
-const rpc = (name: string, args?: Record<string, unknown>) => (supabase.rpc as any)(name, args);
+const rpc = (name: string, args?: Record<string, unknown>) =>
+  (supabase.rpc as unknown as (n: string, a?: Record<string, unknown>) => Promise<{ data: unknown; error: { message: string } | null }>)(name, args);
 
 export interface ServerSummary {
   id: string;
@@ -158,8 +156,6 @@ export interface ServerLayoutGroup {
   channels: string[];
 }
 
-/** Persist a full channel/category layout atomically. `categories` is
- * top-to-bottom order; uncategorized holds channel ids with no category. */
 export async function reorderServerLayout(
   serverId: string,
   layout: { categories: ServerLayoutGroup[]; uncategorized: string[] },
@@ -212,7 +208,6 @@ export async function deleteServerRole(roleId: string) {
   if (error) throw error;
 }
 
-/** Persist a full custom-role hierarchy. `roleIds` is highest-priority first; @everyone is omitted. */
 export async function reorderServerRoles(serverId: string, roleIds: string[]) {
   const { error } = await rpc("reorder_server_roles", { _server_id: serverId, _role_ids: roleIds });
   if (error) throw error;
@@ -363,7 +358,6 @@ export async function deleteServerSticker(stickerId: string) {
   if (error) throw error;
 }
 
-/** Every custom emoji + sticker across all servers the caller belongs to. */
 export async function listMyExpressions() {
   const { data, error } = await rpc("list_my_expressions");
   if (error) throw error;

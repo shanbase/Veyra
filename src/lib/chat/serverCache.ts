@@ -3,13 +3,6 @@ import {
   type ServerSummary, type ServerDetail, type ServerChannel, type ServerCategory,
 } from "@/lib/chat/servers";
 
-// In-memory SWR cache for server surfaces. Switching servers used to blank
-// the sidebar and refetch getServer + listServerChannels from scratch (two
-// RPCs, each several DB queries) every time. Now the last-known payload
-// paints instantly and refreshes in the background; realtime bursts are
-// debounced into a single refresh. Entries are keyed by server id and
-// dropped on sign-out via clearServerCache().
-
 export interface ServerBundle {
   detail: ServerDetail;
   categories: ServerCategory[];
@@ -45,9 +38,6 @@ export function getCachedBundle(serverId: string): ServerBundle | undefined {
   return cache.get(serverId);
 }
 
-/** Fetch (or reuse the in-flight fetch for) a server bundle. Updates the
- *  cache and notifies subscribers; callers should also subscribe for
- *  background refreshes. */
 export function loadServerBundle(serverId: string, force = false): Promise<ServerBundle> {
   const existing = inflight.get(serverId);
   if (existing && !force) return existing;
@@ -92,9 +82,6 @@ export function getCachedMyServers(): ServerSummary[] | null {
   return myServersCache;
 }
 
-// Insert a freshly-created/joined server into the cached list (appended —
-// listMyServers orders by created_at ASC, so the newest server is last) so
-// the rail paints it without waiting for the background refetch.
 export function primeMyServers(server: ServerSummary | null | undefined) {
   if (!server?.id) return;
   if (!myServersCache) {

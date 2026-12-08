@@ -77,13 +77,9 @@ function mariaRealtimeChannel(name: string) {
   return channel;
 }
 
-// Supabase is used for Storage and Realtime presence. Authentication, table
-// data, and RPC calls are handled by the Veyra API and MariaDB.
 export const supabase = new Proxy(authClient, {
   get(target, property, receiver) {
     if (property === 'from') return (table: string) => fromMariaDB(table);
-    // Session management RPCs are rejected server-side with a clear error;
-    // route them through the data API like everything else.
     if (property === 'rpc') return (name: string, args?: Record<string, unknown>) => rpcMariaDB(name, args);
     if (property === 'channel') return (name: string) => mariaRealtimeChannel(name);
     if (property === 'functions') return functionsClient;

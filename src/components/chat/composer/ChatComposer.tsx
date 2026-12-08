@@ -31,14 +31,11 @@ interface ChatComposerProps {
   isAnnouncements: boolean;
   conversationIdProp?: string | null;
   messagesTable: "messages" | "global_messages" | "announcement_messages";
-  /** True while a send is in flight (disables the submit button). */
   sending: boolean;
   messagesLoading: boolean;
-  /** True when the channel has no messages yet (enables quick presets). */
   isEmpty: boolean;
   showQuickPresets: boolean;
   otherUser: Profile | null;
-  /** Destination label for the placeholder, e.g. "#general" or "@someone". */
   messagePlaceholderLabel?: string;
   value: string;
   onValueChange: (value: string) => void;
@@ -57,7 +54,6 @@ interface ChatComposerProps {
   onStickerSelect?: (sticker: ServerSticker) => void;
   dmMembers: MentionCandidate[];
   allowEveryoneMentions: boolean;
-  /** Merged custom-emoji map for live :shortcode: preview while typing. */
   customEmojis?: Record<string, string>;
   onSubmit: (e: React.FormEvent) => void;
 }
@@ -108,7 +104,6 @@ export function ChatComposer({
   const mentionKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
   const emojiKeyHandlerRef = useRef<((e: KeyboardEvent) => boolean) | null>(null);
 
-  // Keep the emoji mirror scrolled in lockstep with the textarea.
   const syncMirrorScroll = () => {
     const ta = textareaRef.current;
     const mirror = mirrorRef.current;
@@ -161,11 +156,9 @@ export function ChatComposer({
     }
   };
 
-  // Mentions use the plural scope; polls use the singular RPC channel name.
   const mentionScope = isDM ? "dm" : isAnnouncements ? "announcements" : "global";
   const pollChannel = isDM ? "dm" : isAnnouncements ? "announcement" : "global";
 
-  // Clear stale popups when the value is reset externally (e.g. after send).
   useEffect(() => {
     if (!value) {
       setMentionState(null);
@@ -173,7 +166,6 @@ export function ChatComposer({
     }
   }, [value]);
 
-  // Insert text at the caret and restore focus (emoji picker / autocomplete).
   const insertAtCaret = (insert: string, replaceFrom?: number, replaceLen?: number) => {
     const el = textareaRef.current;
     if (!el) {
@@ -300,7 +292,6 @@ export function ChatComposer({
             </div>
           )}
 
-          {/* Discord-style chat bar: one solid raised field, icons inside. */}
           <div className={`flex items-end gap-0.5 bg-muted/70 px-2 py-1 ${replyingTo ? "-mt-1 rounded-b-lg rounded-t-none" : "rounded-lg"}`}>
             <input
               ref={fileInputRef}
@@ -321,8 +312,6 @@ export function ChatComposer({
               <Plus className="h-6 w-6" />
             </Button>
 
-            {/* Live emoji preview: transparent-text textarea over a rendered
-                mirror so :shortcode: shows the emoji image while typing. */}
             <div className="relative flex-1 min-w-0">
               <div
                 ref={mirrorRef}
@@ -584,4 +573,3 @@ export function ChatComposer({
     </form>
   );
 }
-

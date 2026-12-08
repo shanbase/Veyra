@@ -33,8 +33,6 @@ function extractUrl(value) {
 }
 
 export async function purgeExpiredAttachments() {
-  // Attachments are permanent by default. Set ATTACHMENT_RETENTION_DAYS to a
-  // positive number of days to re-enable expiry-based cleanup.
   const retentionDays = Number(process.env.ATTACHMENT_RETENTION_DAYS || 0);
   if (!Number.isFinite(retentionDays) || retentionDays <= 0) {
     return { ok: true, disabled: true };

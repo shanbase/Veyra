@@ -21,9 +21,6 @@ function makeMessage(id: string, created_at: string, over: Partial<Message> = {}
   } as Message;
 }
 
-// Deferred setMessages harness: updaters are queued like React's deferred
-// execution and only applied when applyPending() runs — possibly after the
-// active conversation changed.
 function makeHarness(initial: Message[] = []) {
   const state = { messages: [...initial] };
   const calls = { setMessages: 0 };
@@ -62,7 +59,6 @@ describe("reconcileLiveMessage — conversation lifecycle", () => {
   it("drops a queued reconcile after the conversation switches", () => {
     const h = makeHarness([makeMessage("b1", "2026-01-02T00:00:00Z")]);
 
-    // conv-a's realtime insert is reconciled while conv-a is active.
     reconcileLiveMessage(
       makeMessage("a1", "2026-01-01T00:00:01Z", { sender_id: "me" }),
       null,
@@ -70,7 +66,6 @@ describe("reconcileLiveMessage — conversation lifecycle", () => {
     );
     expect(h.calls.setMessages).toBe(1);
 
-    // The user switches to conv-b before React runs the updater.
     h.switchTo("conv-b");
     h.applyPending();
 
@@ -85,7 +80,6 @@ describe("reconcileLiveMessage — conversation lifecycle", () => {
       null,
       h.deps,
     );
-    // An out-of-order insert is sorted into place.
     reconcileLiveMessage(
       makeMessage("m15", "2026-01-01T00:00:02Z", { sender_id: "me" }),
       null,

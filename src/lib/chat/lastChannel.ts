@@ -1,9 +1,6 @@
 import { hasPerm, PERMISSIONS } from "./permissions";
 import type { ServerChannel } from "./servers";
 
-// Per-server "where I left off" channel, Discord-style: entering a server
-// lands you back in the last channel you had open there. Keyed by user so
-// a shared browser does not leak one account's place into another's.
 const PREFIX = "veyra:last-channel";
 
 type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
@@ -42,9 +39,7 @@ export function setLastChannelId(
   if (!userId || !serverId || !channelId || !storage) return;
   try {
     storage.setItem(lastChannelKey(userId, serverId), channelId);
-  } catch {
-    // Storage full/blocked — landing falls back to #general, not fatal.
-  }
+  } catch { void 0; }
 }
 
 export function clearLastChannelId(
@@ -55,21 +50,13 @@ export function clearLastChannelId(
   if (!userId || !serverId || !storage) return;
   try {
     storage.removeItem(lastChannelKey(userId, serverId));
-  } catch {
-    // Ignore — a stale id is filtered out on read anyway.
-  }
+  } catch { void 0; }
 }
 
-/** Channels the sidebar would show this user (VIEW_CHANNEL gate, admin bypass). */
 export function visibleServerChannels(channels: ServerChannel[]): ServerChannel[] {
   return channels.filter((c) => hasPerm(c.permissions, PERMISSIONS.VIEW_CHANNEL));
 }
 
-/**
- * Landing channel for a server entry with no `?ch=`:
- * remembered channel (if still visible) → a channel named "general" →
- * lowest-position visible channel. Null when nothing is visible.
- */
 export function pickServerLandingChannel(
   channels: ServerChannel[],
   rememberedChannelId: string | null | undefined,

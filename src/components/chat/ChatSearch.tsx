@@ -206,7 +206,6 @@ export function ChatSearch({ messages, onJump, currentUserId }: ChatSearchProps)
 
   const selectFromUser = (username: string | null) => {
     setQuery((prev) => {
-      // Remove existing from: tokens then optionally add new one
       const tokens = (prev.match(/"[^"]+"|\S+/g) || []).filter(
         (t) => !/^from:/i.test(t),
       );
@@ -531,4 +530,3 @@ function DateFilterChip({ parsed, setSingleToken }: DateFilterChipProps) {
     </Popover>
   );
 }
-

@@ -1,7 +1,3 @@
-// Call ringtones/ringback â€” synthesized with WebAudio, no audio assets needed.
-// Ringtone: classic cadence (2s ring, 3s pause) with layered harmonics + vibrato.
-// Ringback: soft dual-tone the caller hears while the invite is unanswered.
-
 const RING_ON_MS = 2000;
 const RING_GAP_MS = 3000;
 const RINGBACK_HZ = [440, 480];
@@ -15,7 +11,6 @@ function makeContext(): AudioContext | null {
   return ctx;
 }
 
-// A pleasant dual-oscillator "brrring" voice with vibrato and a soft envelope.
 function ringVoice(ctx: AudioContext, at: number, durationMs: number, gainValue: number): void {
   const master = ctx.createGain();
   master.gain.value = 0;
@@ -24,14 +19,14 @@ function ringVoice(ctx: AudioContext, at: number, durationMs: number, gainValue:
   const oscs: OscillatorNode[] = [];
   const vibrato = ctx.createOscillator();
   const vibratoGain = ctx.createGain();
-  vibrato.frequency.value = 6; // 6 Hz warble
-  vibratoGain.gain.value = 8; // Â±8 cents-ish depth on the voices
+  vibrato.frequency.value = 6;
+  vibratoGain.gain.value = 8;
   vibrato.connect(vibratoGain);
 
   for (const [freq, type, level] of [
     [440, 'sine', 0.5],
-    [554.37, 'sine', 0.28], // C#5 â€” consonant fifth-ish color
-    [880, 'triangle', 0.08], // faint octave sparkle
+    [554.37, 'sine', 0.28],
+    [880, 'triangle', 0.08],
   ] as const) {
     const osc = ctx.createOscillator();
     osc.type = type as OscillatorType;
@@ -70,7 +65,6 @@ export function startRingtone(): () => void {
   };
   schedule();
 
-  // Gentle haptics on mobile while the call is ringing.
   const vibratePattern = [700, 400, 700, 400, 700, 1200];
   let vibrateTimer: ReturnType<typeof setInterval> | null = null;
   if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
@@ -87,7 +81,6 @@ export function startRingtone(): () => void {
   };
 }
 
-// Quiet dual-tone the caller hears until the other side answers.
 export function startRingback(): () => void {
   const ctx = makeContext();
   if (!ctx) return () => {};
@@ -107,7 +100,7 @@ export function startRingback(): () => void {
 
   return () => {
     for (const osc of oscs) {
-      try { osc.stop(); } catch { /* already stopped */ }
+      try { osc.stop(); } catch { void 0; }
     }
     void ctx.close();
   };

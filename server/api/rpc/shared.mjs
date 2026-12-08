@@ -1,14 +1,8 @@
 import { pool, isPostgres } from '../../core/db.mjs';
 import { cachedUserRoles } from '../../services/redis.mjs';
 
-// Boolean columns are BOOLEAN in PostgreSQL but tinyint(1) in MariaDB; pass
-// the right JS type per dialect (mysql2 wants 0/1, node-postgres wants bool).
 export const boolParam = (value) => (isPostgres ? Boolean(value) : value ? 1 : 0);
 
-// `UPDATE ... JOIN` is MariaDB-only. PostgreSQL uses UPDATE ... FROM with the
-// join condition moved into WHERE; SET targets must be unqualified there.
-// read=true marks read (and backfills delivered_at only when unset);
-// read=false marks delivered only.
 export function updateMessageReceiptsSql(read) {
   if (!isPostgres) {
     const sets = read
@@ -23,8 +17,6 @@ export function updateMessageReceiptsSql(read) {
 }
 
 export async function adminCheck(userId, connection = pool) {
-  // Inside a transaction the caller's connection must be used; outside one
-  // the role flags come from the Redis-backed cache.
   if (connection === pool) return (await cachedUserRoles(userId)).admin;
   const [rows] = await connection.execute("SELECT 1 FROM user_roles WHERE user_id = ? AND role IN ('admin','super_admin') LIMIT 1", [userId]);
   return rows.length > 0;
@@ -35,6 +27,4 @@ export async function groupRole(userId, conversationId, connection = pool) {
   return rows[0]?.role || null;
 }
 
-// Groups are capped so fan-out work (notifications, member lists, realtime
-// recipient resolution) stays bounded per message.
 export const MAX_GROUP_MEMBERS = 500;

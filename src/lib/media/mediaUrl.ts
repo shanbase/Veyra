@@ -4,7 +4,7 @@ import { apiFetch } from '@/lib/api/nativeSession';
 import { parseAudioBody, buildAudioBody } from "@/lib/media/voiceMessage";
 
 const CHAT_BUCKETS = ["chat-images", "chat-videos", "chat-voice"];
-const DEFAULT_EXPIRES_IN_SECONDS = 60 * 60 * 6; // 6 hours
+const DEFAULT_EXPIRES_IN_SECONDS = 60 * 60 * 6;
 const signedUrlCache = new Map<string, { url: string; expiresAt: number }>();
 const signingRequests = new Map<string, Promise<string>>();
 
@@ -22,7 +22,6 @@ export interface MusicMeta {
 }
 
 function b64urlEncode(s: string): string {
-  // unicode-safe
   const bytes = new TextEncoder().encode(s);
   let bin = "";
   bytes.forEach((b) => (bin += String.fromCharCode(b)));
@@ -41,9 +40,6 @@ export function encodeFile(meta: FileMeta): string {
   return `file:${b64urlEncode(JSON.stringify(meta))}`;
 }
 
-// Stored media URLs are attacker-controlled (any user can write image_url).
-// Only web-safe schemes may reach href/src attributes — javascript:/data:/
-// file:/vbscript: would execute or exfiltrate in the app origin.
 export function isSafeMediaUrl(url: unknown): url is string {
   if (typeof url !== "string" || !url) return false;
   try {
@@ -87,9 +83,6 @@ export interface StickerMeta {
   server_id: string;
 }
 
-// Stickers are server expressions sent as attachments: the canonical object
-// URL rides in a `sticker:` ref so anyone with server access can re-validate
-// membership server-side, and the client signs it like other chat media.
 export function encodeSticker(meta: StickerMeta): string {
   return `sticker:${b64urlEncode(JSON.stringify(meta))}`;
 }
@@ -121,10 +114,6 @@ function parseStorageUrl(url: string): { bucket: string; path: string } | null {
   }
 }
 
-// Self-hosted bucket API object URLs look like
-// http://<host>:<port>/b/<bucket>/<key> (or https://<app>.go.altare.global/b/...).
-// Chat buckets are private there too — these URLs are canonical identifiers
-// that /api/storage/chat-read swaps for presigned GETs, same as Supabase.
 function parseBucketStorageUrl(url: string): { bucket: string; path: string } | null {
   try {
     const u = new URL(url);
@@ -150,8 +139,6 @@ export async function signChatUrl(
   if (inFlight) return inFlight;
 
   const request = (async () => {
-    // One retry: a transient chat-read failure must not strand the image on
-    // the raw storage URL, which 403s for private chat buckets.
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         const response = await apiFetch('/api/storage/chat-read', {
@@ -160,14 +147,10 @@ export async function signChatUrl(
         });
         const result = await response.json() as { url?: string; expiresIn?: number };
         if (response.ok && result.url) {
-          // Honor the server's real lifetime (presigned GETs live ~1h) —
-          // caching them for the 6h default would hand out dead links.
           storeSignedUrl(url, result.url, result.expiresIn ?? expiresIn);
           return result.url;
         }
-      } catch {
-        // fall through to retry / raw-URL fallback
-      }
+      } catch { void 0; }
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 800));
     }
     return url;
@@ -185,8 +168,6 @@ function storeSignedUrl(url: string, signedUrl: string, expiresIn: number) {
   signedUrlCache.set(url, { url: signedUrl, expiresAt: Date.now() + expiresIn * 1000 - 60_000 });
 }
 
-// Pull every raw storage URL out of a serialized message media payload so a
-// whole page of messages can be signed with a single API request.
 export function collectMediaUrls(serialized: string | null | undefined): string[] {
   if (!serialized) return [];
   let arr: string[];
@@ -226,13 +207,6 @@ export interface SavableMedia {
   kind: "image" | "video";
 }
 
-/**
- * First image/video attachment in a serialized message media payload —
- * the target for the message menu's Save item. Plain refs are images
- * (GIFs included), `video:` refs are videos, stickers count as images.
- * Audio, music, generic files, and expired placeholders are not savable
- * here and yield null when they are the only attachments.
- */
 export function firstSavableMedia(serialized: string | null | undefined): SavableMedia | null {
   if (!serialized) return null;
   let arr: string[];
@@ -262,8 +236,6 @@ export function firstSavableMedia(serialized: string | null | undefined): Savabl
   return null;
 }
 
-// Signs many chat media URLs in one request. Afterwards signChatUrl /
-// signMessageMedia resolve instantly from the cache for these URLs.
 export async function prefetchChatUrls(urls: string[]) {
   const pending = [...new Set(urls)]
     .map((url) => ({ url, parsed: parseStorageUrl(url) || parseBucketStorageUrl(url) }))
@@ -287,9 +259,7 @@ export async function prefetchChatUrls(urls: string[]) {
         const signed = result.urls[`${parsed.bucket}/${parsed.path}`];
         if (signed) storeSignedUrl(url, signed, result.expiresIn ?? DEFAULT_EXPIRES_IN_SECONDS);
       }
-    } catch {
-      // Individual signChatUrl calls still work as a fallback.
-    }
+    } catch { void 0; }
   }
 }
 
@@ -341,4 +311,3 @@ export async function signMessageMedia(
 
   return JSON.stringify(signed);
 }
-

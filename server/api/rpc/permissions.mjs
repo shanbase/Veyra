@@ -1,8 +1,5 @@
 import { pool } from '../../core/db.mjs';
 
-// Discord-compatible permission bitfield. Values mirror Discord's flags so the
-// model stays familiar; only the bits Veyra enforces today are named — unused
-// bits are reserved for voice/stage features later.
 export const PERMISSIONS = {
   CREATE_INSTANT_INVITE: 1n << 0n,
   KICK_MEMBERS: 1n << 1n,
@@ -31,7 +28,6 @@ export const PERMISSIONS = {
   MODERATE_MEMBERS: 1n << 40n,
 };
 
-// Permissions every @everyone role starts with — the "can just chat" baseline.
 export const DEFAULT_EVERYONE_PERMISSIONS =
   PERMISSIONS.VIEW_CHANNEL |
   PERMISSIONS.SEND_MESSAGES |
@@ -46,7 +42,6 @@ export const DEFAULT_EVERYONE_PERMISSIONS =
 
 export const OWNER_PERMISSIONS = Object.values(PERMISSIONS).reduce((acc, bit) => acc | bit, 0n);
 
-// The server owner implicitly holds every permission, like Discord.
 export async function isServerOwner(userId, serverId, connection = pool) {
   const [rows] = await connection.execute(
     'SELECT 1 FROM servers WHERE id = ? AND owner_id = ? LIMIT 1',
@@ -63,8 +58,6 @@ export async function serverRole(userId, serverId, connection = pool) {
   return rows.length ? 'member' : null;
 }
 
-// Aggregate one layer of overwrites (category or channel) for a user:
-// @everyone -> role -> member buckets within the layer.
 function aggregateOverwrites(rows, userId, everyoneRoleId, myRoleIds) {
   let roleAllow = 0n, roleDeny = 0n, memberAllow = 0n, memberDeny = 0n;
   let everyoneAllow = 0n, everyoneDeny = 0n;
@@ -88,10 +81,6 @@ function applyOverwriteLayer(bits, agg) {
   return bits;
 }
 
-// Effective permission bits for a user on a channel: @everyone role perms OR'd
-// with every assigned role's perms, then category overwrites, then channel
-// overwrites (Discord order: @everyone -> roles -> member, per layer).
-// Returns a BigInt; callers test with `hasPerm(bits, PERMISSIONS.X)`.
 export async function computeChannelPermissions(userId, channelId, connection = pool) {
   const [convRows] = await connection.execute(
     'SELECT server_id, category_id FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
@@ -119,7 +108,6 @@ export async function computeChannelPermissions(userId, channelId, connection = 
   let bits = 0n;
   for (const row of roleRows) bits |= BigInt(row.permissions || 0);
 
-  // Administrator bypasses every check, including channel overwrites.
   if (hasPerm(bits, PERMISSIONS.ADMINISTRATOR)) return OWNER_PERMISSIONS;
 
   const [overwrites] = await connection.execute(
@@ -140,7 +128,6 @@ export async function computeChannelPermissions(userId, channelId, connection = 
     ]);
     const myRoleIds = new Set(myRoles.map((r) => r.role_id));
     const everyoneRoleId = everyoneRows[0]?.id || null;
-    // Category layer first (Discord: category overwrites, then channel).
     if (categoryId) {
       const [catOverwrites] = await connection.execute(
         'SELECT allow, deny, role_id, member_id FROM server_category_overwrites WHERE category_id = ?',
@@ -157,11 +144,6 @@ export async function computeChannelPermissions(userId, channelId, connection = 
   return bits;
 }
 
-// Batched channel permissions for one user across a whole server: base bits
-// once, then one overwrites query + one role-id lookup for the lot. Returns
-// Map<channelId, bigint>. Replaces N× computeChannelPermissions calls —
-// listServerChannels used to issue ~5 queries per channel (owner, membership,
-// roles, overwrites, and one query per overwrite role).
 export async function computeServerChannelPermissions(userId, serverId, channelIds, connection = pool) {
   const result = new Map();
   if (!channelIds.length) return result;
@@ -191,7 +173,6 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
     return result;
   }
 
-  // @everyone role id (for overwrite classification) + caller's role ids.
   const [everyoneRows] = await connection.execute(
     'SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = TRUE LIMIT 1',
     [serverId],
@@ -210,7 +191,6 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
     channelIds,
   );
 
-  // Category layer: one query for every category represented in this batch.
   const [catRows] = await connection.execute(
     `SELECT id, category_id FROM conversations WHERE id IN (${channelIds.map(() => '?').join(',')})`,
     channelIds,
@@ -247,7 +227,6 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
   }
   for (const id of channelIds) {
     let bits = baseBits;
-    // Category layer first, then channel layer (Discord order).
     const catId = categoryByChannel.get(id);
     if (catId && catByCategory.has(catId)) {
       bits = applyOverwriteLayer(bits, aggregateOverwrites(catByCategory.get(catId), userId, everyoneRoleId, myRoleIds));
@@ -261,8 +240,6 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
   return result;
 }
 
-// Server-level permission check (no channel context): owner OR union of
-// @everyone + assigned role bits.
 export async function computeServerPermissions(userId, serverId, connection = pool) {
   if (await isServerOwner(userId, serverId, connection)) return OWNER_PERMISSIONS;
   const [memberRows] = await connection.execute(
@@ -279,7 +256,6 @@ export async function computeServerPermissions(userId, serverId, connection = po
   );
   let bits = 0n;
   for (const row of roleRows) bits |= BigInt(row.permissions || 0);
-  // Administrator bypasses every server-level check.
   if (hasPerm(bits, PERMISSIONS.ADMINISTRATOR)) return OWNER_PERMISSIONS;
   return bits;
 }

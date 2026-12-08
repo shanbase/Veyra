@@ -27,10 +27,6 @@ function makeMessage(id: string, created_at: string): Message {
   return { ...makeRow(id, created_at), reactions: [] } as Message;
 }
 
-// Chainable thenable query stub. Each from(table) call shifts the next queued
-// result for that table; a queued entry may be a promise to keep the request
-// in flight. Every builder method returns the same thenable so the code can
-// chain select/order/limit/eq/lt/in before awaiting it.
 function makeSupabase(queues: { messages?: unknown[]; profiles?: unknown[] } = {}) {
   const messageQueue = [...(queues.messages ?? [])];
   const profileQueue = [...(queues.profiles ?? [])];
@@ -62,8 +58,6 @@ interface FetchHarness {
     setLoadingMore: number;
     fetchReactions: number;
   };
-  // Mirrors the component: switching conversations bumps the epoch and moves
-  // the active-conversation marker before the new fetch starts.
   switchTo: (conversationId: string) => void;
   showBMessages: () => void;
 }
@@ -144,16 +138,12 @@ describe("fetchConversationMessages — conversation lifecycle", () => {
     const h = makeHarness(supabase);
 
     const fetchPromise = fetchConversationMessages(false, h.deps);
-    // Let the request reach the awaited query, then switch conversations and
-    // let B's own fetch populate the visible messages.
     await Promise.resolve();
     h.switchTo("conv-b");
     h.showBMessages();
     resolveQuery({ data: [makeRow("a1", "2026-01-01T00:00:01Z"), makeRow("a2", "2026-01-01T00:00:02Z")], error: null });
     await fetchPromise;
 
-    // A's late response must not merge into, overwrite, or touch B's
-    // messages or pagination state.
     expect(h.messages().map((m) => m.id)).toEqual(["b1"]);
     expect(h.calls.setMessages).toBe(0);
     expect(h.calls.setHasMore).toHaveLength(0);
@@ -172,7 +162,6 @@ describe("fetchConversationMessages — conversation lifecycle", () => {
     });
 
     const fetchPromise = fetchConversationMessages(false, h.deps);
-    // Wait until enrichment is in flight (the reactions fetch has been issued).
     await vi.waitFor(() => expect(h.deps.fetchReactions).toHaveBeenCalledTimes(1));
     h.switchTo("conv-b");
     h.showBMessages();
@@ -195,7 +184,6 @@ describe("fetchConversationMessages — conversation lifecycle", () => {
       }],
     });
     const h = makeHarness(supabase);
-    // A cached/realtime message that must survive the merge.
     h.deps.setMessages([makeMessage("cached", "2025-12-31T23:59:59Z")]);
     h.calls.setMessages = 0;
 

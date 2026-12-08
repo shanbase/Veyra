@@ -3,9 +3,6 @@ import { pool, readPool } from '../../core/db.mjs';
 import { boolParam, groupRole, MAX_GROUP_MEMBERS } from './shared.mjs';
 import { getUnreadCounts } from '../../services/redis.mjs';
 
-// Unread counts come from the Redis map (bumped on message insert, recomputed
-// from a single GROUP BY on TTL expiry) instead of a correlated COUNT(*) per
-// conversation — the sidebar refreshes this on every message burst.
 async function attachUnreadCounts(userId, rows, idField = 'conversation_id') {
   const unread = await getUnreadCounts(userId);
   for (const row of rows) row.unread_count = Number(unread[String(row[idField])] || 0);
@@ -54,9 +51,6 @@ export async function userGroupList(userId) {
   return attachUnreadCounts(userId, mapped);
 }
 
-// One round trip for the sidebar: the DM and group lists always refresh
-// together on every realtime burst, so fetching them separately doubled the
-// request count on the hottest path in the app.
 export async function userConversationLists(userId) {
   const [dms, groups] = await Promise.all([userDmList(userId), userGroupList(userId)]);
   return { dms, groups };
@@ -154,7 +148,6 @@ export async function transferOwnership(userId, conv, targetId) {
 export async function leaveGroup(userId, conv) {
   const role = await groupRole(userId, conv);
   if (role === 'owner') {
-    // A sole-member group would be orphaned forever — let the owner delete it.
     const [members] = await pool.execute('SELECT COUNT(*) AS total FROM conversation_members WHERE conversation_id = ?', [conv]);
     if (Number(members[0]?.total || 0) > 1) throw new Error('Transfer ownership before leaving the group.');
     await pool.execute('DELETE FROM conversations WHERE id = ?', [conv]);

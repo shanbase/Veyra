@@ -54,7 +54,7 @@ interface ChannelsSectionProps {
 }
 
 interface LayoutGroup {
-  categoryId: string | null; // null = uncategorized bucket
+  categoryId: string | null;
   channelIds: string[];
 }
 
@@ -83,7 +83,6 @@ function channelById(channels: ServerChannel[], id: string): ServerChannel | und
   return channels.find((c) => c.id === id);
 }
 
-/** Sortable channel row with a drag handle. */
 function SortableChannelRow({
   channel,
   canManage,
@@ -131,10 +130,6 @@ function SortableChannelRow({
   );
 }
 
-/** Droppable wrapper for a category (or the uncategorized bucket). Highlights
- *  while a channel is dragged over it. Accepts: channel ids + category ids
- *  (dropping a category channel onto it reassigns; dropping onto a channel
- *  row is handled by sortable reorder). */
 function DroppableGroup({
   groupKey,
   isActive,
@@ -177,7 +172,6 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
 
   const canManageRoles = !!detail && (detail.is_owner || hasPerm(permBits(detail.my_permissions), PERMISSIONS.MANAGE_ROLES));
 
-  // Local layout wins while dragging; otherwise derive from server props.
   const derived = useMemo(() => buildLayout(categories, channels), [categories, channels]);
   const groups = layout ?? derived;
   const categoryById = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories]);
@@ -224,7 +218,6 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
     const srcIdx = findGroup(activeId);
     if (srcIdx < 0) return;
 
-    // Case 1: dropped on a category header / uncategorized bucket → move there.
     const dropGroupIdx = current.findIndex(
       (g) => (g.categoryId ?? UNCATEGORIZED_KEY) === overId,
     );
@@ -236,7 +229,6 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
       return;
     }
 
-    // Case 2: dropped on another channel → reorder within/across groups.
     const dstIdx = findGroup(overId);
     if (dstIdx < 0) return;
     if (srcIdx === dstIdx) {
@@ -476,7 +468,6 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
         </div>
       )}
 
-      {/* Rename category */}
       <Dialog open={!!renamingCategory} onOpenChange={(open) => !open && setRenamingCategory(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -532,7 +523,6 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
         </DialogContent>
       </Dialog>
 
-      {/* Delete category confirm */}
       <AlertDialog open={!!deletingCategory} onOpenChange={(open) => !open && setDeletingCategory(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

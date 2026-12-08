@@ -11,21 +11,13 @@ export interface MentionCandidate {
 }
 
 interface MentionAutocompleteProps {
-  /** Current query, e.g. user typed `@al` => query is "al" (lowercased). */
   query: string;
-  /** Scope determines candidate source. */
   scope: "dm" | "global" | "announcements";
-  /** For dm scope: members of the conversation (excluding viewer). */
   dmMembers?: MentionCandidate[];
-  /** Show the @everyone option (admins only). */
   allowEveryone: boolean;
-  /** Anchor element for positioning the floating panel. */
   anchorEl: HTMLElement | null;
-  /** Called when the user picks an option (username or "everyone"). */
   onSelect: (value: string) => void;
-  /** Called when the user dismisses (Escape). */
   onDismiss: () => void;
-  /** Externally driven keyboard nav (arrow keys + enter from the textarea). */
   registerKeyHandler?: (handler: (e: KeyboardEvent) => boolean) => void;
 }
 
@@ -45,7 +37,6 @@ export function MentionAutocomplete({
   const [activeIdx, setActiveIdx] = useState(0);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  // Build the candidate list
   useEffect(() => {
     let cancelled = false;
     const q = query.trim().toLowerCase();
@@ -60,7 +51,6 @@ export function MentionAutocomplete({
       setActiveIdx(0);
       return;
     }
-    // global / announcements: live profile search
     const run = async () => {
       let query = supabase
         .from("profiles")
@@ -87,7 +77,6 @@ export function MentionAutocomplete({
     return !q || "everyone".startsWith(q);
   }, [allowEveryone, query]);
 
-  // Total items including the optional @everyone row at the top
   const items = useMemo(() => {
     const arr: Array<
       { kind: "everyone" } | { kind: "user"; user: MentionCandidate }
@@ -101,7 +90,6 @@ export function MentionAutocomplete({
     setActiveIdx((idx) => Math.min(idx, Math.max(0, items.length - 1)));
   }, [items.length]);
 
-  // Keyboard nav
   useEffect(() => {
     if (!registerKeyHandler) return;
     const handler = (e: KeyboardEvent): boolean => {
@@ -134,7 +122,6 @@ export function MentionAutocomplete({
     return () => registerKeyHandler(() => false);
   }, [items, activeIdx, onSelect, onDismiss, registerKeyHandler]);
 
-  // Compute position above the anchor (textarea)
   const [pos, setPos] = useState<{ left: number; bottom: number } | null>(null);
   useEffect(() => {
     if (!anchorEl) return;

@@ -1,8 +1,5 @@
 import { pool } from '../core/db.mjs';
 
-// Bump the parent message's reply counter when a message lands in a thread
-// conversation. The subquery resolves the thread's parent in one statement —
-// non-thread conversations match nothing and the UPDATE is a no-op.
 export async function bumpThreadReplyCount(conversationId) {
   if (!conversationId) return;
   await pool.execute(

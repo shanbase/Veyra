@@ -27,12 +27,7 @@ export async function queryDataUncached(userId, payload) {
   const whereArgs = [...filterArgs, ...access.args];
 
   if (operation === 'select') {
-    // User-facing reads may hit the read replica (poolRead === pool unless
-    // POSTGRES_READ_URL is configured). Writes and consistency-sensitive
-    // queries below always use the primary.
     const countRequested = payload.count === 'exact';
-    // COUNT and the row SELECT are independent — run them concurrently so a
-    // counted query costs one round trip of latency, not two.
     const countPromise = countRequested
       ? readPool().execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs)
           .then(([rows]) => Number(rows[0]?.total || 0))
@@ -61,13 +56,7 @@ export async function queryDataUncached(userId, payload) {
       if (!await canInsert(table, row, userId, access)) throw new Error('Not allowed to insert this row.');
       const normalizedRow = normalizeRowTemporalValues(row, columns);
       if (table === 'profiles') sanitizeProfileFields(normalizedRow);
-      // Sticker refs must point at real stickers of a server the sender
-      // belongs to — checked before any write, including the EZMSG queue.
       if (MESSAGE_TABLES.has(table)) await validateStickerRefs(userId, normalizedRow.image_url);
-      // EZMSG write-behind (REDIS_EZMSG=true): message inserts are queued in
-      // Redis and persisted by the drain worker; the API still returns the
-      // row shape immediately. Falls through to a direct insert when Redis
-      // is unavailable so messaging never depends on the queue.
       if (operation === 'insert' && EZMSG_ENABLED && MESSAGE_TABLES.has(table)) {
         const queued = await ezmsgEnqueue(table, normalizedRow, row, userId, columns, requested);
         if (queued) {
@@ -83,15 +72,10 @@ export async function queryDataUncached(userId, payload) {
       const updateKeys = operation === 'upsert' ? keys.filter((key) => key !== 'id' && key !== 'user_id') : [];
       const insertSql = `INSERT INTO \`${table}\` (${keys.map((key) => `\`${key}\``).join(', ')}) VALUES (${keys.map(() => '?').join(', ')})${operation === 'upsert' && updateKeys.length ? ` ON DUPLICATE KEY UPDATE ${updateKeys.map((key) => `\`${key}\` = VALUES(\`${key}\`)`).join(', ')}` : ''}`;
       const insertArgs = keys.map((key) => storedRow[key]);
-      // An FCM token identifies a device, not an account: when a different
-      // user registers a token this device already used, retire the old
-      // account's row so one device never receives two accounts' pushes.
       if (table === 'native_push_tokens' && typeof row.token === 'string' && row.token) {
         await pool.execute('UPDATE native_push_tokens SET enabled = FALSE WHERE token = ? AND user_id <> ?', [row.token, userId]);
       }
       if (table === 'poll_votes') {
-        // Single-choice votes delete-then-insert; both must be atomic or two
-        // concurrent votes on different options can both land.
         const connection = await pool.getConnection();
         try {
           await connection.beginTransaction();
@@ -114,7 +98,6 @@ export async function queryDataUncached(userId, payload) {
       ? await fetchUpsertedFriendRequests(inputRows, requested)
       : [...await fetchByIds(table, inserted, requested, columns), ...queuedResponses];
     if (['messages', 'global_messages', 'announcement_messages'].includes(table)) {
-      // Queued rows are notified by the drain worker once actually persisted.
       for (const row of persistedRows) {
         void notifyNewMessage(table, row).catch((error) => console.error('Notification delivery failed:', error));
         if (table === 'messages') {
@@ -139,9 +122,6 @@ export async function queryDataUncached(userId, payload) {
     const protectedByTable = {
       profiles: ['id', 'created_at'], user_roles: ['user_id'], conversations: ['created_by', 'is_group', 'created_at'],
       conversation_members: ['conversation_id', 'user_id', 'role', 'joined_at'], friend_requests: ['sender_id', 'receiver_id', 'source'],
-      // Receipt timestamps and thread linkage are server-managed: a sender
-      // must not be able to forge read/delivered state or rewrite replies.
-      // Content/edited_at/pin fields stay writable — the composer uses them.
       messages: ['conversation_id', 'sender_id', 'read_at', 'delivered_at', 'reply_to_id', 'created_at', 'is_forwarded', 'thread_conversation_id', 'thread_reply_count'],
       global_messages: ['sender_id', 'reply_to_id', 'created_at'],
       announcement_messages: ['sender_id', 'reply_to_id', 'created_at'],
@@ -156,15 +136,11 @@ export async function queryDataUncached(userId, payload) {
     if (keys.some((key) => protectedColumns.has(key))) throw new Error('This field cannot be changed.');
     if (MESSAGE_TABLES.has(table) && !messagePayloadAllowed(patch)) throw new Error('Message content is too large.');
     if (MESSAGE_TABLES.has(table)) await validateStickerRefs(userId, patch.image_url);
-    // UPDATE has no LIMIT in the policy-scoped WHERE; cap the blast radius so
-    // one request cannot rewrite every row the policy happens to allow.
     const [matched] = await pool.execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs);
     if (Number(matched[0]?.total || 0) > MAX_WRITE_ROWS) throw new Error('Too many rows match this update.');
     const friendRows = table === 'friend_requests' && patch.status === 'accepted'
       ? (await pool.execute(`SELECT sender_id, receiver_id FROM \`${table}\` t WHERE ${whereSql}`, whereArgs))[0]
       : [];
-    // user_roles updates need the affected user_ids up front so the cached
-    // role flags can be invalidated (the UPDATE itself returns no rows).
     const roleUserIds = table === 'user_roles'
       ? (await pool.execute(`SELECT user_id FROM \`${table}\` t WHERE ${whereSql}`, whereArgs))[0].map((row) => row.user_id)
       : [];
@@ -175,9 +151,6 @@ export async function queryDataUncached(userId, payload) {
   }
 
   if (operation === 'delete') {
-    // Tables without a surrogate `id` column (composite PKs like
-    // notification_preferences / notification_digest_state) delete directly
-    // by the policy-scoped WHERE instead of an id IN (...) list.
     if (!columns.has('id')) {
       const [matched] = await pool.execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs);
       if (Number(matched[0]?.total || 0) > MAX_WRITE_ROWS) throw new Error('Too many rows match this delete.');
@@ -193,8 +166,6 @@ export async function queryDataUncached(userId, payload) {
     const ids = rows.map((row) => row.id);
     const before = payload.returning ? await fetchByIds(table, ids, requested, columns) : null;
     await pool.execute(`DELETE FROM \`${table}\` WHERE id IN (${ids.map(() => '?').join(',')})`, ids);
-    // message_reactions.message_id is polymorphic with no FK — clean up
-    // reactions for deleted messages explicitly.
     if (['messages', 'global_messages', 'announcement_messages'].includes(table)) {
       await pool.execute(`DELETE FROM message_reactions WHERE message_id IN (${ids.map(() => '?').join(',')})`, ids);
     }

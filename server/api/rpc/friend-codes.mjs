@@ -3,15 +3,8 @@ import { pool } from '../../core/db.mjs';
 import { boolParam } from './shared.mjs';
 import { ensureDirectMessage } from './dm.mjs';
 
-// --- QR friend codes ---------------------------------------------------------
-// A friend code is a bearer credential embedded in the user's profile QR code.
-// It is stored plaintext (like a password equivalent) so the owner can re-render
-// the QR at any time; rotation and revocation are the mitigation, and redeem is
-// rate-limited by the /api/rpc route's shared throttles. Auto-accept is opt-in
-// per code and off by default.
 const FRIEND_CODE_LENGTH = 10;
 const FRIEND_CODE_ROTATE_COOLDOWN_MS = 60_000;
-// Unambiguous alphabet: no 0/O, 1/I/L.
 const FRIEND_CODE_ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 const FRIEND_CODE_COLUMNS = 'id, code, auto_accept, created_at, rotated_at, revoked_at';
 
@@ -30,7 +23,6 @@ export async function getOrCreateFriendCode(userId) {
   try {
     await pool.execute('INSERT INTO profile_friend_codes (id, user_id, code) VALUES (?, ?, ?)', [randomUUID(), userId, generateFriendCode()]);
   } catch (error) {
-    // Concurrent first-load race: the other request won the unique user_id.
     if (error?.code !== 'ER_DUP_ENTRY') throw error;
   }
   const [created] = await pool.execute(`SELECT ${FRIEND_CODE_COLUMNS} FROM profile_friend_codes WHERE user_id = ? LIMIT 1`, [userId]);
@@ -39,8 +31,6 @@ export async function getOrCreateFriendCode(userId) {
 }
 
 export async function rotateFriendCode(userId) {
-  // DATETIME(3) columns store 'YYYY-MM-DD HH:MM:SS.mmm' — match that format so
-  // the comparison works identically on MariaDB and PostgreSQL.
   const cutoff = new Date(Date.now() - FRIEND_CODE_ROTATE_COOLDOWN_MS).toISOString().slice(0, 23).replace('T', ' ');
   const [rows] = await pool.execute(
     `SELECT id, COALESCE(rotated_at, created_at) > ? AS rotated_recently FROM profile_friend_codes WHERE user_id = ? LIMIT 1`,
@@ -80,9 +70,6 @@ export async function revokeFriendCode(userId) {
   return { revoked: result.affectedRows > 0 };
 }
 
-// Redeems a scanned/shared friend code. Auto-accept codes create an accepted
-// friendship directly (and the DM, matching the normal accept path); all other
-// codes create a normal pending request tagged source='qr'.
 export async function redeemFriendCode(userId, rawCode) {
   const code = String(rawCode || '').trim().toUpperCase();
   if (!new RegExp(`^[A-Z2-9]{${FRIEND_CODE_LENGTH}}$`).test(code)) throw new Error('Invalid friend code.');
@@ -134,7 +121,6 @@ export async function redeemFriendCode(userId, rawCode) {
   }
 
   if (status === 'accepted') {
-    // Mirror the data-API accept path, which creates the DM on acceptance.
     await ensureDirectMessage(userId, owner.user_id).catch((error) => console.error('Friend-code DM creation failed:', error));
   }
   return { friend_request_id: requestId, status, sender_id: userId, receiver_id: owner.user_id, other_user_id: owner.user_id, already: false };

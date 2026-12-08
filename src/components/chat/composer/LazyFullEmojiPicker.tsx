@@ -20,7 +20,6 @@ export function LazyExpressionPicker({
   );
 }
 
-// Back-compat for the existing reaction popovers.
 export function LazyFullEmojiPicker({ onSelect }: { onSelect: (emoji: string) => void }) {
   return <LazyExpressionPicker mode="reaction" onSelectEmoji={onSelect} />;
 }

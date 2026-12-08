@@ -23,8 +23,6 @@ export function FullEmojiPicker({ onSelect }: FullEmojiPickerProps) {
     <div
       style={{ touchAction: "pan-y", WebkitOverflowScrolling: "touch" }}
       onPointerDownCapture={(e) => {
-        // Prevent Radix Popover from treating touch-scroll as an outside interaction
-        // that closes the picker or blocks scrolling on mobile.
         e.stopPropagation();
       }}
       onTouchStartCapture={(e) => e.stopPropagation()}

@@ -1,15 +1,3 @@
-// One-off migration: encrypt existing plaintext message content in MariaDB.
-//
-// Usage:
-//   npm run db:encrypt:messages          # encrypt all plaintext rows
-//   node server/scripts/encrypt-messages.mjs --dry-run   # count rows only, no writes
-//
-// Requires MESSAGE_ENCRYPTION_KEY (and optionally MESSAGE_ENCRYPTION_KEY_-
-// PREVIOUS for verification only) in .env.local / the environment. The script
-// is idempotent: values already carrying the "veyra:v1:" prefix are skipped,
-// so it is safe to re-run. Each row is updated with an optimistic
-// `AND field = <old value>` guard so a message edited while the migration runs
-// is left untouched and picked up on the next run.
 import { pool } from '../core/db.mjs';
 import {
   ENCRYPTED_VALUE_PREFIX,

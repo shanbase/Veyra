@@ -30,12 +30,10 @@ export default function ChatLayout() {
     if (!loading && !user) navigate("/auth");
   }, [user, loading, navigate]);
 
-  // Register for native push (FCM on Android) once signed in.
   useEffect(() => {
     if (user?.id) void registerNativePush(user.id);
   }, [user?.id]);
 
-  // Lock body scroll while inside the chat shell so only the message list scrolls.
   useEffect(() => {
     document.body.classList.add("chat-locked");
     return () => document.body.classList.remove("chat-locked");
@@ -58,7 +56,6 @@ export default function ChatLayout() {
     ? "dm"
     : "list";
 
-  // Persist last selected DM so ChatView stays mounted when toggling between channels
   const [activeConversationId, setActiveConversationId] = useState<string | null>(
     conversationId,
   );
@@ -68,19 +65,10 @@ export default function ChatLayout() {
     }
   }, [conversationId, activeConversationId]);
 
-  // Server landing: entering a server (rail click, invite, settings back,
-  // deep link — anything landing on /s/:serverId with no ?ch=) goes straight
-  // to the channel you left off in, Discord-style. Fallback chain lives in
-  // pickServerLandingChannel (remembered → #general → first visible).
-  // entryResolvedFor marks this mount's entry as done so clearing ?ch=
-  // mid-session (mobile back button, channel delete) stays on the list
-  // instead of bouncing straight back into a channel; leaving and
-  // re-entering the server remounts/resets it via the serverId change.
   const { bundle: serverBundle } = useServerBundle(serverId);
   const entryResolvedForRef = useRef<string | null>(null);
   const invalidRedirectForRef = useRef<string | null>(null);
 
-  // Remember the open channel per server (per user) on every switch.
   useEffect(() => {
     if (serverId && channelId && user?.id) {
       setLastChannelId(user.id, serverId, channelId);
@@ -92,10 +80,6 @@ export default function ChatLayout() {
 
     if (channelId) {
       entryResolvedForRef.current = serverId;
-      // Stale/deleted/hidden channel in the URL (or a remembered id whose
-      // channel vanished): once the bundle is known, fall back instead of
-      // rendering a dead pane. Guarded per channel id so a bundle refresh
-      // cannot loop this.
       if (serverBundle && invalidRedirectForRef.current !== `${serverId}:${channelId}`) {
         const visible = visibleServerChannels(serverBundle.channels);
         if (visible.length > 0 && !visible.some((c) => c.id === channelId)) {
@@ -113,7 +97,7 @@ export default function ChatLayout() {
     }
 
     if (entryResolvedForRef.current === serverId) return;
-    if (!serverBundle) return; // wait for channels; sidebar/members load meanwhile
+    if (!serverBundle) return;
     entryResolvedForRef.current = serverId;
     const target = pickServerLandingChannel(
       serverBundle.channels,
@@ -230,14 +214,10 @@ export default function ChatLayout() {
 
   return (
     <>
-      {/* First-login username gate — lives here so every chat route
-          (/chat, /global-chat, /announcements) is covered, not just "/". */}
       <UsernameSetupGate />
       {isMobile ? (
         <div className="h-[100dvh] flex flex-col">
           {active === "list" ? (
-            // Channel/DM list: slim server rail + the list pane (servers show
-            // ServerSidebar, everything else shows FriendsList)
             <div className="flex-1 min-h-0 flex">
               <div className="w-[72px] flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border pt-[env(safe-area-inset-top)]">
                 <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
@@ -253,7 +233,6 @@ export default function ChatLayout() {
           ) : (
             <div className="flex-1 min-h-0 relative">
               {channelPanes}
-              {/* Discord-style channel drawer for server channels on mobile */}
               {serverId && channelId && mobileNavOpen && (
                 <>
                   <div
@@ -294,8 +273,6 @@ export default function ChatLayout() {
               )}
               {channelPanes}
             </div>
-            {/* Members always load for a server, even before a channel is
-                picked/open (entry redirect still resolving, empty server). */}
             {serverId && (
               <div className="float-panel overflow-hidden flex-shrink-0">
                 <ServerMembersPanel serverId={serverId} />

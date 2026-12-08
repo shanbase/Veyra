@@ -3,13 +3,6 @@ import { signMessageMedia, collectMediaUrls, prefetchChatUrls } from "@/lib/medi
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
 import type { Message, Reaction } from "./types";
 
-// Warm the message cache for a conversation the user is about to open
-// (hover/touch on a sidebar row). Runs the same fetch+enrich pipeline as
-// fetchConversationMessages and writes the result into chatCache, so the
-// chat view hydrates instantly on click instead of waiting on the network.
-// Best-effort: any failure is swallowed — the real fetch on open is the
-// source of truth.
-
 const PREFETCH_PAGE = 30;
 const PREFETCH_TTL_MS = 60_000;
 const prefetchedAt = new Map<string, number>();
@@ -28,7 +21,6 @@ export function prefetchConversationMessages(
   if (!conversationId || inFlight.has(conversationId)) return;
   const last = prefetchedAt.get(conversationId) || 0;
   if (Date.now() - last < PREFETCH_TTL_MS) return;
-  // Don't bother if a fresh cache already exists — opening hydrates from it.
   const cached = getCachedMessages<Message>(conversationId);
   if (cached && cached.length > 0) {
     prefetchedAt.set(conversationId, Date.now());
@@ -96,15 +88,11 @@ export function prefetchConversationMessages(
         };
       }));
 
-      enriched.reverse(); // ascending, matching the live fetch
-      // Re-check: the user may have opened this conversation while we fetched —
-      // their fresher state wins and will write the cache itself.
+      enriched.reverse();
       if (!getCachedMessages<Message>(conversationId)?.length) {
         setCachedMessages(conversationId, enriched);
       }
-    } catch {
-      // Prefetch is opportunistic — ignore all failures.
-    } finally {
+    } catch { void 0; } finally {
       inFlight.delete(conversationId);
     }
   })();

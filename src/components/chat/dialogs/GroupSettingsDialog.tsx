@@ -166,7 +166,6 @@ export function GroupSettingsDialog({
     return () => {
       supabase.removeChannel(ch);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, conversationId, initialName]);
 
   const loadFriends = async () => {
@@ -204,7 +203,6 @@ export function GroupSettingsDialog({
       setAddSearch("");
       loadFriends();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showAdd, members.length]);
 
   const handleSaveName = async () => {

@@ -1,7 +1,3 @@
-// Pure positioning for cursor-anchored menus (message action menu).
-// Coordinates are viewport/client coords; bounds is the visible area the
-// menu must stay inside (chat scroll viewport, or the window).
-
 export interface MenuBounds {
   left: number;
   top: number;
@@ -16,12 +12,6 @@ export interface MenuPosition {
 
 const MARGIN = 8;
 
-/**
- * Places a menu of the given size at the cursor: below-right by default,
- * flips to the other side of the cursor when it would overflow the
- * bounds, then hard-clamps inside the bounds as a last resort (e.g. a
- * menu taller than the bounds pins to the bounds' top edge).
- */
 export function computeMenuPosition(
   cursorX: number,
   cursorY: number,

@@ -62,7 +62,6 @@ function RailButton({
           )}
           aria-label={label}
         >
-          {/* Discord-style selection pill on the rail's left edge */}
           <span
             className={cn(
               "absolute -left-2 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-foreground transition-all duration-200",
@@ -97,10 +96,8 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
 
   useEffect(() => {
     refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Refresh when server membership/meta changes arrive over realtime.
   useEffect(() => {
     const ch = supabase
       .channel("server-rail")
@@ -108,7 +105,6 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
       .on("postgres_changes", { event: "*", schema: "public", table: "servers" }, () => refresh())
       .subscribe();
     return () => { supabase.removeChannel(ch); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const goHome = () => {
@@ -134,7 +130,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
       <div className="w-7 h-px bg-sidebar-border my-1" />
 
       {servers.map((server) => {
-        const unread = 0; // per-server aggregate lands with channel badges in phase 2
+        const unread = 0;
         return (
           <RailButton
             key={server.id}
@@ -159,9 +155,6 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
         open={showCreate}
         onOpenChange={setShowCreate}
         onCreated={(serverId, channelId, server) => {
-          // Paint the new server instantly from the create response, then
-          // reconcile with the background refetch. One navigation straight
-          // to the default channel.
           if (server) {
             primeMyServers(server);
             setServers((prev) => (prev.some((s) => s.id === server.id) ? prev : [...prev, server]));

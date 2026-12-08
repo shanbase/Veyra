@@ -33,8 +33,6 @@ function makeMessage(id: string, over: Partial<Message> = {}): Message {
   } as Message;
 }
 
-// Chainable supabase.from() stub. Queue entries may be plain values or
-// promises; single()/maybeSingle() resolve the next queued result.
 function makeSupabase(queues: { profiles?: unknown[]; messages?: unknown[] } = {}) {
   const profileQueue = [...(queues.profiles ?? [])];
   const messageQueue = [...(queues.messages ?? [])];
@@ -68,9 +66,6 @@ interface Harness {
   };
   setCurrent: (v: boolean) => void;
   isCurrent: () => boolean;
-  // Applies queued functional updaters the way React would when it gets to
-  // them — possibly after the conversation changed. Only populated when the
-  // harness is created with { deferSetMessages: true }.
   applyPending: () => void;
   pendingCount: () => number;
 }
@@ -110,8 +105,6 @@ function makeHarness(
     setMessages,
     reconcileLiveMessage: (incoming) => {
       calls.reconcile.push(incoming);
-      // Mirror the real reconcile: insert if absent so later enrichment
-      // updates have a target, like the component's setMessages does.
       if (!state.messages.some((m) => m.id === incoming.id)) {
         state.messages = [...state.messages, incoming];
         messagesRef.current = state.messages;
@@ -251,11 +244,9 @@ describe("deferred refresh timers — conversation guard", () => {
     try {
       const h = makeHarness({}, [makeMessage("m1")]);
 
-      // Schedule the receipt-refresh debounce while conv-a is active.
       await handleMessageRealtimePayload(refreshUpdate("m1", ["read_at", "delivered_at"]), h.deps);
       expect(h.deps.receiptTimerRef.current).not.toBeNull();
 
-      // Switch conversations before the 100ms timer fires.
       h.setCurrent(false);
       await vi.advanceTimersByTimeAsync(500);
 
@@ -271,7 +262,6 @@ describe("deferred refresh timers — conversation guard", () => {
     try {
       const h = makeHarness({}, [makeMessage("m1")]);
 
-      // Schedule the general refresh debounce while conv-a is active.
       await handleMessageRealtimePayload(refreshUpdate("m1", ["content"]), h.deps);
       expect(h.deps.refreshTimerRef.current).not.toBeNull();
 
@@ -312,8 +302,6 @@ describe("deferred refresh timers — conversation guard", () => {
       expect(h.deps.receiptTimerRef.current).not.toBeNull();
 
       h.setCurrent(false);
-      // The new conversation has since stored its own pending timers in the
-      // shared refs — the stale callbacks must not null them out.
       const newerRefresh = setTimeout(() => {}, 60_000);
       const newerReceipt = setTimeout(() => {}, 60_000);
       h.deps.refreshTimerRef.current = newerRefresh;
@@ -342,8 +330,8 @@ describe("handleMessageRealtimePayload — standard INSERT lifecycle", () => {
   it("reconciles a live insert for the active conversation with enrichment", async () => {
     const supabase = makeSupabase({
       profiles: [
-        { username: "alice", display_name: "Alice", avatar_url: null }, // sender lookup
-        { username: "bob", display_name: "Bob" }, // reply sender lookup
+        { username: "alice", display_name: "Alice", avatar_url: null },
+        { username: "bob", display_name: "Bob" },
       ],
       messages: [{ id: "reply-1", content: "earlier", sender_id: "bob" }],
     });
@@ -376,7 +364,6 @@ describe("handleMessageRealtimePayload — standard INSERT lifecycle", () => {
       insertPayload(makeMessage("live-2", { sender_id: "alice-id" })),
       h.deps,
     );
-    // Let the handler reach the sender await, then switch conversations.
     await Promise.resolve();
     h.setCurrent(false);
     resolveSender({ username: "alice", display_name: "Alice", avatar_url: null });
@@ -413,7 +400,6 @@ describe("handleMessageRealtimePayload — standard INSERT lifecycle", () => {
       refreshInsert({ id: "m9", sender_id: "alice-id", content: "hi", image_url: "raw" }),
       h.deps,
     );
-    // Reconcile already ran synchronously while still current.
     expect(h.calls.reconcile).toHaveLength(1);
     expect(h.messages().find((m) => m.id === "m9")?.image_url).toBe("raw");
 
@@ -421,7 +407,6 @@ describe("handleMessageRealtimePayload — standard INSERT lifecycle", () => {
     resolveSender({ username: "alice", display_name: "Alice", avatar_url: null });
     await flush();
 
-    // Enrichment must not have rewritten the message for the new conversation.
     expect(h.calls.setMessages).toBe(0);
     expect(h.messages().find((m) => m.id === "m9")?.image_url).toBe("raw");
   });
@@ -434,7 +419,6 @@ describe("handleMessageRealtimePayload — standard INSERT lifecycle", () => {
         current: { querySelector: () => viewport } as unknown as HTMLElement,
       };
       const h = makeHarness({ scrollAreaRef: scrollAreaRef as MessageRealtimeDeps["scrollAreaRef"] });
-      // Own message always scrolls, so the guard is what must stop it.
       const incoming = makeMessage("live-4", { sender_id: "me" });
 
       await handleMessageRealtimePayload(insertPayload(incoming), h.deps);
@@ -492,10 +476,6 @@ describe("deferred functional updaters — conversation guard", () => {
     mockedSign.mockImplementation(async (value) => (value ? `SIGNED:${value}` : value));
   });
 
-  // React may execute a functional setMessages updater after the payload
-  // handler already returned — and after the user switched conversations.
-  // These tests queue the updater (deferSetMessages), switch, then flush.
-
   it("drops a queued refresh DELETE once the conversation switches", async () => {
     const h = makeHarness({}, [makeMessage("m1"), makeMessage("m2")], { deferSetMessages: true });
 
@@ -529,7 +509,6 @@ describe("deferred functional updaters — conversation guard", () => {
       h.deps,
     );
     await flush();
-    // Enrichment finished while still current, so the updater was queued.
     expect(h.pendingCount()).toBe(1);
 
     h.setCurrent(false);

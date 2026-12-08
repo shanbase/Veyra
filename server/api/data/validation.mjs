@@ -4,8 +4,6 @@ import { computeChannelPermissions, hasPerm, PERMISSIONS } from '../rpc/permissi
 
 export const MESSAGE_TABLES = new Set(['messages', 'global_messages', 'announcement_messages']);
 
-// Client composer caps at 2000 chars; the API allows headroom for API/other
-// clients but must never accept unbounded LONGTEXT payloads.
 const MAX_MESSAGE_CONTENT = 8000;
 const MAX_MESSAGE_MEDIA_META = 65535;
 
@@ -16,11 +14,6 @@ export function messagePayloadAllowed(row) {
   return true;
 }
 
-// Sticker refs are just URLs to the sync validator — but a sender could
-// attach ANY server's sticker (or a forged URL) by hand-crafting the ref.
-// The async check below re-validates each sticker: ref against the
-// server_stickers table and the sender's membership, run on every
-// message insert/update before the row lands.
 export async function validateStickerRefs(userId, imageUrl) {
   if (typeof imageUrl !== 'string' || !imageUrl.includes('sticker:')) return;
   let items;
@@ -57,16 +50,9 @@ export async function validateStickerRefs(userId, imageUrl) {
   }
 }
 
-// image_url holds a JSON array (or bare string) of media references:
-// plain URLs, video:URL, audio:URL:tail, file:<b64url JSON>, music:<b64url JSON>,
-// sticker:<b64url JSON>, expired:.... Clients render file:/music:/sticker:
-// meta.url inside href/src, so the API must reject non-web schemes
-// (javascript:, data:, file:, vbscript:) that would execute in the app
-// origin on click. sticker: refs additionally carry server_id and are
-// re-validated against server_stickers + membership below (async path).
 function storedMediaUrlSafe(url) {
   if (typeof url !== 'string' || !url) return false;
-  if (url.startsWith('/')) return true; // local asset paths can't execute script
+  if (url.startsWith('/')) return true;
   try {
     const protocol = new URL(url).protocol;
     return protocol === 'https:' || protocol === 'http:';
@@ -91,7 +77,7 @@ function messageImageUrlAllowed(imageUrl) {
   }
   for (const item of items) {
     if (typeof item !== 'string') return false;
-    if (item.startsWith('expired:')) continue; // server-written placeholder, content unused
+    if (item.startsWith('expired:')) continue;
     if (item.startsWith('file:') || item.startsWith('music:') || item.startsWith('sticker:')) {
       const prefixLength = item.startsWith('file:') ? 5 : item.startsWith('music:') ? 6 : 8;
       let meta;
@@ -103,18 +89,11 @@ function messageImageUrlAllowed(imageUrl) {
       if (!meta || typeof meta.url !== 'string' || !storedMediaUrlSafe(meta.url)) return false;
       continue;
     }
-    // audio:/video: keep the URL after the prefix (audio may carry a :tail);
-    // the whole remainder still parses as the original https URL.
     const raw = item.startsWith('audio:') || item.startsWith('video:') ? item.slice(item.indexOf(':') + 1) : item;
     if (!storedMediaUrlSafe(raw)) return false;
   }
   return true;
 }
-
-// --- Profile customization validation (1.2.8) --------------------------------
-// Social/profile fields are public, so the API is the trust boundary: status
-// modes, JSON payloads, and link rows are normalized or rejected here rather
-// than trusted from the client.
 
 const PROFILE_STATUS_MODES = new Set(['online', 'idle', 'do_not_disturb']);
 const PROFILE_BANNER_MEDIA_KINDS = new Set(['image', 'video']);
@@ -141,8 +120,6 @@ function isHttpsUrl(value, maxLength = MAX_PROFILE_SONG_URL) {
   return typeof value === 'string' && value.length <= maxLength && /^https:\/\//i.test(value);
 }
 
-// Mutates `row` in place, replacing raw client values with normalized ones.
-// Throws on anything outside the whitelist so bad payloads never reach SQL.
 export function sanitizeProfileFields(row) {
   if ('status_mode' in row) {
     if (!PROFILE_STATUS_MODES.has(row.status_mode)) throw new Error('Invalid status mode.');
@@ -221,8 +198,6 @@ export function sanitizeProfileFields(row) {
       row.profile_layout = JSON.stringify(sections);
     }
   }
-  // Badges are admin-managed only (via admin_set_profile_badges RPC).
-  // Strip from generic profile writes to prevent self-granting.
   delete row.badges;
 }
 
@@ -235,7 +210,6 @@ function isValidProfileLink(row) {
     && Number.isInteger(position) && position >= 0 && position <= 1000;
 }
 
-// Update patches are partial — validate only the fields being changed.
 export function validateProfileLinkPatch(patch) {
   if ('label' in patch) {
     const label = String(patch.label ?? '').trim();
@@ -283,16 +257,10 @@ export async function canInsert(table, row, userId, access) {
       [row.conversation_id, userId],
     );
     if (!members.length) return false;
-    // Server channels enforce the Discord-style permission bitfield — a
-    // channel overwrite denying SEND_MESSAGES must actually block posting.
     if (members[0].server_id) {
       const bits = await computeChannelPermissions(userId, row.conversation_id);
       if (!hasPerm(bits, PERMISSIONS.SEND_MESSAGES)) return false;
     }
-    // 1:1 DMs enforce blocks in both directions — being in a shared
-    // conversation must not let a blocked user keep messaging. Groups and
-    // server channels are exempt: blocking is a DM relationship, and a
-    // channel has too many members for pairwise checks anyway.
     if (!members[0].is_group && !members[0].server_id) {
       const [others] = await pool.execute('SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ?', [row.conversation_id, userId]);
       for (const other of others) {
@@ -308,8 +276,6 @@ export async function canInsert(table, row, userId, access) {
     if (row.user_id !== userId) return false;
     const [message] = await pool.execute('SELECT 1 FROM messages m JOIN conversation_members cm ON cm.conversation_id = m.conversation_id WHERE m.id = ? AND cm.user_id = ? LIMIT 1', [row.message_id, userId]);
     if (message.length) return true;
-    // Global chat and announcements are readable by everyone, so anyone may
-    // react to their messages.
     const [publicMessage] = await pool.execute('SELECT 1 FROM global_messages WHERE id = ? UNION ALL SELECT 1 FROM announcement_messages WHERE id = ? LIMIT 1', [row.message_id, row.message_id]);
     return publicMessage.length > 0;
   }
@@ -332,7 +298,6 @@ export async function canInsert(table, row, userId, access) {
   }
   if (table === 'conversation_members') {
     if (row.role && row.role !== 'member') return false;
-    // Server channel membership is managed exclusively by the server RPCs.
     const [targetConv] = await pool.execute('SELECT server_id, created_by FROM conversations WHERE id = ? LIMIT 1', [row.conversation_id]);
     if (targetConv[0]?.server_id) return false;
     if (admin) return true;
@@ -343,9 +308,6 @@ export async function canInsert(table, row, userId, access) {
     return member.length > 0;
   }
   if (table === 'conversations') {
-    // Server channels/categories are created only through the server RPCs —
-    // a generic insert must not mint kind='channel' rows without membership
-    // sync or permission checks.
     if (row.server_id) return false;
     if (row.kind && !['dm', 'group'].includes(row.kind)) return false;
     return row.created_by === userId;

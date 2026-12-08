@@ -4,10 +4,6 @@ import { encryptField } from '../../services/encryption.mjs';
 import { notifyNewMessage } from '../../services/notifications.mjs';
 import { boolParam, adminCheck } from './shared.mjs';
 
-// Creates a poll, its options, and the marker message in one transaction so
-// poll creation is a single API round trip instead of 4-5 sequential calls.
-// Channel rules mirror data.mjs canInsert: dm requires membership, global is
-// open to everyone, announcement requires an admin role.
 export async function createPoll(userId, args = {}) {
   const channel = String(args._channel || '');
   const question = String(args._question || '').trim();
@@ -29,7 +25,6 @@ export async function createPoll(userId, args = {}) {
   const pollId = randomUUID();
   const messageId = randomUUID();
   const messageTable = channel === 'dm' ? 'messages' : channel === 'announcement' ? 'announcement_messages' : 'global_messages';
-  // DATETIME(3) columns are stored/read in UTC; format matches mysql2 output.
   const endsAtDb = endsAt.toISOString().slice(0, 23).replace('T', ' ');
   try {
     await connection.beginTransaction();
@@ -73,13 +68,8 @@ export async function createPoll(userId, args = {}) {
     connection.release();
   }
 
-  // Fire-and-forget, same as the data-API insert path. Plaintext marker keeps
-  // notification bodies identical to client-created polls.
   const notificationRow = { id: messageId, conversation_id: conversationId, sender_id: userId, content: `[[poll:${pollId}]]` };
   void notifyNewMessage(messageTable, notificationRow).catch((error) => console.error('Poll notification failed:', error));
-  // `message` mirrors what the data-API insert path returns so realtime
-  // broadcasts carry the same record shape (plaintext marker, as decrypted
-  // reads produce for clients).
   return {
     poll_id: pollId,
     message_id: messageId,

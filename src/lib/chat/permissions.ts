@@ -1,6 +1,3 @@
-// Discord-compatible permission bits — mirrors server/api/rpc/permissions.mjs.
-// BigInt throughout: Discord's bitfield exceeds 32 bits (MODERATE_MEMBERS is
-// bit 40) and JS bitwise operators silently truncate to 32 bits.
 export const PERMISSIONS = {
   CREATE_INSTANT_INVITE: 1n << 0n,
   KICK_MEMBERS: 1n << 1n,
@@ -29,7 +26,6 @@ export const PERMISSIONS = {
   MODERATE_MEMBERS: 1n << 40n,
 } as const;
 
-// Permission strings arrive from the API as decimal integers (BIGINT columns).
 export function permBits(value: string | number | bigint | null | undefined): bigint {
   if (value == null) return 0n;
   try {
@@ -41,7 +37,6 @@ export function permBits(value: string | number | bigint | null | undefined): bi
 
 export function hasPerm(bits: bigint | string | number | null | undefined, perm: bigint): boolean {
   const b = permBits(bits);
-  // Administrator bypasses every permission check, matching the server.
   return (b & PERMISSIONS.ADMINISTRATOR) === PERMISSIONS.ADMINISTRATOR || (b & perm) === perm;
 }
 

@@ -1,23 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes } from 'node:crypto';
 
-// Server-side encryption for sensitive message content stored in MariaDB.
-// This is NOT end-to-end encryption: the backend encrypts before writing and
-// decrypts after reading, so the API remains able to moderate Global Chat and
-// Announcements. See docs/message-encryption.md for the full security model.
-//
-// Stored format: "veyra:v1:" + base64url(iv || authTag || ciphertext)
-// Values without the prefix are legacy plaintext and are returned unchanged,
-// which keeps pre-1.2.0 messages readable without a migration.
-
 export const ENCRYPTED_VALUE_PREFIX = 'veyra:v1:';
 export const DECRYPTION_FAILED_TEXT = '[This message could not be decrypted.]';
 
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
 
-// Only user-authored message content is encrypted. Short structured fields
-// (poll option labels, conversation names, usernames) intentionally stay
-// plaintext; see docs/message-encryption.md for the rationale.
 const ENCRYPTED_FIELDS = {
   messages: ['content'],
   global_messages: ['content'],
@@ -53,8 +41,6 @@ export function encryptionEnabled() {
   return Boolean(loadKeys().current);
 }
 
-// Call once at startup so a malformed key fails fast with a clear error
-// instead of surfacing later as a confusing runtime failure.
 export function assertEncryptionConfig() {
   loadKeys();
 }
@@ -89,7 +75,6 @@ export function decryptField(value) {
       decipher.setAuthTag(tag);
       return Buffer.concat([decipher.update(ciphertext), decipher.final()]).toString('utf8');
     } catch {
-      // Authentication failed for this key; try the next configured key.
     }
   }
   console.error('Message decryption failed: no configured key could authenticate the value.');

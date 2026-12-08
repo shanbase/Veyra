@@ -13,10 +13,6 @@ interface FetchedProfile {
 }
 
 export interface MessageFetchDeps {
-  // The conversation this fetch belongs to. Requests capture the epoch and
-  // conversation id at start and bail via isStale() if either moved on, so a
-  // slow request for conversation A can never merge into B's messages,
-  // pagination flags, or scroll position.
   conversationId: string | null;
   conversationEpochRef: MutableRefObject<number>;
   activeConversationRef: MutableRefObject<string | null>;
@@ -37,14 +33,9 @@ export interface MessageFetchDeps {
   userScrolledRef: MutableRefObject<boolean>;
   scrollAreaRef: MutableRefObject<HTMLElement | null>;
   fetchReactions: (messageIds: string[]) => Promise<Record<string, Reaction[]>>;
-  // The supabase facade's query builder is untyped for these ad-hoc chains.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: { from: (table: string) => any };
 }
 
-// Fetches one page of messages (latest or older) and applies it to the
-// conversation's state. Every await is followed by an isStale() check before
-// touching messages, pagination, loading flags, or scroll position.
 export async function fetchConversationMessages(
   loadMore: boolean,
   deps: MessageFetchDeps,
@@ -75,10 +66,6 @@ export async function fetchConversationMessages(
 
   if (!conversationId) return;
   const epoch = conversationEpochRef.current;
-  // True when the user switched conversations (or a newer fetch cycle
-  // started) while this request was in flight. Stale requests must not
-  // touch messages, pagination, loading flags, or scroll position — the
-  // conversation-change effect owns resetting those now.
   const isStale = () => epoch !== conversationEpochRef.current || activeConversationRef.current !== conversationId;
 
   if (loadMore) {
@@ -118,13 +105,8 @@ export async function fetchConversationMessages(
 
   let messagesWithSenders: Message[] = [];
   try {
-  // These reads are independent; issue them together instead of making each
-  // chat load wait through multiple database round trips in sequence.
   const [reactionsMap, , profileResult, repliedResult] = await Promise.all([
     fetchReactions(messageIds),
-    // Sign every media URL in the page with one batched request instead of
-    // one API call per message. Result is unused — it only warms the
-    // signChatUrl cache that signMessageMedia reads below.
     prefetchChatUrls((data || []).flatMap((m: any) => collectMediaUrls(m.image_url))),
     senderIds.length > 0
       ? supabase
@@ -143,7 +125,6 @@ export async function fetchConversationMessages(
   const profilesMap = new Map((profiles || []).map((p) => [p.id, p]));
   const repliedMessages = repliedResult.data;
 
-  // Fetch sender profiles for replied messages
   const replySenderIds = [...new Set(((repliedMessages || []) as any[]).map((m: any) => m.sender_id).filter((id: string | null) => id && id !== userId))] as string[];
   const { data: replyProfiles } = replySenderIds.length > 0
     ? await supabase
@@ -161,7 +142,6 @@ export async function fetchConversationMessages(
   messagesWithSenders = await Promise.all((data || []).map(async (msg: any) => {
     const sender = msg.sender_id === userId ? ownSenderProfile : msg.sender_id ? profilesMap.get(msg.sender_id) : undefined;
     const repliedMessage = msg.reply_to_id ? repliedMessagesMap.get(msg.reply_to_id) : undefined;
-    // A single unsigned/failed media URL must not fail the whole page.
     const signedImageUrl = await signMessageMedia(msg.image_url).catch(() => msg.image_url);
     return {
       ...msg,
@@ -181,12 +161,8 @@ export async function fetchConversationMessages(
             : ("sent" as const),
     };
   }));
-  messagesWithSenders.reverse(); // ascending order
+  messagesWithSenders.reverse();
   } catch (enrichError) {
-    // Enrichment (profiles/reactions/media signing) is best-effort: fall
-    // back to the raw fetched rows so a failure in an optimization can
-    // never keep message history from rendering. Sender names and media
-    // signing are still attempted per-message with their own guards.
     console.error("Error enriching messages:", enrichError);
     const fallbackSenderIds = [...new Set((data || []).map((m: any) => m.sender_id).filter((id: string | null) => id && id !== userId))] as string[];
     let fallbackProfiles: FetchedProfile[] = [];
@@ -197,9 +173,7 @@ export async function fetchConversationMessages(
           .select("id, username, display_name, avatar_url")
           .in("id", fallbackSenderIds);
         fallbackProfiles = (rows as FetchedProfile[]) || [];
-      } catch {
-        // Names are cosmetic; continue without them.
-      }
+      } catch { void 0; }
     }
     const fallbackProfilesMap = new Map(fallbackProfiles.map((p) => [p.id, p]));
     messagesWithSenders = await Promise.all(((data || []) as any[]).slice().reverse().map(async (msg: any) => {
@@ -224,13 +198,9 @@ export async function fetchConversationMessages(
 
   if (isStale()) return;
 
-  // Check if there are more messages — applied only after the staleness
-  // guard so a superseded request cannot clobber the new conversation's
-  // pagination state.
   setHasMore((data || []).length === MESSAGES_PER_PAGE);
 
   if (loadMore) {
-    // Preserve scroll position when loading older messages
     const scrollArea = scrollAreaRef.current;
     const scrollViewport = scrollArea?.querySelector('[data-radix-scroll-area-viewport]') as HTMLElement | null;
     const previousScrollHeight = scrollViewport?.scrollHeight || 0;
@@ -241,7 +211,6 @@ export async function fetchConversationMessages(
       return prependOlderMessages(prev, messagesWithSenders);
     });
 
-    // Restore scroll position after new messages are added
     requestAnimationFrame(() => {
       if (isStale() || !scrollViewport) return;
       const newScrollHeight = scrollViewport.scrollHeight;
@@ -250,9 +219,6 @@ export async function fetchConversationMessages(
     setLoadingMore(false);
     loadingMoreRef.current = false;
   } else {
-    // Merge fetched page with whatever we already have (cache + realtime),
-    // so we don't drop older cached history or messages that arrived
-    // optimistically/via realtime while the fetch was in flight.
     isInitialLoad.current = true;
     initialScrollSettledRef.current = false;
     userScrolledRef.current = false;

@@ -4,10 +4,6 @@ import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
 import { EmojiImage } from "@/components/chat/messages/EmojiImage";
 import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 
-// `:query` autocomplete for emoji shortcodes — Discord behavior. Suggests
-// custom server emoji (from every server you belong to) plus the universal
-// unicode shortcodes. Picking one inserts `:name:` at the caret.
-
 interface EmojiAutocompleteProps {
   query: string;
   anchorEl: HTMLElement | null;
@@ -30,7 +26,6 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
     if (!q) return [];
     const out: Array<{ name: string; url?: string; unicode?: string; serverName?: string }> = [];
 
-    // Custom emoji first (the ones people actually type by name).
     const serverNameById = new Map(servers.map((s) => [s.id, s.name]));
     for (const [serverId, list] of Object.entries(emojisByServer)) {
       for (const e of list) {
@@ -39,7 +34,6 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
         }
       }
     }
-    // Then universal unicode shortcodes.
     for (const [name, unicode] of Object.entries(EMOJI_SHORTCODES)) {
       if (out.length >= MAX_RESULTS) break;
       if (name.includes(q) && !(name in emojiMap)) out.push({ name, unicode });
@@ -93,8 +87,6 @@ export function EmojiAutocomplete({ query, anchorEl, onSelect, onDismiss, regist
     if (!anchorEl) return;
     const update = () => {
       const r = anchorEl.getBoundingClientRect();
-      // Discord stretches the panel to roughly the composer width, not a
-      // narrow dropdown anchored on the textarea alone.
       const width = Math.max(300, Math.min(640, window.innerWidth - 16, r.width + 180));
       setPos({ left: Math.min(r.left, window.innerWidth - width - 8), bottom: window.innerHeight - r.top + 6, width });
     };

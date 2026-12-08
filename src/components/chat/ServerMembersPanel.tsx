@@ -15,7 +15,7 @@ interface ServerMembersPanelProps {
 
 interface MemberGroup {
   key: string;
-  label: string | null; // null = ungrouped (no hoisted role)
+  label: string | null;
   color: string | null;
   members: ServerDetail["members"];
 }
@@ -29,9 +29,7 @@ export function ServerMembersPanel({ serverId }: ServerMembersPanelProps) {
   const refresh = useCallback(async () => {
     try {
       setDetail(await getServer(serverId));
-    } catch {
-      // panel is decorative — sidebar already surfaces hard failures
-    }
+    } catch { void 0; }
   }, [serverId]);
 
   useEffect(() => {
@@ -49,7 +47,6 @@ export function ServerMembersPanel({ serverId }: ServerMembersPanelProps) {
   const groups = useMemo<MemberGroup[]>(() => {
     if (!detail) return [];
     const rolesById = new Map(detail.roles.map((r: ServerRole) => [r.id, r]));
-    // Highest-position hoisted role wins the grouping (Discord behavior).
     const hoisted = detail.roles
       .filter((r) => r.hoist && !r.is_everyone)
       .sort((a, b) => b.position - a.position);
@@ -67,7 +64,6 @@ export function ServerMembersPanel({ serverId }: ServerMembersPanelProps) {
     }
 
     const rest = detail.members.filter((m) => !assigned.has(m.user_id));
-    // Owner always shows, even if role grouping missed them.
     if (rest.length > 0) result.push({ key: "__other__", label: null, color: null, members: rest });
     return result;
   }, [detail]);

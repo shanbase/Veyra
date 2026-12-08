@@ -29,8 +29,6 @@ async function fetchColumns(table) {
 export async function columnsFor(table) {
   if (!TABLES.has(table)) throw new Error('Unknown table.');
   if (!columnCache.has(table)) {
-    // Schema metadata is stable — share it through Redis so every serverless
-    // instance doesn't pay 19 SHOW COLUMNS queries on cold start.
     const cached = await redisGetJson(columnCacheKey(table));
     if (cached && typeof cached === 'object') {
       columnCache.set(table, new Map(Object.entries(cached)));
@@ -41,10 +39,6 @@ export async function columnsFor(table) {
   return columnCache.get(table);
 }
 
-// Force-refresh one table's column map in memory and Redis. Used when a query
-// hits 'Unsupported column' — the caches can lag a schema migration by up to
-// the 1h Redis TTL (or indefinitely for a long-running in-memory copy), which
-// otherwise breaks every query touching the new columns until a restart.
 export async function refreshColumns(table) {
   if (!TABLES.has(table)) return;
   columnCache.delete(table);

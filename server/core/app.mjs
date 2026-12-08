@@ -20,10 +20,6 @@ import { assertQueuesConfig } from '../services/queues.mjs';
 
 const MAX_PROFILE_IMAGE_BYTES = 25 * 1024 * 1024;
 
-// Realtime broadcasts are invalidation hints, not part of the write result —
-// clients refetch authoritative rows and resync on reconnect. Responding
-// first (and letting Vercel's waitUntil keep the publish alive) keeps broadcast
-// latency (recipient lookups + Supabase HTTP) off every write response.
 function publishAfterResponse(changes, actorId) {
   const pending = Promise.resolve()
     .then(() => publishMariaDbChanges(changes, actorId))
@@ -31,19 +27,10 @@ function publishAfterResponse(changes, actorId) {
   try {
     waitUntil(pending);
   } catch {
-    // No serverless context (self-hosted Node): the detached promise still
-    // runs to completion in-process.
   }
 }
 
-// Maintenance mode: env MAINTENANCE_MODE=true forces it on, =false forces it
-// off; otherwise a Redis flag (veyra:v1:maintenance = 1) toggles it at runtime
-// without a redeploy. Redis is best-effort — unreachable means "off".
 const MAINTENANCE_REDIS_KEY = 'veyra:v1:maintenance';
-// Resolves to { active, reason }. Automatic maintenance (primary PostgreSQL
-// outage detected by the db.mjs health monitor) takes precedence over every
-// other source, including MAINTENANCE_MODE=false — the site cannot serve
-// traffic without its database, so the env flag cannot force it back on.
 async function maintenanceState() {
   const auto = autoMaintenanceState();
   if (auto) return auto;
@@ -59,13 +46,8 @@ async function maintenanceState() {
   }
 }
 const PROFILE_UPLOAD_TYPES = new Set(['image/jpeg', 'image/gif']);
-// Banners additionally accept short muted video (clients enforce the 5s cap);
-// avatars stay image-only.
 const BANNER_UPLOAD_TYPES = new Set([...PROFILE_UPLOAD_TYPES, 'video/mp4', 'video/webm']);
 const CHAT_UPLOAD_BUCKETS = new Set(['chat-images', 'chat-videos', 'chat-voice']);
-// Per-bucket caps mirror the Supabase bucket file-size limits: images and
-// videos get 50 MB, voice notes 45 MB. MAX_CHAT_UPLOAD_BYTES is a hard global
-// ceiling regardless of bucket so a misconfigured map can never exceed it.
 const CHAT_UPLOAD_LIMITS = {
   'chat-images': 50 * 1024 * 1024,
   'chat-videos': 50 * 1024 * 1024,
@@ -77,8 +59,6 @@ function chatUploadLimitLabel(bytes) {
   return `${Math.round(bytes / (1024 * 1024))} MB`;
 }
 
-// In-memory fixed-window fallback for rate limits when Redis is not
-// configured, mirroring auth.mjs's allowRequest buckets.
 const localRateBuckets = new Map();
 function consumeLocalRateLimit(key, limit, windowMs) {
   const now = Date.now();
@@ -126,23 +106,15 @@ export function createApp() {
   startDbHealthMonitor();
   warmRedis().catch(() => {});
   app.disable('x-powered-by');
-  // Vercel/other reverse proxies append the real client IP to X-Forwarded-For;
-  // trusting one hop makes req.ip (used by auth rate limits) the client IP.
   app.set('trust proxy', 1);
   app.use(compression());
-  // Byte-upload fallback route needs a raw body — mounted before the 1mb JSON
-  // parser so file payloads (up to the 25MB chat cap) aren't rejected/truncated.
   app.use('/api/storage/chat-upload-put', express.raw({ type: () => true, limit: '35mb' }));
   app.use(express.json({ limit: '1mb' }));
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('X-Frame-Options', 'DENY');
     res.set('Referrer-Policy', 'strict-origin-when-cross-origin');
-    // Voice messages need the microphone; nothing else is required.
     res.set('Permissions-Policy', 'camera=(), microphone=(self), geolocation=()');
-    // Broad-by-design CSP: the app talks to Supabase (realtime/storage),
-    // GIPHY, hCaptcha, and the configured API origin, so connect/img/media
-    // stay permissive while scripts and frames are locked down.
     res.set('Content-Security-Policy', [
       "default-src 'self'",
       "script-src 'self' https://js.hcaptcha.com https://*.hcaptcha.com",
@@ -162,9 +134,6 @@ export function createApp() {
     }
     next();
   });
-  // Geo routing for read replicas: Vercel injects x-vercel-ip-country on every
-  // request; map it to 'sg'/'ams' so readPool() picks the nearest replica pair.
-  // Requests without the header (Altare API, direct) keep the default pool.
   app.use((req, _res, next) => {
     const region = regionForCountry(req.headers['x-vercel-ip-country']);
     if (region) regionStore.enterWith(region);
@@ -185,15 +154,10 @@ export function createApp() {
     try { await pool.query('SELECT 1'); res.json({ ok: true, database: 'connected' }); }
     catch { res.status(503).json({ ok: false, database: 'unavailable' }); }
   });
-  // Visit beacon: the SPA shell is served as static files, so page loads never
-  // reach this function — the client pings here once per session instead.
-  // Always answers 204 (even on failure) since logging must never break the app.
   app.get('/api/visit', async (req, res) => {
     try {
       const limited = await consumeRequestRateLimit(`visit:${req.ip}`, 60, 60_000);
       if (limited && !limited.allowed) return res.status(429).end();
-      // Attribute the visit when the browser carries a session token; anonymous
-      // visitors still log by IP/UA.
       let userId = null;
       const token = requestSessionToken(req);
       if (token) {
@@ -212,17 +176,9 @@ export function createApp() {
         referrer: String(req.headers.referer || req.headers.referrer || '').slice(0, 300),
         userAgent: String(req.headers['user-agent'] || '').slice(0, 200),
       }));
-    } catch { /* logging is best-effort */ }
+    } catch {  }
     res.status(204).end();
   });
-  // Public release-metadata proxy. Clients (Android WebView, desktop, web)
-  // cannot always fetch GitHub release downloads directly — redirects to asset
-  // hosts break CORS — so the API fetches latest.json server-side and caches it.
-  // Configurable so forks/renames don't need a code change; falls back to the
-  // canonical repo's latest.json.
-  // Release artifacts live in a dedicated PUBLIC repo — this one is private,
-  // so its release download URLs 404 for unauthenticated clients. Try the
-  // configured/canonical URL first, then the public releases mirror.
   const RELEASE_METADATA_URL = process.env.RELEASE_METADATA_URL
     || `https://github.com/${process.env.GITHUB_REPOSITORY || 'shanbase/Veyra'}/releases/latest/download/latest.json`;
   const RELEASE_METADATA_URLS = [...new Set([
@@ -235,10 +191,6 @@ export function createApp() {
     const state = await maintenanceState();
     res.json({ maintenance: state.active, reason: state.reason });
   });
-  // Admin-only runtime toggle. Registered before the /api auth middleware so
-  // it stays reachable while maintenance is on (otherwise you could never
-  // turn maintenance off through the API). Requires Redis — without it, use
-  // the MAINTENANCE_MODE env var instead.
   app.post('/api/maintenance', (req, res) => {
     authenticateRequest(req, res, async () => {
       try {
@@ -273,12 +225,9 @@ export function createApp() {
             break;
           }
         } catch {
-          // Try the next metadata source.
         }
       }
       if (!body) {
-        // Keep serving a stale copy rather than flapping between "no release"
-        // and an error when GitHub hiccups.
         if (releaseCache.body) return res.json(releaseCache.body);
         return res.status(404).json({ error: 'no_release' });
       }
@@ -299,8 +248,6 @@ export function createApp() {
       req.queueWorkerAuthorized = true;
       return next();
     }
-    // Maintenance mode locks down every API route except the public status
-    // probe itself (registered above, so it never reaches this middleware).
     const maintenance = await maintenanceState();
     if (maintenance.active) {
       return res.status(503).json({ error: 'maintenance', reason: maintenance.reason });
@@ -309,17 +256,12 @@ export function createApp() {
   });
   app.post('/api/data', async (req, res) => {
     try {
-      // Generous per-user ceiling; Redis-backed when configured, in-memory
-      // otherwise so the query engine always has a throughput bound.
       const limited = await consumeRequestRateLimit(`data:${req.user.id}`, 600, 60_000);
       if (limited && !limited.allowed) {
         return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
       }
       const result = await queryData(req.user.id, req.body);
       const change = changeFromDataRequest(req.body, result);
-      // EZMSG-queued inserts are published by the drain worker once the row
-      // is actually persisted — broadcasting now would point clients at a
-      // message that does not exist in MariaDB yet.
       if (change && !result.queued) publishAfterResponse([change], req.user.id);
       const response = { ...result };
       delete response.realtimeRows;
@@ -327,9 +269,6 @@ export function createApp() {
       res.json(response);
     }
     catch (error) {
-      // Never leak driver/internal error details to clients.
-      // ER_ = MariaDB driver codes; 5-char SQLSTATE = PostgreSQL driver codes.
-      // Both are internal — never echo them to clients.
       const driverError = typeof error?.code === 'string'
         && (error.code.startsWith('ER_') || /^[0-9A-Z]{5}$/.test(error.code));
       if (driverError) {
@@ -346,9 +285,6 @@ export function createApp() {
   });
   app.post('/api/rpc', async (req, res) => {
     try {
-      // RPCs drive multi-step writes (groups, polls, DMs) — cap per user so a
-      // scripted client can't turn them into a write flood. /api/data has the
-      // same style of limit; this endpoint previously had none.
       const limited = await consumeRequestRateLimit(`rpc:${req.user.id}`, 300, 60_000);
       if (limited && !limited.allowed) {
         return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
@@ -378,9 +314,6 @@ export function createApp() {
       res.status(status).json({ error: error.message || 'Database action failed.' });
     }
   });
-  // Admin-only EZMSG write-behind diagnostics: queue depth, in-flight
-  // processing items, parked retries, and dead-letter count. Returns nulls
-  // when Redis is not configured (EZMSG is off in that case anyway).
   app.get('/api/admin/ezmsg-stats', async (req, res) => {
     try {
       const [rows] = await pool.execute("SELECT 1 FROM user_roles WHERE user_id = ? AND role IN ('admin','super_admin') LIMIT 1", [req.user.id]);
@@ -398,11 +331,6 @@ export function createApp() {
     try {
       const conversationId = String(req.query.conversation_id || '');
       if (conversationId) {
-        // Conversation topics are only handed to actual members — the topic
-        // name itself is an HMAC, but membership is still verified so a leaked
-        // id cannot subscribe a non-member to live message traffic. Cached via
-        // the epoch-validated read cache: conversation_members writes bump the
-        // epoch, so revocations propagate on the next request.
         const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: conversationId }, async () => {
           const [members] = await pool.execute(
             'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
@@ -416,16 +344,11 @@ export function createApp() {
       res.json({ topic: mariaDbRealtimeTopic(req.user.id) });
     } catch (error) { res.status(503).json({ error: error.message || 'Live updates are not configured.' }); }
   });
-  // Mints a short-lived ticket the client presents when opening the /ws
-  // realtime socket. The hub verifies it and binds the connection to this
-  // user — no shared secret ships in the client bundle anymore.
   app.get('/api/realtime/ws-ticket', (req, res) => {
     const ticket = issueWsTicket(req.user.id);
     if (!ticket) return res.status(503).json({ error: 'Live updates are not configured.' });
     res.set('Cache-Control', 'no-store').json({ ticket });
   });
-  // Discord-style link previews: the server fetches + parses OG metadata so
-  // clients never hit CORS or SSRF. Rate-limited per user; results cached.
   app.get('/api/link-preview', async (req, res) => {
     try {
       const url = String(req.query.url || '');
@@ -435,8 +358,6 @@ export function createApp() {
       const preview = await getLinkPreview(url);
       res.set('Cache-Control', 'private, max-age=300').json(preview);
     } catch (error) {
-      // Validation/SSRF/fetch failures return a soft-empty preview so the
-      // client can simply not render a card rather than treat it as fatal.
       res.status(200).json({ url: String(req.query.url || ''), title: null, description: null, image: null, site_name: null, error: error.message || 'Preview unavailable.' });
     }
   });
@@ -456,8 +377,6 @@ export function createApp() {
       return res.status(429).json({ error: 'Too many uploads. Please slow down and try again.' });
     }
     if (bucketStorageEnabled()) {
-      // Best-effort: bucket setup failures are logged, not fatal — presigned
-      // URLs are minted locally and the bucket API creates buckets on demand.
       await bucketEnsureBuckets();
       const path = `${req.user.id}/${bucket === 'avatars' ? 'avatar' : 'banner'}`;
       const uploadUrl = bucketPresignUpload(bucket, path);
@@ -484,9 +403,6 @@ export function createApp() {
       || pathParts.some((part) => !part || part === '.' || part === '..')) {
       return res.status(400).json({ error: 'Invalid chat upload path.' });
     }
-    // The folder segment scopes who can later read the file via chat-read:
-    // 'global'/'announcements' are world-readable, anything else must be a
-    // conversation the uploader actually belongs to.
     const scope = pathParts[1];
     if (scope !== 'global' && scope !== 'announcements') {
       const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: scope }, async () => {
@@ -506,10 +422,6 @@ export function createApp() {
     if (!Number.isFinite(size) || size <= 0 || size > maxBytes) {
       return res.status(413).json({ error: `Maximum file size is ${chatUploadLimitLabel(maxBytes)}.` });
     }
-    // contentType is echoed back to the client and used for the storage PUT —
-    // only accept well-formed MIME types so arbitrary strings can't be smuggled.
-    // MediaRecorder sends types like "audio/webm;codecs=opus" — strip parameters
-    // before validating so those uploads aren't rejected.
     if (contentType !== undefined && contentType !== null && contentType !== '') {
       if (typeof contentType !== 'string' || contentType.length > 100) {
         return res.status(400).json({ error: 'Invalid content type.' });
@@ -524,8 +436,6 @@ export function createApp() {
       contentType = normalized;
     }
     if (bucketStorageEnabled()) {
-      // Best-effort: bucket setup failures are logged, not fatal — presigned
-      // URLs are minted locally and the bucket API creates buckets on demand.
       await bucketEnsureBuckets();
       const uploadUrl = bucketPresignUpload(bucket, path);
       res.json({ mode: 'bucket', path, uploadUrl, publicUrl: bucketObjectUrl(bucket, path), contentType });
@@ -541,10 +451,6 @@ export function createApp() {
       res.status(503).json({ error: 'Chat media storage is not configured.' });
     }
   });
-  // CORS-free upload fallback: the browser PUTs chat media straight to the
-  // bucket API, but that edge sometimes drops CORS headers on the preflight.
-  // When the direct PUT fails client-side, the bytes come through here and
-  // the server performs the presigned PUT itself — no browser CORS involved.
   app.post('/api/storage/chat-upload-put', async (req, res) => {
     const bucket = req.get('x-upload-bucket');
     const path = req.get('x-upload-path');
@@ -603,8 +509,6 @@ export function createApp() {
     }
   });
   app.post('/api/storage/chat-read', async (req, res) => {
-    // Signing hits Redis/Supabase per batch — cap so media-heavy scrolling
-    // can't be turned into a signing-request flood.
     const limited = await consumeRequestRateLimit(`chat-read:${req.user.id}`, 240, 60_000);
     if (limited && !limited.allowed) {
       return res.status(429).json({ error: 'Too many media requests. Please slow down.' });
@@ -623,13 +527,9 @@ export function createApp() {
       validated.push({ bucket, path, scope: parts[1] });
     }
     try {
-      // One membership lookup per conversation scope covers every item in the batch.
       const scopes = [...new Set(validated.map((item) => item.scope))]
         .filter((scope) => scope !== 'global' && scope !== 'announcements');
       for (const scope of scopes) {
-        // Membership is epoch-cached: media-heavy scrolling re-checks the
-        // same conversations constantly, and conversation_members writes
-        // invalidate via the read-cache epoch.
         const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: scope }, async () => {
           const [members] = await pool.execute(
             'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
@@ -640,9 +540,6 @@ export function createApp() {
         if (!isMember) return res.status(403).json({ error: 'You cannot access this conversation media.' });
       }
       if (bucketStorageEnabled()) {
-        // Bucket mode: chat buckets stay private — membership was verified
-        // above, now mint short-lived presigned GETs. Cache them like the
-        // Supabase signed URLs (50 min of a 60 min lifetime).
         const bucketSignCacheKey = ({ bucket, path }) =>
           `veyra:v1:sign:bucket:${bucket}:${createHash('sha256').update(path).digest('hex').slice(0, 32)}`;
         const signed = await Promise.all(validated.map(async ({ bucket, path }) => {
@@ -664,9 +561,6 @@ export function createApp() {
         res.set('Cache-Control', 'private, max-age=300').json({ url, expiresIn: 3600 });
         return;
       }
-      // Signed URLs are bearer credentials but identical for every authorized
-      // viewer of the same object — cache them in Redis for 50 minutes (the
-      // URLs themselves live 60) to avoid a Supabase round-trip per view.
       const signCacheKey = ({ bucket, path }) =>
         `veyra:v1:sign:${bucket}:${createHash('sha256').update(path).digest('hex').slice(0, 32)}`;
       const signed = await Promise.all(validated.map(async ({ bucket, path }) => {
@@ -692,9 +586,6 @@ export function createApp() {
       res.status(503).json({ error: 'Chat media storage is unavailable.' });
     }
   });
-  // GIF picker favorites — synced per user so they follow the account across
-  // devices. `payload` is AES-256-GCM encrypted at rest like message content;
-  // decryptField tolerates plaintext rows and missing-key deployments.
   app.get('/api/gif-favorites', async (req, res) => {
     const limited = await consumeRequestRateLimit(`gif-favorites-read:${req.user.id}`, 120, 60_000);
     if (limited && !limited.allowed) {
@@ -709,7 +600,7 @@ export function createApp() {
       for (const row of rows) {
         try {
           favorites.push(JSON.parse(decryptField(row.payload)));
-        } catch { /* skip a corrupt row rather than failing the whole list */ }
+        } catch {  }
       }
       res.json({ favorites });
     } catch (error) {
@@ -763,8 +654,6 @@ export function createApp() {
       res.status(503).json({ error: 'Could not remove GIF favorite.' });
     }
   });
-  // Worker endpoint for optional Altare Queues consumers. A queue worker posts
-  // jobs of type "notifications.deliver" here to perform the actual ntfy send.
   app.post('/api/queues/deliver', async (req, res) => {
     if (!req.queueWorkerAuthorized) return res.status(403).json({ error: 'Queue worker authorization required.' });
     const { server, topic, title, message } = req.body || {};

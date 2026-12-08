@@ -42,9 +42,7 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
     setLoading(true);
     try {
       setStickers(await listServerStickers(serverId));
-    } catch {
-      // non-fatal
-    } finally {
+    } catch { void 0; } finally {
       setLoading(false);
     }
   }, [serverId]);

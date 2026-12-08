@@ -9,8 +9,6 @@ const schema = await readFile(fileURLToPath(schemaPath), 'utf8');
 
 try {
   if (dialect === 'postgres') {
-    // node-postgres executes multi-statement scripts in one simple query,
-    // which also keeps dollar-quoted function bodies intact.
     await pool.query(schema);
     console.log('Applied PostgreSQL schema (database/schema.postgres.sql).');
   } else {
@@ -21,8 +19,6 @@ try {
     for (const statement of statements) await pool.query(statement);
     console.log(`Applied ${statements.length} MariaDB schema statements.`);
   }
-  // Schema may have gained/changed columns — drop cached column maps so API
-  // instances don't keep rejecting new columns until the 1h Redis TTL expires.
   const dropped = await redisDeletePattern('veyra:v1:cols:*');
   if (dropped) console.log(`Invalidated ${dropped} cached table schema entries.`);
 } finally {

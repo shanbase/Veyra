@@ -1,26 +1,14 @@
-// Lightweight browser cache for conversation metadata and recent messages.
-// Goals:
-//  - Render instantly from cache on mount / conversation switch.
-//  - Avoid refetching on every tab focus (callers hydrate then background-refresh once).
-//  - Stay safely under localStorage quota by trimming per-conversation history.
-
-// NOTE: bump the PREFIX whenever the envelope shape changes so existing
-// cached data on users' devices is invalidated rather than mis-read.
 const PREFIX = "veyra-cache:v2:";
 const LEGACY_PREFIXES = ["chatt-cache:v2:", "chatt-cache:", "veyra-cache:"];
-const TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const TTL_MS = 24 * 60 * 60 * 1000;
 const MAX_MESSAGES_PER_CHANNEL = 50;
 
 interface Envelope<T> {
   t: number;
-  // The cache key this value was written under. Used to detect
-  // cross-conversation contamination on read.
   k: string;
   v: T;
 }
 
-// One-time purge of older cache schemas to make sure any merged/misrouted
-// data sitting in localStorage from a previous version cannot resurface.
 let legacyPurged = false;
 function purgeLegacy(): void {
   if (legacyPurged) return;
@@ -33,9 +21,7 @@ function purgeLegacy(): void {
       if (LEGACY_PREFIXES.some((p) => k.startsWith(p))) toRemove.push(k);
     }
     toRemove.forEach((k) => localStorage.removeItem(k));
-  } catch {
-    /* ignore */
-  }
+  } catch { void 0; }
 }
 
 function read<T>(key: string): T | null {
@@ -49,8 +35,6 @@ function read<T>(key: string): T | null {
       localStorage.removeItem(PREFIX + key);
       return null;
     }
-    // Reject entries written under a different key (e.g. stale or
-    // misrouted writes from a previous bug).
     if (parsed.k !== key) {
       localStorage.removeItem(PREFIX + key);
       return null;
@@ -76,9 +60,7 @@ function evictOldestEntries(count: number): void {
     }
     entries.sort((a, b) => a.t - b.t);
     for (const entry of entries.slice(0, count)) localStorage.removeItem(entry.key);
-  } catch {
-    /* ignore */
-  }
+  } catch { void 0; }
 }
 
 function write<T>(key: string, value: T): void {
@@ -88,23 +70,16 @@ function write<T>(key: string, value: T): void {
   try {
     localStorage.setItem(PREFIX + key, serialized);
   } catch {
-    // Quota exceeded — evict the oldest cache entries and retry once before
-    // giving up, so a full cache doesn't silently drop fresh writes.
     try {
       evictOldestEntries(10);
       localStorage.setItem(PREFIX + key, serialized);
     } catch {
       try {
         localStorage.removeItem(PREFIX + key);
-      } catch {
-        /* ignore */
-      }
+      } catch { void 0; }
     }
   }
 }
-
-// ---------- Messages cache ----------
-// `channel` is the conversation UUID for DMs, or "global"/"announcements" for shared rooms.
 
 export function getCachedMessages<T = unknown>(channel: string | null | undefined): T[] | null {
   if (!channel) return null;
@@ -123,8 +98,6 @@ export function setCachedMessages<T = unknown>(
   write(`msgs:${channel}`, trimmed);
 }
 
-// ---------- DM list cache ----------
-
 export function getCachedDmList<T = unknown>(userId: string | null | undefined): T[] | null {
   if (!userId) return null;
   return read<T[]>(`dms:${userId}`);
@@ -138,10 +111,6 @@ export function setCachedDmList<T = unknown>(
   write(`dms:${userId}`, list);
 }
 
-// ---------- Generic JSON entries ----------
-// For small per-user UI state (group list, friend requests, badge counts)
-// that should paint instantly from cache and refresh in the background.
-
 export function cachedGet<T = unknown>(key: string): T | null {
   return read<T>(key);
 }
@@ -149,8 +118,6 @@ export function cachedGet<T = unknown>(key: string): T | null {
 export function cachedSet<T = unknown>(key: string, value: T): void {
   write(key, value);
 }
-
-// ---------- Maintenance ----------
 
 export function clearChatCache(): void {
   try {
@@ -163,7 +130,5 @@ export function clearChatCache(): void {
       }
     }
     toRemove.forEach((k) => localStorage.removeItem(k));
-  } catch {
-    /* ignore */
-  }
+  } catch { void 0; }
 }

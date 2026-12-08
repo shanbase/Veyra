@@ -28,13 +28,7 @@ export function mariaDbRealtimeTopic(userId) {
   return `veyra-user-${digest}`;
 }
 
-// High-frequency, conversation-scoped tables broadcast to one topic per
-// conversation instead of fanning out to every member's user topic. The topic
-// name is an HMAC of the conversation id, so it is unguessable but stable;
-// clients receive it from GET /api/realtime/topic?conversation_id= after a
-// membership check.
 const CONVERSATION_TABLES = new Set(['messages', 'message_reactions', 'polls', 'poll_options', 'poll_votes']);
-// Server-scoped tables broadcast to server members (resolved in recipientsFor).
 const SERVER_TABLES = new Set(['servers', 'server_members', 'server_roles', 'server_member_roles', 'server_categories', 'server_invites', 'channel_overwrites', 'server_category_overwrites']);
 
 export function mariaDbConversationTopic(conversationId) {
@@ -77,9 +71,6 @@ function cleanColumns(values) {
 async function conversationMembers(conversationId, cache) {
   if (!conversationId) return [];
   if (!cache.has(conversationId)) {
-    // Member lists change rarely; share them across serverless instances for
-    // 20s. A brand-new member may miss live broadcasts for up to that window
-    // but always sees full history on load, so this is safe.
     cache.set(conversationId, (async () => {
       const redisKey = `veyra:v1:cmembers:${conversationId}`;
       const cached = await redisGetJson(redisKey);
@@ -112,8 +103,6 @@ async function recipientsFor(change, actorId, membershipCache) {
       const [rows] = await pool.execute('SELECT conversation_id FROM messages WHERE id = ? LIMIT 1', [messageId]);
       conversationId = rows[0]?.conversation_id;
       if (conversationId == null) {
-        // Reactions are polymorphic — a miss in `messages` may still be a
-        // global or announcement message, which are public channels.
         const [publicRows] = await pool.execute(
           'SELECT id FROM global_messages WHERE id = ? UNION ALL SELECT id FROM announcement_messages WHERE id = ? LIMIT 1',
           [messageId, messageId],
@@ -131,8 +120,6 @@ async function recipientsFor(change, actorId, membershipCache) {
   } else if (change.table === 'conversations') {
     conversationId = conversationId || keys.id;
   } else if (SERVER_TABLES.has(change.table)) {
-    // Server-scoped tables fan out to every server member so sidebars,
-    // member lists, and channel lists refresh live.
     let serverId = keys.server_id;
     if (!serverId && change.table === 'channel_overwrites' && keys.conversation_id) {
       const [rows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [keys.conversation_id]);
@@ -160,8 +147,6 @@ async function recipientsFor(change, actorId, membershipCache) {
       const [rows] = await pool.execute('SELECT user_id FROM server_members WHERE server_id = ?', [serverId]);
       for (const row of rows) users.add(row.user_id);
     }
-    // Membership changes also reach the affected user directly — they may
-    // have just left/been kicked and no longer resolve via server_members.
     if (['server_members', 'server_member_roles'].includes(change.table) && keys.user_id) users.add(keys.user_id);
   } else if (change.table === 'friend_requests') {
     if ((!keys.sender_id || !keys.receiver_id) && keys.id) {
@@ -174,11 +159,6 @@ async function recipientsFor(change, actorId, membershipCache) {
     if (keys.blocker_id) users.add(keys.blocker_id);
     if (keys.blocked_id) users.add(keys.blocked_id);
   } else if (['profiles', 'profile_links'].includes(change.table)) {
-    // Profile-shaped changes fan out to accepted friends so friend lists and
-    // open profile dialogs refresh live. profiles keys on `id`; the 1.2.8
-    // profile_links table keys on `user_id`.
-    // (profile_friend_codes is deliberately excluded — code rotation must not
-    // broadcast to friends.)
     const profileId = keys.id || keys.user_id;
     if (profileId) {
       const [rows] = await pool.execute(
@@ -246,14 +226,7 @@ export async function publishMariaDbChanges(changes, actorId) {
         ...(record ? { record } : {}),
         refresh: true,
       };
-      // Conversation-scoped changes go to the shared conversation topic so a
-      // large group costs one broadcast instead of one per member. Everything
-      // else (friend requests, membership, profiles, roles) still fans out to
-      // per-user topics so non-members learn about the change.
       const convId = scope.keys.conversation_id;
-      // Sidebar unread badges: bump the Redis counter for every member except
-      // the sender. Best-effort and fire-and-forget — the map recomputes from
-      // SQL on TTL expiry, so a missed bump self-heals.
       if (change.table === 'messages' && (change.eventType || '').toUpperCase() === 'INSERT' && convId != null) {
         const senderId = record?.sender_id || actorId;
         const memberIds = scope.users.filter((id) => id !== senderId);
@@ -266,10 +239,6 @@ export async function publishMariaDbChanges(changes, actorId) {
           ? [mariaDbConversationTopic(String(convId))]
           : scope.users.map(mariaDbRealtimeTopic);
       for (const topic of topics) messages.push({ topic, event: 'db-change', payload });
-      // Sidebar unread badges subscribe to these tables without a
-      // conversation filter on the per-user topic. Send members a minimal
-      // activity ping — no row keys, so conversation-filtered subscribers
-      // ignore it while unfiltered ones still trigger a list refresh.
       if (useConvTopic) {
         const ping = {
           schema: 'public',
@@ -277,9 +246,6 @@ export async function publishMariaDbChanges(changes, actorId) {
           eventType: change.eventType || '*',
           operation: change.operation,
           keys: {},
-          // Keep the real column list: unfiltered subscribers (sidebar unread
-          // badges) inspect it to distinguish receipt updates from content
-          // changes. Row keys stay empty so conversation filters reject it.
           columns: change.columns || [],
           actor_id: actorId,
           refresh: true,
@@ -299,20 +265,18 @@ export async function publishMariaDbChanges(changes, actorId) {
 }
 
 async function deliverBroadcasts(messages) {
-  // First, try to publish to WebSocket server via Redis pub/sub
   const wsEvents = messages.map((msg) => ({
     topic: msg.topic,
     payload: msg.payload,
     recipients: msg.payload?.actor_id ? [msg.payload.actor_id] : undefined,
   }));
-  
+
   try {
     await publishRealtimeEvents(wsEvents);
   } catch (error) {
     console.warn('Failed to publish to WebSocket server:', error instanceof Error ? error.message : 'unknown error');
   }
 
-  // Also publish to Supabase Realtime as fallback
   const url = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL;
   const key = serviceKey();
   if (!url || !key) {
@@ -403,7 +367,6 @@ const RPC_CHANGES = {
       columns: ['id', 'sender_id', 'receiver_id', 'status', 'source'],
     },
   ] : [],
-  // --- Servers ---
   create_server: (args, result) => result?.server_id ? [
     { table: 'servers', eventType: 'INSERT', operation: 'rpc', values: { id: result.server_id }, columns: ['id', 'name'] },
     { table: 'server_members', eventType: 'INSERT', operation: 'rpc', values: { server_id: result.server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },

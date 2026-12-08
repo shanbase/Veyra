@@ -107,7 +107,6 @@ function memberCount(detail: ServerDetail, roleId: string): number {
   return detail.members.filter((m) => (m.role_ids || []).includes(roleId)).length;
 }
 
-/** One draggable custom-role row. Transform/transition come from dnd-kit. */
 function SortableRoleRow({
   role,
   count,
@@ -196,8 +195,6 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
     [roles],
   );
 
-  // Keep local list in sync when the server detail refreshes (unless the
-  // user is mid-drag — dnd-kit owns the interim order).
   const [prevRoles, setPrevRoles] = useState(detail.roles);
   if (detail.roles !== prevRoles) {
     setPrevRoles(detail.roles);
@@ -252,8 +249,6 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
     setDirty(true);
   };
 
-  /** Drag reorder: optimistic local move, then persist the whole order in
-   *  one transaction (server renumbers positions; @everyone stays 0). */
   const handleDragEnd = async (event: DragEndEvent) => {
     const { active, over } = event;
     if (!over || active.id === over.id || !canManage || reorderSaving) return;
@@ -282,7 +277,6 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
 
   const handleSave = async () => {
     if (!form || saving) return;
-    // @everyone: permissions only.
     if (isEditingEveryone) {
       setSaving(true);
       try {
@@ -368,7 +362,6 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
         </div>
       </div>
 
-      {/* Tabs */}
       <div className="flex gap-1 border-b border-border">
         {editorTabs.map((t) => {
           const Icon = t.icon;
@@ -475,7 +468,6 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
         </p>
       )}
 
-      {/* Sticky unsaved-changes bar */}
       {canManage && dirty && (
         <div className="sticky bottom-0 z-10 -mx-1 px-3 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/40 backdrop-blur flex items-center justify-between gap-3">
           <p className="text-sm font-medium text-amber-600 dark:text-amber-400">
@@ -556,7 +548,6 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
           {reorderSaving && <Loader2 className="h-3 w-3 animate-spin" />}
         </p>
       )}
-      {/* @everyone pinned at the bottom — permissions only, never draggable. */}
       {everyoneRole && (
         <div className={cn("mt-1 pt-1 border-t border-border", selectedId === everyoneRole.id && "")}>
           <button

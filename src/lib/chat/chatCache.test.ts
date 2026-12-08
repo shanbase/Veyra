@@ -7,7 +7,6 @@ import {
   setCachedMessages,
 } from "./chatCache";
 
-// Minimal in-memory localStorage stub — Node has no Web Storage.
 function installLocalStorage() {
   const store = new Map<string, string>();
   const storage = {
@@ -44,15 +43,12 @@ describe("chatCache", () => {
   });
 
   it("rejects entries whose embedded key does not match the requested key", () => {
-    // Simulate a misrouted/corrupted write: envelope claims key "conv-a"
-    // but is stored under "conv-b"'s slot.
     const store = installLocalStorage();
     store.set(
       "veyra-cache:v2:msgs:conv-b",
       JSON.stringify({ t: Date.now(), k: "conv-a", v: [{ id: "leak" }] }),
     );
     expect(getCachedMessages("conv-b")).toBeNull();
-    // The poisoned entry is evicted so it cannot resurface.
     expect(store.has("veyra-cache:v2:msgs:conv-b")).toBe(false);
   });
 

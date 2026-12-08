@@ -16,7 +16,6 @@ describe("prependOlderMessages", () => {
 
   it("does not duplicate messages that are already loaded", () => {
     const prev = [msg("b", "2026-01-01T00:00:02Z"), msg("c", "2026-01-01T00:00:03Z")];
-    // Page overlaps at the boundary (cursor races / realtime inserts).
     const older = [msg("a", "2026-01-01T00:00:01Z"), msg("b", "2026-01-01T00:00:02Z")];
     const merged = prependOlderMessages(prev, older);
     expect(merged.map((m) => m.id)).toEqual(["a", "b", "c"]);
@@ -63,8 +62,6 @@ describe("mergeMessagePage", () => {
   });
 
   it("keeps messages from different conversations isolated by id", () => {
-    // Simulates the merge contract the component relies on: merging only ever
-    // combines rows that share the same id space (one conversation's table).
     const convA = [msg("a1", "2026-01-01T00:00:01Z")];
     const convB = [msg("b1", "2026-01-01T00:00:01Z")];
     const merged = mergeMessagePage(convA, convB);

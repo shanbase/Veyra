@@ -32,9 +32,7 @@ interface MobileActionSheetProps {
   onForward: (message: Message) => void;
   onReport: (message: Message) => void;
   onPin: (message: Message) => void;
-  /** Shown only inside server channels. */
   onThread?: (message: Message) => void;
-  /** Downloads the message's image/GIF/video attachment (Save item). */
   onSaveMedia?: (media: SavableMedia) => void;
 }
 
@@ -67,12 +65,9 @@ export function MobileActionSheet({
           const m = message;
           const own = m.sender_id === currentUserId;
           const close = onClose;
-          // Save shows only for image/GIF/video (and sticker) messages,
-          // matching the desktop menu.
           const savableMedia = firstSavableMedia(m.image_url);
           return (
             <div className="flex min-h-0 flex-col">
-              {/* Reactions row */}
               <div className="flex shrink-0 justify-around items-center px-3 pt-5 pb-3">
                 {EMOJI_OPTIONS.map((emoji) => (
                   <button
@@ -113,8 +108,6 @@ export function MobileActionSheet({
               </div>
               <div className="h-px shrink-0 bg-border/60 mx-3" />
 
-              {/* Action list — scrolls on short screens instead of
-                  pushing items off the bottom */}
               <div className="flex min-h-0 flex-col overflow-y-auto py-2">
                 {savableMedia && onSaveMedia && (
                   <button
@@ -208,7 +201,6 @@ export function MobileActionSheet({
                     <span className="text-base">{m.is_pinned ? "Unpin message" : "Pin message"}</span>
                   </button>
                 )}
-                {/* Destructive actions last, grouped at the bottom */}
                 {(own || isSuperAdmin) && (
                   <button
                     type="button"

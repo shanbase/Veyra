@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { computeMenuPosition } from "./menuPosition";
 
 const WINDOW = { left: 0, top: 0, right: 1000, bottom: 800 };
-// A chat pane inset from the window (rail + sidebar + padding/gaps).
 const PANE = { left: 340, top: 12, right: 900, bottom: 700 };
 
 describe("computeMenuPosition", () => {
@@ -23,9 +22,7 @@ describe("computeMenuPosition", () => {
   });
 
   it("clamps inside a pane that starts away from the window origin", () => {
-    // Cursor at the pane's left edge: menu stays at the pane edge, not x=340-240.
     expect(computeMenuPosition(345, 100, 240, 320, PANE)).toEqual({ x: 348, y: 100 });
-    // Cursor at pane's right edge: flips, still inside the pane.
     expect(computeMenuPosition(880, 100, 240, 320, PANE)).toEqual({ x: 640, y: 100 });
   });
 

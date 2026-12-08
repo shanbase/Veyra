@@ -1,10 +1,3 @@
-// Presence + channel broadcast over the self-hosted WebSocket relay.
-//
-// Mirrors the semantics Veyra's Supabase presence channels provided
-// (presence:<id> / global-presence) but rides the same VeyraWebSocketClient
-// connection used for db-change events — so mobile clients whose Supabase
-// socket dies keep accurate online status. Falls back transparently: hooks
-// check wsPresenceSupported() and use the Supabase path when false.
 import {
   ensureRealtimeWebSocket,
   getRealtimeWebSocket,
@@ -25,8 +18,6 @@ interface ChannelReg {
 }
 
 const channels = new Map<string, ChannelReg>();
-// Broadcast events ride ordinary topic subscriptions; namespace them so they
-// can never collide with db-change topics.
 const broadcastTopic = (channel: string) => `wsb:${channel}`;
 
 let listenersRegistered = false;
@@ -66,8 +57,6 @@ function registerGlobalListeners() {
   });
 
   onWebSocketReconnect(() => {
-    // The relay keeps no presence state across reconnects — re-join every
-    // channel this client still cares about.
     const ws = getRealtimeWebSocket();
     if (!ws || !isRealtimeWebSocketConnected()) return;
     for (const [channel, reg] of channels) {
@@ -82,9 +71,6 @@ export function wsPresenceSupported(): boolean {
   return isWebSocketRealtimeAvailable();
 }
 
-// Join (or add a listener to) a presence channel. `state` is published as the
-// client's own presence entry (e.g. { user_id, online_at }). Returns a cleanup
-// function; the channel is fully left once the last listener detaches.
 export function joinWsPresenceChannel(
   channel: string,
   state: PresenceEntry,
@@ -128,7 +114,6 @@ export function joinWsPresenceChannel(
   };
 }
 
-// Refresh the published presence state (heartbeat callers).
 export function updateWsPresenceState(channel: string, state: PresenceEntry): void {
   const reg = channels.get(channel);
   if (!reg) return;
@@ -136,12 +121,10 @@ export function updateWsPresenceState(channel: string, state: PresenceEntry): vo
   getRealtimeWebSocket()?.presenceUpdate(channel, reg.state);
 }
 
-// Fire-and-forget broadcast to other members of the channel (typing, etc).
 export function sendWsChannelBroadcast(channel: string, event: string, payload: unknown): void {
   getRealtimeWebSocket()?.broadcast(broadcastTopic(channel), event, payload);
 }
 
-// Subscribe to a broadcast event on a joined channel.
 export function onWsChannelBroadcast(
   channel: string,
   event: string,

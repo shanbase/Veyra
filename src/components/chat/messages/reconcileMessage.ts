@@ -11,20 +11,12 @@ export interface PendingOutgoingMessage {
 
 export interface ReconcileMessageDeps {
   userId: string | undefined;
-  // Tracks which conversation async work belongs to. The functional
-  // setMessages updater may run after a conversation switch, so it
-  // re-validates against the conversation captured at call time.
   activeConversationRef: MutableRefObject<string | null>;
   messagesRef: MutableRefObject<Message[]>;
   pendingOutgoingMessagesRef: MutableRefObject<Map<string, PendingOutgoingMessage>>;
   setMessages: Dispatch<SetStateAction<Message[]>>;
 }
 
-// Merges a realtime-confirmed message into the visible list: dedupes by id,
-// replaces matching optimistic "sending" entries, and keeps chronological
-// order. Callers must invoke this only while the owning conversation is
-// active (the realtime handlers check isCurrent() first); the updater
-// re-checks so a deferred execution cannot touch a different conversation.
 export function reconcileLiveMessage(
   incoming: Message,
   matchImageUrl: string | null,

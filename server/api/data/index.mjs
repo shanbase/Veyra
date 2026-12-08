@@ -8,9 +8,6 @@ export { columnsFor, TABLES } from './schema.mjs';
 export { policy } from './policies.mjs';
 export { queryDataUncached } from './queries.mjs';
 
-// A stale schema cache (pre-migration column map) surfaces as
-// 'Unsupported column: <name>'. Refresh that table's columns once and retry —
-// genuinely unknown columns simply fail again on the second pass.
 async function queryDataWithSchemaRetry(userId, payload) {
   try {
     return await queryDataUncached(userId, payload);
@@ -24,8 +21,6 @@ async function queryDataWithSchemaRetry(userId, payload) {
 export async function queryData(userId, payload) {
   const table = payload?.table;
   const operation = payload?.operation || 'select';
-  // Decryption happens after the Redis read cache so cached payloads only ever
-  // contain ciphertext, never plaintext message content.
   const withDecryptedData = (result) => {
     if (result && result.data != null) result.data = decryptRowsForTable(table, result.data);
     return result;

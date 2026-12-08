@@ -21,8 +21,6 @@ function isTextFile(meta: FileMeta): boolean {
   return !!ext && TEXT_EXTENSIONS.includes(ext);
 }
 
-// Signed URLs expire (~1h). Re-sign at click time so a stale cached URL
-// never strands the download on an "unauthorized" page.
 function handleFileDownload(event: MouseEvent<HTMLAnchorElement>, url: string) {
   event.preventDefault();
   void signChatUrl(url)
@@ -40,7 +38,6 @@ export function MessageTextPreview({ meta }: { meta: FileMeta }) {
     let cancelled = false;
     setLoading(true);
     setError(false);
-    // Signed URLs expire — if the cached one is dead, re-sign once and retry.
     const load = async () => {
       let res = await fetch(meta.url);
       if (!res.ok) {

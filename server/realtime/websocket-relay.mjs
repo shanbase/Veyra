@@ -36,10 +36,6 @@ async function connectRedis() {
   }
 }
 
-// Durable copy for stream-consuming relays: one stream entry per publish call
-// (a JSON array of the same event objects sent over pub/sub). Written before
-// the pub/sub fan-out so a relay restart never loses events — the consumer
-// group redelivers anything not yet acked.
 async function enqueueRealtimeStream(events) {
   if (!events.length) return;
   if (!await connectRedis()) return;

@@ -13,9 +13,6 @@ function deviceId(): string {
   return id;
 }
 
-// The user the push listeners are currently bound to. FCM delivers to the
-// token, not the account, so the API reassigns a token to the newest account
-// that registers it (see native_push_tokens handling in server/api/data.mjs).
 let boundUserId: string | null = null;
 let listenersRegistered = false;
 
@@ -43,19 +40,13 @@ async function saveToken(userId: string, token: string) {
   }
 }
 
-// Registers for FCM push on native Android (and iOS if added later) and stores
-// the device token in native_push_tokens so the API can fan out notifications.
-// Safe to call repeatedly — listeners are attached once and always resolve the
-// CURRENT user, so signing in as a different account rebinds delivery.
 export async function registerNativePush(userId: string): Promise<void> {
   if (!Capacitor.isNativePlatform() || !userId) return;
 
   boundUserId = userId;
 
   if (listenersRegistered) {
-    // Re-register so FCM re-emits the token and it is stored under the new
-    // account (the 'registration' listener resolves boundUserId at call time).
-    try { await PushNotifications.register(); } catch { /* already registered */ }
+    try { await PushNotifications.register(); } catch { void 0; }
     return;
   }
   listenersRegistered = true;

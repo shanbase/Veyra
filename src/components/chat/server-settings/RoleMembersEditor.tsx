@@ -20,8 +20,6 @@ interface RoleMembersEditorProps {
 
 const displayName = (m: ServerMember) => m.nickname || m.display_name || m.username;
 
-// Discord-style member list inside the role editor: shows who has the role and
-// lets managers add/remove members without leaving the Roles section.
 export function RoleMembersEditor({ detail, role, canManage, onChanged }: RoleMembersEditorProps) {
   const [addOpen, setAddOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -31,7 +29,6 @@ export function RoleMembersEditor({ detail, role, canManage, onChanged }: RoleMe
 
   const withRole = useMemo(
     () => detail.members.filter(hasRole).sort((a, b) => displayName(a).localeCompare(displayName(b))),
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [detail.members, role.id],
   );
   const withoutRole = useMemo(() => {
@@ -40,7 +37,6 @@ export function RoleMembersEditor({ detail, role, canManage, onChanged }: RoleMe
       .filter((m) => !hasRole(m))
       .filter((m) => !q || displayName(m).toLowerCase().includes(q) || (m.username || "").toLowerCase().includes(q))
       .sort((a, b) => displayName(a).localeCompare(displayName(b)));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.members, role.id, query]);
 
   const applyRole = async (m: ServerMember, add: boolean) => {

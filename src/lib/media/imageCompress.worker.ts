@@ -1,6 +1,3 @@
-// Web Worker for image compression
-// Runs canvas operations off the main thread to keep UI responsive
-
 const MAX_DIMENSION = 1920;
 const TARGET_QUALITY = 0.82;
 const MIN_SAVINGS_RATIO = 0.9;

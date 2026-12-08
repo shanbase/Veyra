@@ -1,7 +1,3 @@
-// Lightweight client-side cooldown helper backed by localStorage.
-// NOTE: This is best-effort spam protection only — it can be bypassed by
-// clearing storage. Use server-side limits for security-critical rate limits.
-
 export const getCooldownRemaining = (key: string): number => {
   if (typeof window === "undefined") return 0;
   const until = Number(localStorage.getItem(key)) || 0;
@@ -21,7 +17,6 @@ export const formatCooldown = (ms: number): string => {
   return r > 0 ? `${m}m ${r}s` : `${m}m`;
 };
 
-// Reactive countdown hook
 import { useEffect, useState } from "react";
 
 export const useCooldown = (key: string) => {

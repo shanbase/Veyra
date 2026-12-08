@@ -73,7 +73,6 @@ export function ChannelPermissionsDialog({ open, onOpenChange, scope, detail, on
       setDeny(0n);
       void refresh();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, scopeId, isCategory]);
 
   const customRoles = useMemo(
@@ -81,7 +80,6 @@ export function ChannelPermissionsDialog({ open, onOpenChange, scope, detail, on
     [detail.roles],
   );
 
-  // Targets not yet overwritten, plus all targets for editing existing rows.
   const availableTargets = useMemo<EditorTarget[]>(() => {
     const used = new Set(overwrites.map((o) => (o.role_id ? `r:${o.role_id}` : `m:${o.member_id}`)));
     const list: EditorTarget[] = [];

@@ -1,8 +1,3 @@
-// GIF favorites for the picker. localStorage is the instant-read cache; the
-// server (gif_favorites table, AES-256-GCM encrypted payload) is the source of
-// truth so favorites follow the account across devices. hydrateGifFavorites()
-// merges the two once per session — local-only entries are pushed up, server
-// entries fill the cache.
 import { apiFetch } from "@/lib/api/nativeSession";
 import type { GifItem } from "./giphy";
 
@@ -29,9 +24,7 @@ function isGifItem(value: unknown): value is GifItem {
 function write(items: GifItem[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(items.slice(0, MAX_FAVORITES)));
-  } catch {
-    // Storage full or unavailable — favorites just won't persist locally.
-  }
+  } catch { void 0; }
   listeners.forEach((listener) => listener());
 }
 
@@ -51,7 +44,7 @@ function persistRemote(gif: GifItem, favorite: boolean) {
         body: JSON.stringify({ gif }),
       })
     : apiFetch(`/api/gif-favorites/${encodeURIComponent(gif.id)}`, { method: "DELETE" });
-  void request.catch(() => hydrateGifFavorites()); // resync on failure
+  void request.catch(() => hydrateGifFavorites());
 }
 
 export function toggleFavoriteGif(gif: GifItem): boolean {
@@ -68,7 +61,6 @@ export function toggleFavoriteGif(gif: GifItem): boolean {
   return true;
 }
 
-/** Pulls server favorites into the cache and uploads any local-only ones. */
 export function hydrateGifFavorites(): Promise<void> {
   hydratePromise ??= (async () => {
     try {
@@ -78,8 +70,6 @@ export function hydrateGifFavorites(): Promise<void> {
       const remote = (body.favorites || []).filter(isGifItem);
       const remoteIds = new Set(remote.map((gif) => gif.id));
       const localOnly = read().filter((gif) => !remoteIds.has(gif.id));
-      // Push local-only favorites up (covers favorites made before sync
-      // existed or while offline). Sequential is fine — at most ~100 small POSTs.
       for (const gif of localOnly.slice(0, MAX_FAVORITES)) {
         try {
           await apiFetch("/api/gif-favorites", {
@@ -87,18 +77,15 @@ export function hydrateGifFavorites(): Promise<void> {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ gif }),
           });
-        } catch { /* keep going — next hydrate retries */ }
+        } catch { void 0; }
       }
       const merged = [...remote, ...localOnly].slice(0, MAX_FAVORITES);
-      // Only rewrite + notify when the merged set actually differs.
       const current = read();
       const same =
         current.length === merged.length &&
         current.every((gif, i) => gif.id === merged[i]?.id);
       if (!same) write(merged);
-    } catch {
-      // Offline or endpoint missing — local cache stays authoritative.
-    }
+    } catch { void 0; }
   })();
   return hydratePromise;
 }

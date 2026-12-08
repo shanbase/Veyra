@@ -17,8 +17,6 @@ import { cn } from "@/lib/utils";
 import { firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 import { computeMenuPosition, type MenuBounds } from "./menuPosition";
 
-// The four quick-react emojis shown at the top of the menu — the most-used
-// reactions in the app's emoji set.
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮"] as const;
 
 export interface ActionMenuMessage {
@@ -34,8 +32,6 @@ export interface MessageActionMenuState {
   x: number;
   y: number;
   message: ActionMenuMessage;
-  /** Media actually right-clicked, when the click landed on sent media.
-   * Wins over the message's first attachment for the Save item. */
   media?: SavableMedia | null;
 }
 
@@ -44,9 +40,7 @@ interface MessageActionMenuProps {
   isOwn: boolean;
   isSuperAdmin: boolean;
   canPost: boolean;
-  /** Show the thread action — only meaningful inside server channels. */
   showThreadAction?: boolean;
-  /** Visible area the menu must stay inside (the chat scroll viewport). */
   getBounds?: () => MenuBounds | null;
   onAction: (action: string) => void;
   onClose: () => void;
@@ -93,8 +87,6 @@ export function MessageActionMenu({
   const menuRef = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: 0, y: 0 });
 
-  // Open at the cursor like a native context menu: below-right, flipping
-  // near the bounds' edges, then clamped (see menuPosition.ts).
   useLayoutEffect(() => {
     if (!state) return;
     const el = menuRef.current;
@@ -114,8 +106,6 @@ export function MessageActionMenu({
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
-    // Like a native context menu, dismiss when the page moves under it:
-    // any scroll (except scrolling the menu's own list) or a resize.
     const onScroll = (event: Event) => {
       if (menuRef.current?.contains(event.target as Node)) return;
       onClose();
@@ -133,18 +123,12 @@ export function MessageActionMenu({
   if (!state) return null;
 
   const canModerate = isOwn || isSuperAdmin;
-  // Save only applies to image/GIF/video (and sticker) attachments — the
-  // clicked media when right-clicking media itself, else the first one.
   const savableMedia = state.media ?? firstSavableMedia(state.message.image_url);
   const run = (action: string) => {
     onAction(action);
     onClose();
   };
 
-  // Portal to <body>: the chat pane's backdrop-blur makes it a containing
-  // block for fixed descendants, which offset viewport (clientX/Y)
-  // coordinates by the pane's position — the menu landed far from the
-  // cursor. At body level, fixed means the window, as intended.
   return createPortal(
     <>
       <div className="fixed inset-0 z-[60]" onClick={onClose} onContextMenu={(e) => { e.preventDefault(); onClose(); }} />
@@ -155,7 +139,6 @@ export function MessageActionMenu({
         className="fixed z-[61] flex max-h-[min(70vh,calc(100vh-16px))] w-60 flex-col overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"
       >
         <div className="shrink-0 overflow-y-auto">
-          {/* Quick reactions */}
           <div className="flex items-center justify-center gap-1 px-2 py-2">
             {QUICK_REACTIONS.map((emoji) => (
               <button

@@ -1,12 +1,6 @@
 import { create } from "zustand";
 import { listMyServers, listMyExpressions, listServerEmojis, listServerStickers, type ServerSummary, type ServerEmoji, type ServerSticker } from "@/lib/chat/servers";
 
-// One shared store for every server the signed-in user belongs to. Custom
-// emoji and stickers are usable anywhere (DMs, groups, global, other
-// servers) as long as you're a member of the owning server — the same rule
-// Discord uses. Rendering resolves names against this map; sending a custom
-// emoji inserts its :shortcode:, sending a sticker attaches a sticker: ref.
-
 export interface GatewayServer {
   id: string;
   name: string;
@@ -16,10 +10,8 @@ export interface GatewayServer {
 interface ExpressionsState {
   userId: string | null;
   servers: GatewayServer[];
-  /** serverId -> emojis (loaded per server on demand / in bulk for rendering). */
   emojisByServer: Record<string, ServerEmoji[]>;
   stickersByServer: Record<string, ServerSticker[]>;
-  /** shortcode name -> image url, merged across all joined servers. */
   emojiMap: Record<string, string>;
   loading: boolean;
   loadedForUserId: string | null;
@@ -41,7 +33,6 @@ function buildEmojiMap(emojisByServer: Record<string, ServerEmoji[]>): Record<st
   const map: Record<string, string> = {};
   for (const list of Object.values(emojisByServer)) {
     for (const e of list) {
-      // First server wins on a name clash; later servers just add theirs.
       if (!(e.name in map)) map[e.name] = e.url;
     }
   }
@@ -68,11 +59,9 @@ export const useExpressions = create<ExpressionsState>((set, get) => ({
     inflight = (async () => {
       try {
         const servers: ServerSummary[] = await listMyServers();
-        if (get().userId !== userId) return; // signed out / switched mid-load
+        if (get().userId !== userId) return;
         const gateway: GatewayServer[] = servers.map((s) => ({ id: s.id, name: s.name, icon_url: s.icon_url }));
         set({ servers: gateway, loadedForUserId: userId });
-        // One bulk RPC fills every server's set at once; rendering picks the
-        // map up as soon as it lands.
         const { emojis, stickers } = await listMyExpressions().catch(() => ({ emojis: [] as ServerEmoji[], stickers: [] as ServerSticker[] }));
         if (get().userId !== userId) return;
         const emojisByServer: Record<string, ServerEmoji[]> = {};
@@ -89,7 +78,6 @@ export const useExpressions = create<ExpressionsState>((set, get) => ({
           emojiMap: buildEmojiMap(emojisByServer),
         });
       } catch {
-        // Non-fatal: picker lazily loads per-server sets on open.
         if (get().userId === userId) set({ loadedForUserId: userId });
       } finally {
         if (get().userId === userId) set({ loading: false });
@@ -114,9 +102,7 @@ export const useExpressions = create<ExpressionsState>((set, get) => ({
         stickersByServer: { ...cur.stickersByServer, [serverId]: stickers },
         emojiMap: buildEmojiMap(emojisByServer),
       });
-    } catch {
-      // surfaced by callers via empty lists
-    }
+    } catch { void 0; }
   },
 
   reset: () => {

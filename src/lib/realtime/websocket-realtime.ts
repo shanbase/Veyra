@@ -1,6 +1,3 @@
-// WebSocket realtime client for Veyra
-// Connects to the custom WebSocket server for real-time updates
-
 export interface WebSocketMessage {
   type: 'db-change' | 'connected' | 'subscribed' | 'unsubscribed' | 'pong'
     | 'presence-sync' | 'broadcast';
@@ -14,13 +11,7 @@ export interface WebSocketMessage {
 
 export interface WebSocketClientOptions {
   url: string;
-  // Fetches a short-lived per-user ticket from the API before each connect
-  // (and reconnect). Veyra's own WS hub verifies it and binds the socket to
-  // that user.
   ticketProvider?: () => Promise<string | null>;
-  // Legacy shared secret for the shanbase/postgresql relay, which still
-  // authenticates with a static ?token=. Both params are sent when present —
-  // each relay ignores the one it doesn't use.
   token?: string;
   userId?: string;
   onMessage?: (message: WebSocketMessage) => void;
@@ -73,8 +64,6 @@ export class VeyraWebSocketClient {
   }
 
   private async openSocket(): Promise<void> {
-    // A fresh ticket per (re)connect keeps long-lived sessions authorized and
-    // binds the socket to whoever is signed in right now.
     let ticket: string | null = null;
     try {
       ticket = this.ticketProvider ? await this.ticketProvider() : null;
@@ -85,8 +74,6 @@ export class VeyraWebSocketClient {
       this.isConnecting = false;
       return;
     }
-    // Either credential is enough: our hub needs the ticket, the
-    // postgresql relay only needs the static token.
     if (!ticket && !this.token) {
       this.isConnecting = false;
       this.scheduleReconnect();
@@ -121,9 +108,6 @@ export class VeyraWebSocketClient {
         this.isConnecting = false;
         this.stopPing();
 
-        // Only surface a disconnect when the socket is really going away —
-        // a transient drop that scheduleReconnect will retry must not flip
-        // callers into their permanent fallback path.
         if (this.shouldReconnect && event.code !== 1000) {
           this.scheduleReconnect();
         } else {
@@ -132,7 +116,6 @@ export class VeyraWebSocketClient {
       };
 
       this.ws.onerror = (error) => {
-        // Fires on every transient reconnect attempt — warn, don't error.
         console.warn('WebSocket error:', error);
         this.onError?.(error);
       };
@@ -153,9 +136,6 @@ export class VeyraWebSocketClient {
     }
 
     if (this.ws) {
-      // Intentional close: detach handlers first so onclose doesn't report a
-      // disconnect (callers like setMariaDbRealtimeUserId reconnect right
-      // after and must not trip the permanent Supabase fallback).
       this.ws.onclose = null;
       this.ws.onmessage = null;
       this.ws.onerror = null;
@@ -203,8 +183,6 @@ export class VeyraWebSocketClient {
   private scheduleReconnect(): void {
     if (this.reconnectAttempts >= this.maxReconnectAttempts) {
       console.warn('Max reconnection attempts reached');
-      // Surface as a disconnect so callers can fall back to Supabase Realtime
-      // instead of sitting on dead mock channels forever.
       this.onDisconnect?.();
       return;
     }
@@ -223,7 +201,7 @@ export class VeyraWebSocketClient {
       if (this.ws?.readyState === WebSocket.OPEN) {
         this.ws.send(JSON.stringify({ type: 'ping' }));
       }
-    }, 30000); // Ping every 30 seconds
+    }, 30000);
   }
 
   private stopPing(): void {
@@ -238,7 +216,6 @@ export class VeyraWebSocketClient {
   }
 }
 
-// Singleton instance for the app
 let wsClient: VeyraWebSocketClient | null = null;
 
 export function getWebSocketClient(): VeyraWebSocketClient | null {

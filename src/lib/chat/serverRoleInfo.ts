@@ -1,9 +1,5 @@
 import type { ServerDetail, ServerRole } from "./servers";
 
-// Per-user role presentation for a server channel: the color Discord would
-// paint the username with (highest role carrying a color), the highest
-// assigned role's name (for the little chip next to the name), the server
-// nickname, and whether the user owns the server.
 export interface ServerMemberRoleInfo {
   color: string | null;
   roleName: string | null;

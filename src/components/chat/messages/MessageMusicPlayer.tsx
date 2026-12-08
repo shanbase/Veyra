@@ -69,7 +69,6 @@ export function MessageMusicPlayer({ meta }: { meta: MusicMeta }) {
 
   const progress = duration > 0 ? (current / duration) * 100 : 0;
 
-  // deterministic pseudo-random bar heights based on file name
   const bars = Array.from({ length: BAR_COUNT }, (_, i) => {
     const seed = (meta.name.charCodeAt(i % meta.name.length) + i * 17) % 100;
     return 30 + (seed % 70);
@@ -106,7 +105,6 @@ export function MessageMusicPlayer({ meta }: { meta: MusicMeta }) {
         </Button>
       </div>
 
-      {/* Waveform / seek */}
       <div
         className="relative mt-3 h-10 flex items-center gap-[2px] cursor-pointer select-none"
         onClick={(e) => {

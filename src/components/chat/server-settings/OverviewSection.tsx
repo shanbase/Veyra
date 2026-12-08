@@ -13,7 +13,6 @@ import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { cn } from "@/lib/utils";
 
-/** Fill-friendly signed <img> — hides alt text until the bitmap is ready. */
 function SignedFillImage({ src, alt, className }: { src: string; alt: string; className?: string }) {
   const signed = useSignedChatUrl(src);
   const [loaded, setLoaded] = useState(false);
@@ -62,8 +61,6 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
   const uploadFor = async (file: File, folder: string) => {
     const compressed = await compressImageForUpload(file);
     const ext = compressed.name.split(".").pop() || "webp";
-    // chat-upload requires <user_id>/<scope>/<file>; 'global' keeps server
-    // art world-readable like Discord CDN links.
     const fileName = `${user?.id}/global/${folder}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
     return uploadChatMedia("chat-images", fileName, compressed);
   };
@@ -118,7 +115,6 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
         </p>
       </div>
 
-      {/* Banner preview */}
       <div className="relative h-36 rounded-xl overflow-hidden border border-border bg-sidebar-accent">
         {bannerPreview ? (
           <SignedFillImage src={bannerPreview} alt="Server banner" className="h-full w-full object-cover" />

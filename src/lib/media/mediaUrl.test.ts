@@ -76,7 +76,6 @@ describe("signChatUrl / signMessageMedia", () => {
   it("signs a storage url through the chat-read endpoint", async () => {
     const signed = "https://example.supabase.co/storage/v1/object/sign/chat-images/signed.png?token=abc";
     mockedApiFetch.mockResolvedValueOnce(okJson({ url: signed }));
-    // Unique path per run avoids the module-level signed-url cache.
     const url = STORAGE_URL.replace("pic.png", `sign-${Date.now()}-${Math.random()}.png`);
     expect(await signChatUrl(url)).toBe(signed);
     expect(mockedApiFetch).toHaveBeenCalledWith(
@@ -178,11 +177,10 @@ describe("prefetchChatUrls", () => {
       Array.from({ length: n }, (_, i) =>
         STORAGE_URL.replace("pic.png", `batch-${Date.now()}-${Math.random()}-${i}.png`),
       );
-    const urls = make(120); // forces multiple 50-item chunks
+    const urls = make(120);
     await prefetchChatUrls(urls);
     expect(mockedApiFetch).toHaveBeenCalledTimes(3);
 
-    // A subsequent signChatUrl for a prefetched url resolves from cache.
     mockedApiFetch.mockClear();
     expect(await signChatUrl(urls[0])).toContain("signed:");
     expect(mockedApiFetch).not.toHaveBeenCalled();

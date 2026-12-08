@@ -43,8 +43,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const navigate = useNavigate();
   const params = useParams();
   const [searchParams] = useSearchParams();
-  // SWR bundle: cached paint + background refresh. Realtime bursts are
-  // debounced into one refresh instead of a full refetch per event.
   const { bundle, refresh: refreshBundle } = useServerBundle(serverId);
   const detail = bundle?.detail ?? null;
   const categories = useMemo(() => bundle?.categories ?? [], [bundle]);
@@ -76,7 +74,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     }
   }, [refreshBundle, navigate]);
 
-  // Initial load error → bounce home (only when nothing is cached).
   useEffect(() => {
     if (bundle) return;
     let cancelled = false;
@@ -84,11 +81,8 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
       if (!cancelled) navigate("/chat", { replace: true });
     });
     return () => { cancelled = true; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverId]);
 
-  // Live refresh on server realtime events — debounced: a burst of change
-  // notices (e.g. layout reorder touching many rows) collapses to one fetch.
   useEffect(() => {
     const scheduleRefresh = () => {
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
@@ -163,7 +157,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
           className="flex items-center gap-1.5 flex-1 min-w-0 text-left"
           onClick={() => onSelectChannel(channel.id)}
           onMouseEnter={() => {
-            // warm the chat cache like DM prefetch
             void import("@/components/chat/messages/messagePrefetch").then((m) =>
               m.prefetchConversationMessages(channel.id, { showReceipts: false }),
             );
@@ -217,7 +210,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
 
   return (
     <div className="w-60 flex-shrink-0 bg-sidebar/50 border-r border-sidebar-border flex flex-col h-full">
-      {/* Server header */}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button className="flex items-center gap-2 px-4 h-12 border-b border-sidebar-border hover:bg-sidebar-accent/50 transition-colors w-full text-left flex-shrink-0">
@@ -250,12 +242,10 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
 
       <ScrollArea className="flex-1">
         <div className="py-2">
-          {/* Uncategorised channels */}
           {uncategorized.length > 0 && (
             <div className="space-y-0.5">{uncategorized.map(channelRow)}</div>
           )}
 
-          {/* Categories */}
           {categories.map((cat) => {
             const isCollapsed = !!collapsed[cat.id];
             const catChannels = byCategory.get(cat.id) || [];
@@ -323,7 +313,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         </div>
       </ScrollArea>
 
-      {/* Bottom bar: server name + member count */}
       <div className="border-t border-sidebar-border px-3 py-2 flex items-center gap-2 flex-shrink-0">
         <div className="flex-1 min-w-0">
           <p className="text-xs font-medium truncate">{detail.server.name}</p>
@@ -364,7 +353,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         />
       )}
 
-      {/* Rename category dialog */}
       <Dialog open={!!renamingCategory} onOpenChange={(open) => !open && setRenamingCategory(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -420,7 +408,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         </DialogContent>
       </Dialog>
 
-      {/* Delete category confirm */}
       <AlertDialog open={!!deletingCategory} onOpenChange={(open) => !open && setDeletingCategory(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -455,7 +442,6 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Rename channel dialog */}
       <Dialog open={!!renamingChannel} onOpenChange={(open) => !open && setRenamingChannel(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>

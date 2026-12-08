@@ -1,6 +1,3 @@
-// Generated from emojibase-data (github/iamcal/emojibase/cldr/joypixels shortcode sets).
-// Maps :shortcode: -> unicode emoji for universal emoji shortcodes in messages.
-// Server custom emoji take precedence over these at render time.
 export const EMOJI_SHORTCODES: Record<string, string> = {
   "-1": "👎️",
   "+1": "👍️",

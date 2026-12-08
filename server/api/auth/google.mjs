@@ -67,8 +67,6 @@ async function createOrVerifyGoogleUser(profile) {
           [userId, username, displayName, badges],
         );
       } catch (error) {
-        // A concurrent first-login for the same account can win the profile
-        // insert; only swallow genuine duplicate-key races.
         if (error?.code !== 'ER_DUP_ENTRY') throw error;
         const [existing] = await connection.execute('SELECT id FROM profiles WHERE id = ? LIMIT 1', [userId]);
         if (!existing.length) throw error;

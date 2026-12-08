@@ -13,13 +13,6 @@ const MAX_RETRIES = 6;
 const RETRY_BASE_MS = 500;
 const RETRY_MAX_MS = 10_000;
 
-/**
- * Chat video thumbnail: muted inline preview that opens a lightbox on click.
- * Self-heals like ChatImage — on error it re-signs the storage URL and retries
- * with backoff. Stays invisible until the first frame is ready so users see a
- * shimmer instead of a black box or broken player, which is especially
- * noticeable on mobile connections.
- */
 export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
   const [loaded, setLoaded] = useState(false);
@@ -51,9 +44,7 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
       try {
         const fresh = await signChatUrl(src);
         setCurrentSrc(fresh + (fresh.includes("?") ? "&" : "?") + "r=" + Date.now());
-      } catch {
-        /* further errors may retry until MAX_RETRIES */
-      }
+      } catch { void 0; }
     }, delay);
   };
 
@@ -67,10 +58,6 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
 
   return (
     <div
-      // The whole thumbnail (including the play overlay, which sits above
-      // the <video>) is the right-click target for the menu's Save item;
-      // data-media-url carries the resolved src since currentSrc is
-      // unreliable pre-metadata.
       data-save-media="video"
       data-media-url={currentSrc}
       className="relative h-40 w-full max-w-md cursor-pointer overflow-hidden rounded-lg bg-muted/40"

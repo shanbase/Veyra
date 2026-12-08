@@ -38,8 +38,6 @@ export function MembersSection({
   const [busyUser, setBusyUser] = useState<string | null>(null);
   const [nickTarget, setNickTarget] = useState<ServerMember | null>(null);
   const [nickValue, setNickValue] = useState("");
-  // Store the user id, not the member object — detail refreshes replace member
-  // objects, and a stale snapshot would show outdated role_ids forever.
   const [rolesTargetId, setRolesTargetId] = useState<string | null>(null);
   const [kickTarget, setKickTarget] = useState<ServerMember | null>(null);
   const [transferTarget, setTransferTarget] = useState<ServerMember | null>(null);
@@ -127,8 +125,6 @@ export function MembersSection({
   };
 
   const toggleRole = async (m: ServerMember, roleId: string, checked: boolean) => {
-    // Always compute from the freshest member data — detail may have refreshed
-    // since the dialog opened, and stale role_ids would drop other assignments.
     const fresh = detail.members.find((x) => x.user_id === m.user_id) || m;
     const current = new Set(memberRoleIds(fresh));
     if (checked) current.add(roleId); else current.delete(roleId);
@@ -251,7 +247,6 @@ export function MembersSection({
         )}
       </div>
 
-      {/* Change nickname */}
       <Dialog open={!!nickTarget} onOpenChange={(o) => !o && setNickTarget(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -277,7 +272,6 @@ export function MembersSection({
         </DialogContent>
       </Dialog>
 
-      {/* Manage roles */}
       <Dialog open={!!rolesTarget} onOpenChange={(o) => !o && setRolesTargetId(null)}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -317,7 +311,6 @@ export function MembersSection({
         </DialogContent>
       </Dialog>
 
-      {/* Kick confirm */}
       <AlertDialog open={!!kickTarget} onOpenChange={(o) => !o && setKickTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -339,7 +332,6 @@ export function MembersSection({
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Transfer ownership */}
       <AlertDialog open={!!transferTarget} onOpenChange={(o) => !o && setTransferTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

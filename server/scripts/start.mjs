@@ -1,14 +1,11 @@
 import { appendFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
-// Boot wrapper for hosted platforms (Altare etc.) whose deploy console does
-// not reliably stream app stdout. Diagnostics go to stderr AND
-// startup-debug.log in the app root so they can be read via the file manager.
 const logFile = fileURLToPath(new URL('../startup-debug.log', import.meta.url));
 
 function log(...args) {
   const line = `${new Date().toISOString()} ${args.map((a) => (a instanceof Error ? (a.stack || a.message) : String(a))).join(' ')}`;
-  try { appendFileSync(logFile, line + '\n'); } catch { /* ignore */ }
+  try { appendFileSync(logFile, line + '\n'); } catch {  }
   console.log(line);
 }
 

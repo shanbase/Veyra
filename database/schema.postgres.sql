@@ -549,7 +549,6 @@ CREATE TABLE IF NOT EXISTS server_categories (
 CREATE INDEX IF NOT EXISTS idx_server_categories_server ON server_categories (server_id, position);
 CREATE INDEX IF NOT EXISTS idx_server_members_server ON server_members (server_id, joined_at);
 CREATE INDEX IF NOT EXISTS idx_smr_server_role ON server_member_roles (server_id, role_id);
-CREATE INDEX IF NOT EXISTS idx_overwrites_role ON channel_overwrites (role_id);
 
 -- Default-category backfill: every server gets a "Text Channels" category and
 -- its uncategorized channels move into it. Idempotent — safe on every migrate.
@@ -596,6 +595,7 @@ CREATE TABLE IF NOT EXISTS channel_overwrites (
   CONSTRAINT fk_overwrites_role FOREIGN KEY (role_id) REFERENCES server_roles(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_overwrites_conversation ON channel_overwrites (conversation_id);
+CREATE INDEX IF NOT EXISTS idx_overwrites_role ON channel_overwrites (role_id);
 
 -- Category permission overwrites: same shape as channel_overwrites, applied
 -- to every channel in the category before channel-level overwrites (Discord
@@ -628,8 +628,6 @@ CREATE TABLE IF NOT EXISTS server_emojis (
 );
 CREATE INDEX IF NOT EXISTS idx_server_emojis_server ON server_emojis (server_id);
 
--- Custom server stickers: large expression images sent as sticker messages.
--- Usable in any chat by members of the owning server (validated on send).
 CREATE TABLE IF NOT EXISTS server_stickers (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
   server_id VARCHAR(36) NOT NULL,
@@ -643,7 +641,6 @@ CREATE TABLE IF NOT EXISTS server_stickers (
 );
 CREATE INDEX IF NOT EXISTS idx_server_stickers_server ON server_stickers (server_id);
 
--- Audit log: Discord-style record of administrative actions on a server.
 CREATE TABLE IF NOT EXISTS server_audit_log (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
   server_id VARCHAR(36) NOT NULL,

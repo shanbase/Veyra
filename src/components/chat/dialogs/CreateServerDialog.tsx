@@ -41,7 +41,6 @@ export function CreateServerDialog({ open, onOpenChange, onCreated }: CreateServ
       if (!user?.id) throw new Error("Sign in to upload a server icon");
       const compressed = await compressImageForUpload(file);
       const ext = compressed.name.split(".").pop() || "webp";
-      // chat-upload requires <user_id>/<scope>/<file>; match OverviewSection.
       const fileName = `${user.id}/global/server-icons/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
       const url = await uploadChatMedia("chat-images", fileName, compressed);
       setIconUrl(url);

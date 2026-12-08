@@ -45,8 +45,6 @@ describe("voice message payload codec", () => {
   });
 
   it("does not treat short numeric url tails as peaks", () => {
-    // A URL ending in :<digits> without a full peaks segment must not lose
-    // its tail — peaks require >=8 comma-separated values.
     const parsed = parseAudioBody("https://cdn.example.com/file:123:9");
     expect(parsed.url).toBe("https://cdn.example.com/file:123");
     expect(parsed.duration).toBe(9);

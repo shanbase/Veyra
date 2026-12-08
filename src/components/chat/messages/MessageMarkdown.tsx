@@ -3,35 +3,14 @@ import { EMOJI_SHORTCODES } from "@/lib/chat/emojiShortcodes";
 import { EmojiImage, EmojiText } from "@/components/chat/messages/EmojiImage";
 import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 
-/**
- * Discord-style markdown renderer.
- *
- * Supports:
- *  - *italic*, _italic_
- *  - **bold**, ***bold italic***
- *  - __underline__, __*underline italic*__, __**underline bold**__, __***underline bold italic***__
- *  - ~~strikethrough~~
- *  - `inline code` and ```multi-line code``` (with optional language)
- *  - ||spoiler||
- *  - > blockquote / >>> multiline blockquote
- *  - # / ## / ### headers, -# subtext
- *  - - / * unordered lists, 1. ordered lists
- *  - [label](url) masked links, plus bare http(s) URLs
- *  - \\x escapes
- */
-
 interface MessageMarkdownProps {
   content: string;
   isOwn?: boolean;
   className?: string;
-  /** Lowercased username of the viewer — used to color @mentions red when they target you. */
   myUsername?: string | null;
-  /** Inline node appended inside the last paragraph (e.g. hover timestamp). */
   suffix?: React.ReactNode;
-  /** Server custom emoji: shortcode name → image URL. Renders :name: as an image. */
   customEmojis?: Record<string, string>;
 }
-
 
 type InlineNode = string | React.ReactElement;
 
@@ -92,9 +71,6 @@ function Spoiler({ children }: { children: React.ReactNode }) {
   );
 }
 
-/**
- * Parse inline markdown into React nodes.
- */
 function parseInline(
   text: string,
   isOwn: boolean,
@@ -103,8 +79,6 @@ function parseInline(
   depth = 0,
   customEmojis?: Record<string, string>,
 ): InlineNode[] {
-  // Nested wrappers recurse — cap depth so pathological input like
-  // ****… can't overflow the stack; beyond the cap render as plain text.
   if (depth > 24) return [text];
   const nodes: InlineNode[] = [];
   let buffer = "";
@@ -113,15 +87,12 @@ function parseInline(
 
   const flushBuffer = () => {
     if (buffer.length === 0) return;
-    // auto-link bare URLs inside buffer
     const segments = buffer.split(new RegExp(URL_RE.source, "g"));
     segments.forEach((seg) => {
       if (!seg) return;
       if (URL_RE.test(seg)) {
         nodes.push(renderLink(seg, seg, isOwn, makeKey(keyPrefix + "-url", nodeIdx++)));
       } else {
-        // Discord-style: unicode emoji anywhere in plain text render as
-        // Twemoji images (same artwork the picker shows via TWITTER style).
         nodes.push(<EmojiText key={makeKey(keyPrefix + "-text", nodeIdx++)} text={seg} />);
       }
     });
@@ -133,16 +104,12 @@ function parseInline(
     nodes.push(node);
   };
 
-  // ordered list of inline tokens: [regexFromIndex, render]
-  // Each matcher returns { length, node } if matched at position i, else null.
   type Match = { length: number; node: React.ReactElement };
   const tryMatch = (): Match | null => {
-    // escape
     if (text[i] === "\\" && i + 1 < text.length) {
       const ch = text[i + 1];
       return { length: 2, node: <React.Fragment key={makeKey(keyPrefix + "-esc", nodeIdx++)}>{ch}</React.Fragment> };
     }
-    // emoji :shortcode: — server custom emoji win, then universal unicode emoji
     if (text[i] === ":") {
       const m = text.slice(i).match(/^:([a-z0-9_]{2,32}):/);
       if (m) {
@@ -171,7 +138,6 @@ function parseInline(
         }
       }
     }
-    // @mention / @everyone — word-boundary aware
     if (
       text[i] === "@" &&
       (i === 0 || !/[A-Za-z0-9_]/.test(text[i - 1]))
@@ -202,7 +168,6 @@ function parseInline(
       }
     }
 
-    // inline code `...`
     if (text[i] === "`") {
       const end = text.indexOf("`", i + 1);
       if (end > i + 1) {
@@ -220,7 +185,6 @@ function parseInline(
         };
       }
     }
-    // spoiler ||...||
     if (text.startsWith("||", i)) {
       const end = text.indexOf("||", i + 2);
       if (end > i + 2) {
@@ -235,7 +199,6 @@ function parseInline(
         };
       }
     }
-    // masked link [label](url)
     if (text[i] === "[") {
       const m = text.slice(i).match(/^\[([^\]\n]+)\]\(([^)\s]+)\)/);
       if (m) {
@@ -261,7 +224,6 @@ function parseInline(
         };
       }
     }
-    // wrappers — try longest first
     const wrappers: Array<{ open: string; close: string; wrap: (kids: InlineNode[]) => React.ReactElement }> = [
       {
         open: "__***",
@@ -336,7 +298,6 @@ function parseInline(
         }
       }
     }
-    // _italic_ (no underscore-in-word handling — keep simple)
     if (text[i] === "_") {
       const end = text.indexOf("_", i + 1);
       if (end > i + 1) {
@@ -389,7 +350,6 @@ function parseBlocks(content: string): Block[] {
   while (i < lines.length) {
     const line = lines[i];
 
-    // multi-line code block
     const fence = line.match(/^```([\w+-]*)\s*$/);
     if (fence) {
       const lang = fence[1] || null;
@@ -399,12 +359,11 @@ function parseBlocks(content: string): Block[] {
         codeLines.push(lines[i]);
         i += 1;
       }
-      if (i < lines.length) i += 1; // consume closing fence
+      if (i < lines.length) i += 1;
       blocks.push({ type: "code", lang, text: codeLines.join("\n") });
       continue;
     }
 
-    // >>> multi-line blockquote — everything until end becomes quote
     if (/^>>> /.test(line) || line === ">>>") {
       const first = line.replace(/^>>> ?/, "");
       const quoteLines: string[] = [];
@@ -418,7 +377,6 @@ function parseBlocks(content: string): Block[] {
       continue;
     }
 
-    // single-line blockquote
     if (/^> /.test(line) || line === ">") {
       const text = line.replace(/^> ?/, "");
       const prev = lastBlock();
@@ -431,7 +389,6 @@ function parseBlocks(content: string): Block[] {
       continue;
     }
 
-    // headers
     const h = line.match(/^(#{1,3}) (.*)$/);
     if (h) {
       blocks.push({ type: "h", level: h[1].length as 1 | 2 | 3, text: h[2] });
@@ -439,14 +396,12 @@ function parseBlocks(content: string): Block[] {
       continue;
     }
 
-    // subtext
     if (/^-# /.test(line)) {
       blocks.push({ type: "subtext", text: line.slice(3) });
       i += 1;
       continue;
     }
 
-    // unordered list
     const ul = line.match(/^\s*[-*] (.*)$/);
     if (ul) {
       const prev = lastBlock();
@@ -459,7 +414,6 @@ function parseBlocks(content: string): Block[] {
       continue;
     }
 
-    // ordered list
     const ol = line.match(/^\s*\d+\. (.*)$/);
     if (ol) {
       const prev = lastBlock();
@@ -472,7 +426,6 @@ function parseBlocks(content: string): Block[] {
       continue;
     }
 
-    // blank line — break paragraph
     if (line.trim() === "") {
       const prev = lastBlock();
       if (prev && prev.type === "p") {
@@ -484,7 +437,6 @@ function parseBlocks(content: string): Block[] {
       continue;
     }
 
-    // paragraph line — append to previous paragraph
     const prev = lastBlock();
     if (prev && prev.type === "p") {
       prev.lines.push(line);
@@ -513,14 +465,11 @@ function renderInlineWithBreaks(text: string, isOwn: boolean, keyPrefix: string,
 
 export function MessageMarkdown({ content, isOwn = false, className, myUsername, suffix, customEmojis }: MessageMarkdownProps) {
   const blocks = React.useMemo(() => parseBlocks(content), [content]);
-  // The suffix belongs at the end of the message's last text line — find the
-  // last paragraph block so it lands inside the inline flow, not below it.
   let lastParagraphIndex = -1;
   blocks.forEach((block, idx) => {
     if (block.type === "p" && block.lines.join("\n").trim() !== "") lastParagraphIndex = idx;
   });
   const suffixNode = suffix ?? null;
-
 
   return (
     <div className={`message-markdown space-y-1 min-w-0 break-words [overflow-wrap:anywhere] ${className ?? ""}`}>

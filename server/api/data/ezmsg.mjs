@@ -8,17 +8,9 @@ import { publishMariaDbChanges } from '../../realtime/realtime.mjs';
 import { notifyNewMessage } from '../../services/notifications.mjs';
 import { bumpThreadReplyCount } from '../../services/threads.mjs';
 
-// --- EZMSG write-behind (REDIS_EZMSG=true) ---------------------------------
-// Message inserts are pushed to a Redis list and persisted by a drain worker
-// instead of hitting MariaDB inside the request. Opt-in only; when disabled
-// or Redis is unavailable every path below is skipped and inserts stay direct.
-// Disabled on Vercel: serverless instances freeze after the response, so the
-// unref'd drain timers would never run and queued messages would stall.
 export const EZMSG_ENABLED = process.env.REDIS_EZMSG === 'true' && !process.env.VERCEL;
 const EZMSG_DRAIN_BATCH = 200;
 const EZMSG_DRAIN_BUDGET_MS = 4000;
-// Transient failures retry with exponential backoff (1s → 2s → 5s → 15s →
-// 60s cap) up to this many attempts before dead-lettering.
 const EZMSG_MAX_ATTEMPTS = 8;
 const EZMSG_RETRY_DELAYS_MS = [1000, 2000, 5000, 15000, 60000];
 
@@ -27,8 +19,6 @@ let ezmsgDrainTimer = null;
 let ezmsgRecovered = false;
 
 function ezmsgResponseRow(table, row, columns, requested) {
-  // Shape a queued row like fetchByIds would return: every column present,
-  // NULL defaults, then the queued values on top.
   const shaped = Object.fromEntries([...columns.keys()].map((column) => [column, null]));
   Object.assign(shaped, row);
   if (requested !== '*') {
@@ -77,10 +67,6 @@ async function insertQueuedRow(item) {
       keys.map((key) => storedRow[key]),
     );
   } catch (error) {
-    // Message ids are client-generated UUIDs, so a duplicate key means a
-    // previous drain already persisted this exact row (crash between insert
-    // and ack, or a retry overlap). Ack without re-publishing or re-notifying —
-    // the first successful insert already did both.
     if (error?.code === 'ER_DUP_ENTRY') return { duplicate: true };
     throw error;
   }
@@ -97,8 +83,6 @@ async function drainEzmsgQueue() {
       ezmsgRecovered = true;
       await ezmsgRecover();
     }
-    // Parked retries whose backoff expired go back onto the queue (tail = pop
-    // side) before new work is drained.
     await ezmsgMoveDueRetries(EZMSG_DRAIN_BATCH);
     const deadline = Date.now() + EZMSG_DRAIN_BUDGET_MS;
     let processed = 0;
@@ -108,7 +92,7 @@ async function drainEzmsgQueue() {
       const raw = await ezmsgPop();
       if (!raw) break;
       let item = null;
-      try { item = JSON.parse(raw); } catch { /* corrupt entry */ }
+      try { item = JSON.parse(raw); } catch {  }
       if (!item || typeof item.table !== 'string' || !MESSAGE_TABLES.has(item.table) || !item.row || typeof item.row !== 'object') {
         await ezmsgAck(raw);
         continue;
@@ -117,8 +101,6 @@ async function drainEzmsgQueue() {
         const change = await insertQueuedRow(item);
         await ezmsgAck(raw);
         processed += 1;
-        // Duplicate-key recovery: the row is already persisted, so skip the
-        // realtime publish and notification fan-out the first insert ran.
         if (change?.duplicate) continue;
         touchedTables.add(item.table);
         const list = changesByActor.get(item.actorId) || [];
@@ -136,10 +118,6 @@ async function drainEzmsgQueue() {
         console.error(`EZMSG drain failed for ${item.table} row ${item.row?.id} (attempt ${attempts}):`, error);
         if (isTransientQueueError(error) && attempts < EZMSG_MAX_ATTEMPTS) {
           annotated.notBefore = Date.now() + EZMSG_RETRY_DELAYS_MS[Math.min(attempts - 1, EZMSG_RETRY_DELAYS_MS.length - 1)];
-          // If the delayed set is unavailable, fall back to an immediate
-          // requeue so the message is never dropped; the ack below may also
-          // no-op while Redis is down, leaving the item in processing for
-          // ezmsgRecover — the idempotent insert makes either path safe.
           if (!await ezmsgScheduleRetry(annotated)) await ezmsgPush(annotated);
         } else {
           await ezmsgMarkFailed(annotated, error);
@@ -151,7 +129,6 @@ async function drainEzmsgQueue() {
     for (const [actorId, changes] of changesByActor) {
       await publishMariaDbChanges(changes, actorId).catch((error) => console.error('EZMSG realtime publish failed:', error));
     }
-    // If we hit the batch/budget cap the queue may still have items — keep draining.
     if (processed >= EZMSG_DRAIN_BATCH) scheduleEzmsgDrain(10);
   } finally {
     ezmsgDraining = false;
@@ -159,14 +136,9 @@ async function drainEzmsgQueue() {
 }
 
 if (EZMSG_ENABLED) {
-  // Safety net: drain anything left behind by a restart or a missed trigger.
   setInterval(() => scheduleEzmsgDrain(), 1000).unref();
 }
 
-// Merge still-queued (not yet drained) message rows into select results so a
-// client refetching right after sending sees its own message. Only applies to
-// the chat-history shape: message tables filtered by conversation_id eq, or
-// the public tables where every queued row is visible anyway.
 export async function mergeQueuedSelect(table, payload, result) {
   if (!EZMSG_ENABLED || !MESSAGE_TABLES.has(table) || !Array.isArray(result?.data)) return result;
   const pending = await ezmsgPending(500);

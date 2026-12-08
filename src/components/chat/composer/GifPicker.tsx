@@ -41,8 +41,6 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
     setFavoriteIds(new Set(items.map((gif) => gif.id)));
   }), []);
 
-  // Merge server-side favorites (encrypted gif_favorites rows) into the
-  // localStorage cache once per session.
   useEffect(() => { void hydrateGifFavorites(); }, []);
 
   const searching = query.trim().length > 0;
@@ -94,15 +92,11 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
     return () => clearTimeout(timer);
   }, [query]);
 
-  // A pending long-press timer must not fire (or leave `fired` set) after the
-  // user switches tabs — clear it whenever the visible tab changes.
   useEffect(() => {
     clearLongPress();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab]);
 
   const visibleGifs = searching || tab === "trending" ? gifs : favorites;
-  // Favorites render from localStorage — no fetch, so never show a spinner.
   const showLoading = (searching || tab === "trending") && loading && visibleGifs.length === 0;
 
   const clearLongPress = () => {
@@ -110,8 +104,6 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
       clearTimeout(longPressRef.current.timer);
       longPressRef.current.timer = null;
     }
-    // NOTE: do not reset `fired` here — touchend runs before click, and the
-    // click handler needs the flag to suppress the select after a long-press.
   };
 
   const startLongPress = (gif: GifItem) => {
@@ -120,7 +112,7 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
     longPressRef.current.timer = setTimeout(() => {
       longPressRef.current.fired = true;
       toggleFavoriteGif(gif);
-      try { navigator.vibrate?.(30); } catch { /* haptics unsupported */ }
+      try { navigator.vibrate?.(30); } catch { void 0; }
     }, LONG_PRESS_MS);
   };
 

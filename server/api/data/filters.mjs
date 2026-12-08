@@ -1,8 +1,6 @@
 import { isPostgres } from '../../core/db.mjs';
 import { columnsFor } from './schema.mjs';
 
-// Escapes LIKE metacharacters so user input can't inject wildcards; `*` is
-// still mapped to `%` as the PostgREST-style wildcard the client sends.
 function escapeLike(value) {
   return String(value)
     .replaceAll('\\', '\\\\')
@@ -23,8 +21,6 @@ function identifier(value, columns) {
 }
 
 function normalizeTemporalValue(value, columnType) {
-  // PostgreSQL BOOLEAN columns reject integer 0/1 params; coerce them while
-  // MariaDB tinyint(1) columns keep accepting raw values.
   if (isPostgres && /^boolean$/i.test(columnType || '') && value !== null && value !== undefined) {
     if (value === true || value === 1 || value === '1' || value === 'true') return true;
     if (value === false || value === 0 || value === '0' || value === 'false') return false;
@@ -73,12 +69,9 @@ export function filterSql(filters, columns) {
         if (filter.value === null) {
           parts.push(`${col} IS NULL`);
         } else if (isPostgres) {
-          // `IS ?` is not valid PostgreSQL; IS NOT DISTINCT FROM covers all types.
           parts.push(`${col} IS NOT DISTINCT FROM ?`);
           args.push(normalizeTemporalValue(filter.value, columns.get(filter.column)));
         } else if (/^(?:tinyint\(1\)|boolean)/i.test(columns.get(filter.column) || '')) {
-          // MariaDB `IS` only accepts boolean/NULL literals — tinyint(1) and
-          // boolean columns can take a real comparison value.
           parts.push(`${col} IS ?`);
           args.push(normalizeTemporalValue(filter.value, columns.get(filter.column)));
         } else {
@@ -109,8 +102,6 @@ function parseOr(raw, columns) {
     return `${col} ${op === 'eq' ? '=' : '<>'} ?`;
   };
 
-  // Split on top-level commas only — and(col.op.val,...) groups contain
-  // commas of their own.
   const topLevel = [];
   let depth = 0;
   let current = '';

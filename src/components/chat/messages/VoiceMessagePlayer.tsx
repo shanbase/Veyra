@@ -6,16 +6,12 @@ import { cn } from "@/lib/utils";
 interface VoiceMessagePlayerProps {
   url: string;
   duration?: number;
-  /** Real waveform peaks (1-10) captured during recording. Falls back to a
-   * seeded approximation for messages sent before waveforms existed. */
   peaks?: number[];
   isOwn: boolean;
 }
 
 const BAR_COUNT = 48;
 
-// Deterministic pseudo-waveform seeded by the media URL — stable fallback for
-// voice messages recorded before real peaks were stored.
 function waveformFor(seed: string): number[] {
   let h = 2166136261;
   for (let i = 0; i < seed.length; i++) {
@@ -32,8 +28,6 @@ function waveformFor(seed: string): number[] {
   return bars;
 }
 
-// Signed media URLs expire — re-sign and retry a few times so an old cached
-// message doesn't leave a dead play button.
 const MAX_RETRIES = 5;
 const RETRY_BASE_MS = 600;
 const RETRY_MAX_MS = 8_000;
@@ -50,13 +44,9 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const bars = useMemo(() => {
-    // Real recorded peaks (values 1-10) when available, else the seeded
-    // approximation for messages sent before waveforms existed.
     const raw = peaks && peaks.length > 0
       ? peaks.map((p) => p / 10)
       : waveformFor(url);
-    // Smooth with a 5-tap weighted moving average — raw max-per-bucket
-    // samples and the seeded fallback both look jagged/chunky otherwise.
     const kernel = [1, 2, 3, 2, 1];
     const smoothed = raw.map((_, i) => {
       let sum = 0, weight = 0;
@@ -70,10 +60,6 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
     return smoothed.slice(0, BAR_COUNT).map((p) => Math.max(0.15, Math.min(1, p)));
   }, [peaks, url]);
 
-  // MediaRecorder webm/opus files often carry no (or wrong) duration metadata,
-  // so audio.duration can report e.g. 3x the real length. The recording
-  // duration stored in the message payload is wall-clock accurate — prefer it
-  // and only fall back to the container duration for legacy messages.
   const duration = storedDuration && storedDuration > 0 ? storedDuration : mediaDuration;
 
   const scheduleRetry = useCallback(() => {
@@ -177,9 +163,6 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
 
   const progress = duration > 0 ? Math.min(1, currentTime / duration) : 0;
 
-  // Theme-adaptive colors: messages are flat (no bubble), so primary-alpha
-  // bars wash out on dark backgrounds. Idle bars use foreground at low alpha
-  // (always visible), played bars use the accent primary.
   const colors = {
     button: isOwn
       ? "bg-primary/15 text-primary hover:bg-primary/25"
@@ -235,7 +218,6 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
             seekTo(e.clientX);
           }}
         >
-          {/* Idle waveform — full width, dim color */}
           <div className="flex h-full w-full items-center gap-[2px]">
             {bars.map((v, i) => (
               <span
@@ -245,10 +227,6 @@ export function VoiceMessagePlayer({ url, duration: storedDuration, peaks, isOwn
               />
             ))}
           </div>
-          {/* Played waveform — same bars in accent color, clipped to the exact
-              playback position so the fill sweeps smoothly instead of
-              snapping bar-by-bar. Inner width is sized to the full container
-              (100/progress % of the clipped overlay) so bars stay aligned. */}
           {progress > 0 && (
             <div
               className="pointer-events-none absolute inset-y-0 left-0 overflow-hidden"

@@ -1,11 +1,6 @@
 import dns from 'node:dns/promises';
 import { redisGetJson, redisSetJson } from './redis.mjs';
 
-// Server-side link unfurling for Discord-style preview cards. The client
-// never fetches arbitrary URLs (CORS + SSRF); it asks this endpoint, which
-// validates the target, fetches with a tight timeout/size cap, extracts
-// OpenGraph/Twitter metadata, and caches the result in Redis.
-
 const CACHE_TTL_SECONDS = 24 * 3600;
 const NEGATIVE_TTL_SECONDS = 3600;
 const FETCH_TIMEOUT_MS = 6000;
@@ -36,7 +31,6 @@ function isPrivateIpv6(ip) {
   const normalized = ip.toLowerCase();
   if (normalized === '::1' || normalized === '::') return true;
   if (normalized.startsWith('fe80:') || normalized.startsWith('fc') || normalized.startsWith('fd')) return true;
-  // IPv4-mapped IPv6 (::ffff:127.0.0.1 etc.)
   const mapped = normalized.match(/::ffff:(\d+\.\d+\.\d+\.\d+)$/);
   if (mapped) return isPrivateIpv4(mapped[1]);
   return false;
@@ -46,9 +40,6 @@ function isPrivateIp(ip) {
   return ip.includes(':') ? isPrivateIpv6(ip) : isPrivateIpv4(ip);
 }
 
-// Validates scheme + hostname shape, then resolves DNS and rejects targets
-// that point at private/loopback/link-local space (SSRF guard — a public
-// hostname resolving to 169.254.169.254 would otherwise hit cloud metadata).
 async function assertPublicHttpUrl(rawUrl, depth = 0) {
   let url;
   try {
@@ -62,7 +53,6 @@ async function assertPublicHttpUrl(rawUrl, depth = 0) {
   if (!host || BLOCKED_HOSTNAMES.has(host) || BLOCKED_SUFFIXES.some((s) => host.endsWith(s))) {
     throw new Error('This host is not allowed.');
   }
-  // IP literals skip DNS — check them directly.
   if (/^\d+\.\d+\.\d+\.\d+$/.test(host) || host.includes(':')) {
     if (isPrivateIp(host)) throw new Error('This host is not allowed.');
     return url;
@@ -79,8 +69,6 @@ async function assertPublicHttpUrl(rawUrl, depth = 0) {
   return url;
 }
 
-// Bounded in-memory cache used when Redis is not configured (and as a hot
-// layer in front of it). Oldest entry is evicted past the limit.
 const memoryCache = new Map();
 function memoryGet(key) {
   const entry = memoryCache.get(key);
@@ -101,9 +89,6 @@ function memorySet(key, value, ttlSeconds) {
   }
 }
 
-// Fetches with manual redirect handling (each hop re-validated), a hard
-// timeout covering the body read, and a hard byte cap so a huge or
-// slow-dripping page can't exhaust memory/time.
 async function fetchCapped(startUrl, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_HTML_BYTES, acceptHeader = 'text/html,application/xhtml+xml' } = {}) {
   let url = startUrl;
   for (let redirects = 0; ; redirects++) {
@@ -144,8 +129,6 @@ async function fetchCapped(startUrl, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = 
   }
 }
 
-// Decodes using the response charset when present, else sniffs a meta
-// charset declaration in the first chunk, else UTF-8.
 export function decodeHtmlBytes(bytes, contentType = '') {
   let label = (String(contentType).match(/charset=([\w-]+)/i) || [])[1];
   if (!label) {
@@ -219,9 +202,6 @@ function parsePositiveInt(value) {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-// One pass over the meta tags: first value wins per key, and every og:image
-// candidate is kept with its width/height so the largest can be chosen
-// instead of blindly taking the first (often a tiny tracking/logo image).
 function parseMetas(html) {
   const metas = new Map();
   const images = [];
@@ -259,8 +239,6 @@ function pickImage(images, base) {
   return { image: null, width: null, height: null };
 }
 
-// Many article/video pages carry complete metadata only in JSON-LD. Used as
-// a fallback layer under OpenGraph/Twitter tags, never above them.
 function jsonLdFields(html) {
   const out = {};
   const textOf = (value) => {
@@ -306,7 +284,6 @@ function jsonLdFields(html) {
 function absolutizeIcon(href, base) {
   if (!href) return null;
   const decoded = decodeEntities(href);
-  // Inline data-URI icons are common (and safe in an <img>); cap the size.
   if (/^data:image\/[a-z0-9.+-]+[;,]/i.test(decoded)) {
     return decoded.length <= 65536 ? decoded : null;
   }
@@ -370,8 +347,6 @@ function deriveMediaType(metas, ldType) {
 
 export function parseLinkPreviewHtml(html, finalUrl) {
   const siteHost = hostnameOf(finalUrl);
-  // Parse the whole fetched document (already byte-capped at 512 KB) — OG
-  // and JSON-LD blocks occasionally sit past the old 256 KB head slice.
   const doc = String(html || '');
   const { metas, images } = parseMetas(doc);
   const ld = jsonLdFields(doc);
@@ -417,8 +392,6 @@ export function parseLinkPreviewHtml(html, finalUrl) {
   };
 }
 
-// oEmbed (discovered link or known providers) fills in the author/channel
-// that OG tags usually omit — e.g. the YouTube channel name for a watch link.
 function findOEmbedUrl(html, finalUrl) {
   let fallback = null;
   for (const match of String(html || '').matchAll(/<link\b[^>]*>/gi)) {
@@ -477,8 +450,6 @@ async function enrichWithOEmbed(oembedUrl, preview) {
   }
 }
 
-// A pasted direct media URL (no HTML page behind it) still gets a card:
-// the file itself is the preview image/video.
 export function directMediaPreview(rawUrl) {
   let parsed;
   try {
@@ -493,13 +464,13 @@ export function directMediaPreview(rawUrl) {
   let decoded = segment;
   try {
     decoded = decodeURIComponent(segment);
-  } catch { /* keep raw segment */ }
+  } catch {  }
   const title = cleanText(decoded.replace(/\.[a-z0-9]+$/i, '').replace(/[-_]+/g, ' '), 300);
   const siteHost = hostnameOf(parsed.toString());
   let icon = null;
   try {
     icon = new URL('/favicon.ico', parsed).toString();
-  } catch { /* keep null */ }
+  } catch {  }
   return {
     url: parsed.toString(),
     title: title || siteHost,
@@ -516,7 +487,6 @@ export function directMediaPreview(rawUrl) {
 }
 
 export async function getLinkPreview(rawUrl) {
-  // v2: previews now carry icon/author/media_type/image dimensions.
   const key = `veyra:v2:linkprev:${String(rawUrl).slice(0, 500)}`;
   const memory = memoryGet(key);
   if (memory && typeof memory === 'object') return memory;
@@ -550,7 +520,6 @@ export async function getLinkPreview(rawUrl) {
   }
 
   if (!preview.title && !preview.description && !preview.image) {
-    // Cache negative results briefly so dead/JS-only pages don't refetch per render.
     await store(preview, NEGATIVE_TTL_SECONDS);
     return preview;
   }

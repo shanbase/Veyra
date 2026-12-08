@@ -39,7 +39,7 @@ describe("twemoji grapheme splitting", () => {
 describe("twemojiUrl", () => {
   it("maps graphemes to Twemoji filenames", () => {
     expect(file("👋")).toBe("1f44b.png");
-    expect(file("❤️")).toBe("2764.png"); // VS16 stripped
+    expect(file("❤️")).toBe("2764.png");
     expect(file("👍🏽")).toBe("1f44d-1f3fd.png");
     expect(file("🇺🇸")).toBe("1f1fa-1f1f8.png");
     expect(file("👨‍👩‍👧‍👦")).toBe("1f468-200d-1f469-200d-1f467-200d-1f466.png");

@@ -6,11 +6,8 @@ import { closeRedis } from '../services/redis.mjs';
 import { attachRealtimeWebSocket, closeRealtimeHub } from '../realtime/ws-hub.mjs';
 
 const isProduction = process.env.NODE_ENV === 'production';
-// Altare/other PaaS inject PORT automatically; 3001 is the local default.
 const port = Number(process.env.PORT || process.env.APP_PORT || 3001);
 
-// Startup diagnostics — env VALUES are never logged, only presence, so the
-// deploy console shows what is configured without leaking secrets.
 console.log('Veyra starting:', JSON.stringify({
   node: process.version,
   nodeEnv: process.env.NODE_ENV || '(unset)',
@@ -43,13 +40,6 @@ if (isProduction) {
   });
 }
 
-// This file is only the standalone/self-hosted entrypoint — Vercel uses
-// server/core/vercel-handler.mjs instead, so it always listens. Binding 0.0.0.0 is
-// required on container platforms (Altare allocates the port, not the host).
-// On EADDRINUSE the previous deploy's process can briefly outlive its
-// SIGTERM, so retry for ~60 s before giving up — exiting immediately raced
-// the platform's process teardown and failed otherwise-healthy deploys.
-// Other listen errors still exit at once.
 const LISTEN_RETRY_MS = 2000;
 const LISTEN_RETRY_LIMIT = 30;
 let listenAttempts = 0;
@@ -58,10 +48,6 @@ let server;
 function listen() {
   server = app.listen(port, '0.0.0.0');
 
-  // WebSocket realtime endpoint on /ws: fans out Redis realtime events to
-  // subscribed clients (shared hub also used by server/realtime/websocket-server.mjs).
-  // REALTIME_WS_ENABLED=false disables it — clients then fall back to
-  // Supabase Realtime automatically.
   if (!/^(0|false|no)$/i.test(String(process.env.REALTIME_WS_ENABLED ?? 'true').trim())) {
     attachRealtimeWebSocket(server);
   }

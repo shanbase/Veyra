@@ -1,12 +1,8 @@
-// Role display label mapping
-// Database values: super_admin, admin, user
-// Display labels: Admin, Mod, User
-
 export type DbRole = "super_admin" | "admin" | "user";
 
 export const ROLE_LABELS: Record<DbRole, string> = {
   super_admin: "Admin",
-  admin: "Mod", 
+  admin: "Mod",
   user: "User",
 };
 

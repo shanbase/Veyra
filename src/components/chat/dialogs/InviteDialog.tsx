@@ -31,16 +31,13 @@ export function InviteDialog({ open, onOpenChange, serverId, channels }: InviteD
     setLoading(true);
     try {
       setInvites(await listServerInvites(serverId));
-    } catch {
-      // non-fatal — dialog still works for creating
-    } finally {
+    } catch { void 0; } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
     if (open) void refresh();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, serverId]);
 
   const inviteUrl = (code: string) => {
@@ -52,10 +49,9 @@ export function InviteDialog({ open, onOpenChange, serverId, channels }: InviteD
     setCreating(true);
     try {
       const result = await createServerInvite(serverId, channelId === "default" ? null : channelId, {
-        expires_in_hours: 720, // Discord-style: links live 30 days, unlimited uses
+        expires_in_hours: 720,
       });
       await refresh();
-      // Auto-copy the fresh invite
       try {
         await navigator.clipboard.writeText(inviteUrl(result.code));
         toast({ title: "Invite created and copied" });

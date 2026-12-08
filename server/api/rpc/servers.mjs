@@ -13,9 +13,6 @@ function inviteCode() {
   return code;
 }
 
-// Channel conversations need a conversation_members row per server member or
-// the data API policies, media auth, unread counts, and notifications all
-// treat the channel as inaccessible.
 async function addChannelMember(channelId, userId, role = 'member', connection = pool) {
   await connection.execute(
     'INSERT IGNORE INTO conversation_members (id, conversation_id, user_id, role) VALUES (?, ?, ?, ?)',
@@ -54,16 +51,12 @@ async function requireMembership(userId, serverId, connection = pool) {
   if (!rows.length) throw new Error('You are not a member of this server.');
 }
 
-// Discord-style audit trail. Fire-and-forget: a logging failure must never
-// break the operation it records.
 function audit(userId, serverId, action, targetType = null, targetId = null, details = null) {
   pool.execute(
     'INSERT INTO server_audit_log (id, server_id, actor_id, action, target_type, target_id, details) VALUES (?, ?, ?, ?, ?, ?, ?)',
     [newId(), serverId, userId, action, targetType, targetId, details ? JSON.stringify(details) : null],
   ).catch(() => {});
 }
-
-// --- Server CRUD -------------------------------------------------------------
 
 export async function createServer(userId, name, iconUrl = null) {
   const cleanName = String(name || '').trim();
@@ -84,14 +77,11 @@ export async function createServer(userId, name, iconUrl = null) {
       'INSERT INTO server_members (id, server_id, user_id) VALUES (?, ?, ?)',
       [newId(), serverId, userId],
     );
-    // @everyone role seeded with the chat baseline; the owner bypasses checks.
     await connection.execute(
       `INSERT INTO server_roles (id, server_id, name, permissions, position, is_everyone)
        VALUES (?, ?, '@everyone', ?, 0, TRUE)`,
       [newId(), serverId, String(DEFAULT_EVERYONE_PERMISSIONS)],
     );
-    // Default "Text Channels" category + #general inside it (Discord parity —
-    // a server never starts with a loose, uncategorized channel).
     await connection.execute(
       'INSERT INTO server_categories (id, server_id, name, position) VALUES (?, ?, ?, 0)',
       [categoryId, serverId, 'Text Channels'],
@@ -104,8 +94,6 @@ export async function createServer(userId, name, iconUrl = null) {
     await addChannelMember(channelId, userId, 'owner', connection);
     await connection.commit();
     audit(userId, serverId, 'server.create', 'server', serverId, { name: cleanName });
-    // Include the rail summary so clients can render the new server
-    // immediately instead of refetching listMyServers after creating it.
     return {
       server_id: serverId,
       channel_id: channelId,
@@ -146,9 +134,6 @@ export async function listMyServers(userId) {
 }
 
 export async function getServer(userId, serverId) {
-  // Membership + all reads are independent — fan out concurrently instead of
-  // six sequential round trips. computeServerPermissions re-checks membership
-  // only on the non-owner path, which is still one cheap indexed probe.
   const [servers, members, roles, myRoles, memberRoles, isOwner] = await Promise.all([
     readPool().execute('SELECT * FROM servers WHERE id = ?', [serverId]).then(([r]) => r),
     readPool().execute(
@@ -191,8 +176,6 @@ export async function getServer(userId, serverId) {
 
 export async function updateServer(userId, serverId, fields) {
   const isOwner = await isServerOwner(userId, serverId);
-  // Discord parity: anyone with Manage Server (e.g. a delegated Admin role)
-  // can edit name/icon/banner — only deletion stays owner-only.
   if (!isOwner) {
     const bits = await computeServerPermissions(userId, serverId);
     if (!hasPerm(bits, PERMISSIONS.MANAGE_GUILD)) {
@@ -219,13 +202,10 @@ export async function updateServer(userId, serverId, fields) {
 export async function deleteServer(userId, serverId) {
   const isOwner = await isServerOwner(userId, serverId);
   if (!isOwner) throw new Error('Only the server owner can delete the server.');
-  // Channel conversations cascade to messages/members/overwrites via FK.
   await pool.execute("DELETE FROM conversations WHERE server_id = ?", [serverId]);
   await pool.execute('DELETE FROM servers WHERE id = ?', [serverId]);
   return null;
 }
-
-// --- Channels & categories ---------------------------------------------------
 
 export async function listServerChannels(userId, serverId) {
   await requireMembership(userId, serverId);
@@ -245,7 +225,6 @@ export async function listServerChannels(userId, serverId) {
   ]);
   const categories = categoriesRaw;
   const channels = channelsRaw;
-  // Unread scoped to this server's channels + batched permissions, concurrently.
   const [unread, permMap] = await Promise.all([
     getUnreadCounts(userId, channels.map((ch) => ch.id)).catch(() => ({})),
     computeServerChannelPermissions(
@@ -380,20 +359,12 @@ export async function deleteCategory(userId, categoryId) {
   if (!catRows.length) throw new Error('Category not found.');
   const bits = await computeServerPermissions(userId, catRows[0].server_id);
   if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to delete categories.');
-  // Channels fall back to uncategorized rather than being deleted.
   await pool.execute('UPDATE conversations SET category_id = NULL WHERE category_id = ?', [categoryId]);
   await pool.execute('DELETE FROM server_categories WHERE id = ?', [categoryId]);
   audit(userId, catRows[0].server_id, 'category.delete', 'category', categoryId, { name: catRows[0].name });
   return null;
 }
 
-// Persist a full channel/category layout in one transaction. `categories` is
-// the ordered list of {id, channelIds[]} groups (highest first); channels not
-// listed under any category land in the uncategorized bucket. Positions are
-// renumbered per scope: categories by group order, channels by their order
-// within (category, then global creation order as tiebreak is not needed —
-// the client sends the exact intended sequence). Every id is validated to
-// belong to this server; duplicates/unknown ids reject the whole batch.
 export async function reorderServerLayout(userId, serverId, layout) {
   await requireMembership(userId, serverId);
   const bits = await computeServerPermissions(userId, serverId);
@@ -403,7 +374,7 @@ export async function reorderServerLayout(userId, serverId, layout) {
   const uncategorizedIds = Array.isArray(layout?.uncategorized) ? layout.uncategorized.map(String) : [];
 
   const categoryIds = [];
-  const channelAssignments = []; // {id, categoryId, position}
+  const channelAssignments = [];
   const seenChannels = new Set();
   const seenCategories = new Set();
 
@@ -433,7 +404,6 @@ export async function reorderServerLayout(userId, serverId, layout) {
   const connection = await pool.getConnection();
   try {
     await connection.beginTransaction();
-    // Validate ownership in bulk — every id must belong to this server.
     if (categoryIds.length) {
       const [catRows] = await connection.execute(
         `SELECT id FROM server_categories WHERE server_id = ? AND id IN (${categoryIds.map(() => '?').join(',')})`,
@@ -449,15 +419,12 @@ export async function reorderServerLayout(userId, serverId, layout) {
       );
       if (chRows.length !== ids.length) throw new Error('One or more channels are invalid for this server.');
     }
-    // Category positions: group order, 0-based.
     for (let i = 0; i < categoryIds.length; i++) {
       await connection.execute(
         'UPDATE server_categories SET position = ? WHERE id = ? AND server_id = ?',
         [i, categoryIds[i], serverId],
       );
     }
-    // Channel category + position. Positions are scoped per category by the
-    // client (order within group), matching how the sidebar sorts.
     for (const a of channelAssignments) {
       await connection.execute(
         'UPDATE conversations SET category_id = ?, position = ? WHERE id = ? AND server_id = ?',
@@ -477,8 +444,6 @@ export async function reorderServerLayout(userId, serverId, layout) {
     connection.release();
   }
 }
-
-// --- Invites & membership ----------------------------------------------------
 
 export async function createInvite(userId, serverId, channelId = null, options = {}) {
   await requireMembership(userId, serverId);
@@ -583,8 +548,6 @@ export async function leaveServer(userId, serverId) {
   return null;
 }
 
-// --- Roles & members ---------------------------------------------------------
-
 export async function createRole(userId, serverId, name, options = {}) {
   await requireMembership(userId, serverId);
   const bits = await computeServerPermissions(userId, serverId);
@@ -641,8 +604,6 @@ export async function deleteRole(userId, roleId) {
   return null;
 }
 
-// roleIdsOrderedHighestFirst: custom roles only, highest priority first.
-// Assigns descending positions (index 0 → N, last → 1); @everyone stays at 0.
 export async function reorderServerRoles(userId, serverId, roleIdsOrderedHighestFirst) {
   await requireMembership(userId, serverId);
   const bits = await computeServerPermissions(userId, serverId);
@@ -693,7 +654,6 @@ export async function setMemberRoles(userId, serverId, targetUserId, roleIds) {
   const actorBits = await computeServerPermissions(userId, serverId);
   if (!hasPerm(actorBits, PERMISSIONS.MANAGE_ROLES)) throw new Error('You need Manage Roles to change roles.');
   if (!(await isServerOwner(userId, serverId)) && targetUserId !== userId) {
-    // Non-owners cannot modify the owner's roles.
     if (await isServerOwner(targetUserId, serverId)) throw new Error('Cannot change the owner\'s roles.');
   }
   const ids = [...new Set(roleIds || [])];
@@ -754,8 +714,6 @@ export async function transferOwnership(userId, serverId, targetUserId) {
   return null;
 }
 
-// --- Channel overwrites -------------------------------------------------------
-
 export async function setChannelOverwrite(userId, channelId, target, allow, deny) {
   const [convRows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
   const serverId = convRows[0]?.server_id;
@@ -789,8 +747,6 @@ export async function setChannelOverwrite(userId, channelId, target, allow, deny
     );
   }
 
-  // Re-sync conversation_members for this channel so the data-API policies
-  // reflect the new visibility immediately.
   await resyncChannelMembers(channelId, serverId);
   audit(userId, serverId, 'channel.permission_update', 'channel', channelId, { target });
   return null;
@@ -851,12 +807,6 @@ async function resyncChannelMembers(channelId, serverId, connection = pool) {
   }
   for (const userId of allowed) await addChannelMember(channelId, userId, 'member', connection);
 }
-
-// --- Category overwrites ------------------------------------------------------
-// Same contract as channel overwrites, scoped to a category. Applied to every
-// channel in the category before channel-level overwrites. After any change,
-// channel membership is resynced for every channel in the category so data
-// API policies reflect visibility immediately.
 
 async function resyncCategoryMembers(categoryId, serverId, connection = pool) {
   const [channels] = await connection.execute(
@@ -944,12 +894,6 @@ export async function deleteCategoryOverwrite(userId, overwriteId) {
   return null;
 }
 
-// --- Threads -----------------------------------------------------------------
-
-// A thread is a kind='thread' conversation hanging off a parent message in a
-// server channel. Membership is copied from the parent channel at creation;
-// permissions resolve through the same channel bitfield (kind='thread' is
-// accepted by computeChannelPermissions).
 export async function createThread(userId, messageId) {
   const [msgRows] = await pool.execute(
     `SELECT m.id, m.conversation_id, m.content, m.thread_conversation_id,
@@ -989,7 +933,6 @@ export async function createThread(userId, messageId) {
        VALUES (?, FALSE, ?, ?, ?, 'thread', ?, NULL, ?)`,
       [threadId, snippet, userId, msg.server_id, Number(posRows[0].next_pos), messageId],
     );
-    // Copy channel membership (with roles) so the thread inherits access.
     const [members] = await connection.execute(
       'SELECT user_id, role FROM conversation_members WHERE conversation_id = ?',
       [msg.conversation_id],
@@ -1013,8 +956,6 @@ export async function createThread(userId, messageId) {
     connection.release();
   }
 }
-
-// --- Emoji & audit log ---------------------------------------------------------
 
 const EMOJI_NAME_RE = /^[a-z0-9_]{2,32}$/;
 
@@ -1068,12 +1009,6 @@ export async function deleteServerEmoji(userId, emojiId) {
   return null;
 }
 
-// --- Stickers ----------------------------------------------------------------
-// Same permission model as emoji (Manage Expressions to add, creator or
-// managers to delete) and the same membership rule for use: a sticker from
-// any server you belong to can be sent in any chat. Message-send membership
-// + existence is re-validated in server/api/data/validation.mjs.
-
 export async function listServerStickers(userId, serverId) {
   await requireMembership(userId, serverId);
   const [rows] = await readPool().execute(
@@ -1124,8 +1059,6 @@ export async function deleteServerSticker(userId, stickerId) {
   return null;
 }
 
-// Bulk loader for the client expression store: every custom emoji and
-// sticker across all servers the caller belongs to, in two queries.
 export async function listMyExpressions(userId) {
   const [emojis] = await readPool().execute(
     `SELECT e.id, e.server_id, e.name, e.url, e.created_by, e.created_at

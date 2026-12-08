@@ -5,16 +5,10 @@ import { cn } from "@/lib/utils";
 type TextareaProps = React.ComponentProps<typeof Textarea>;
 
 interface AutoResizeTextareaProps extends TextareaProps {
-  /** Max number of visible lines before the textarea starts scrolling. */
   maxRows?: number;
-  /** Min number of visible lines. */
   minRows?: number;
 }
 
-/**
- * A Textarea that auto-grows with its content up to `maxRows` line breaks,
- * after which it becomes scrollable.
- */
 export const AutoResizeTextarea = forwardRef<HTMLTextAreaElement, AutoResizeTextareaProps>(
   ({ maxRows = 23, minRows = 1, className, value, onChange, style, ...rest }, ref) => {
     const innerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -23,13 +17,11 @@ export const AutoResizeTextarea = forwardRef<HTMLTextAreaElement, AutoResizeText
     const resize = () => {
       const el = innerRef.current;
       if (!el) return;
-      // Reset height so scrollHeight reflects current content
       el.style.height = "auto";
       const computed = window.getComputedStyle(el);
       const lineHeightRaw = computed.lineHeight;
       let lineHeight = parseFloat(lineHeightRaw);
       if (!lineHeight || Number.isNaN(lineHeight)) {
-        // Fallback when line-height is "normal"
         const fontSize = parseFloat(computed.fontSize) || 16;
         lineHeight = fontSize * 1.5;
       }
@@ -46,7 +38,6 @@ export const AutoResizeTextarea = forwardRef<HTMLTextAreaElement, AutoResizeText
 
     useLayoutEffect(() => {
       resize();
-      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [value]);
 
     useEffect(() => {

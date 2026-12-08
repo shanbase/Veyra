@@ -5,41 +5,20 @@ import { verifyWsTicket } from './ws-ticket.mjs';
 import { pool } from '../core/db.mjs';
 import { REALTIME_EVENTS_STREAM } from '../services/redis.mjs';
 
-// Shared WebSocket realtime hub. The API publishes db-change events to the
-// Redis stream `veyra:v1:realtime:events` (durable, consumer-group consumed —
-// see websocket-relay.mjs) and the legacy pub/sub channel
-// `veyra:realtime:events`; this hub consumes the stream as its primary path
-// (events survive restarts) and also subscribes to pub/sub as a redundant
-// path during rollout, deduplicating the overlap. Used by both the standalone
-// Altare process (server/realtime/websocket-server.mjs) and the /ws endpoint on the
-// Node API server (server/core/index.mjs). Vercel serverless functions cannot
-// terminate WebSockets — clients there use Supabase Realtime instead.
-
-// Consumer-group identity: one group per relay implementation so every relay
-// type sees every event (groups distribute, they don't fan out).
 const REALTIME_GROUP = 'veyra-hub';
 const REALTIME_CONSUMER = process.env.REALTIME_CONSUMER_NAME || 'hub';
-// Legacy pub/sub channel — still published by the API during rollout and kept
-// as a redundant path (deduped below) so relays work regardless of which side
-// deploys first, and so a failed XADD doesn't drop events.
 const REDIS_CHANNEL = 'veyra:realtime:events';
 const STALE_CLIENT_MS = 60_000;
 const PRESENCE_STALE_MS = 90_000;
 const REDIS_RETRY_MS = 30_000;
 const STREAM_BLOCK_MS = 5000;
-const AUTOCLAIM_EVERY = 12; // ~once a minute inside the read loop
-// The same logical event can arrive twice within milliseconds (stream +
-// pub/sub) or again minutes later (stream redelivery after a crash). Deduplicate
-// on content — excluding the per-transport timestamp — for a short window.
+const AUTOCLAIM_EVERY = 12;
 const REALTIME_DEDUPE_MS = 5_000;
 
-const clients = new Map(); // clientId -> { ws, userId, topics, presenceChannels, lastSeen }
-const topicSubscribers = new Map(); // topic -> Set<clientId>
-const presenceChannels = new Map(); // channel -> Map<clientId, {userId, state, lastSeen}>
-// Positive conversation-membership cache for subscribe authorization —
-// topics are HMAC'd so they can't be forged, but a member could share their
-// topic name; the DB check keeps non-members out even then.
-const convAuthCache = new Map(); // `${userId}:${convId}` -> allowed-until ms
+const clients = new Map();
+const topicSubscribers = new Map();
+const presenceChannels = new Map();
+const convAuthCache = new Map();
 
 let wss = null;
 let redisSubscriber = null;
@@ -49,7 +28,7 @@ let redisRetryTimer = null;
 let cleanupTimer = null;
 let redisWarned = false;
 
-const seenRealtimeEvents = new Map(); // dedupeKey -> expiresAt ms
+const seenRealtimeEvents = new Map();
 
 function realtimeDedupeKey(event) {
   const { topic, event: name, payload, recipients } = event || {};
@@ -96,8 +75,6 @@ function handleRealtimeEvent(raw) {
   }
 }
 
-// Stream entries carry `batch` = JSON array of the same event objects pub/sub
-// delivers individually. Fan each out through the same handler.
 function handleStreamFields(fields) {
   const flat = Array.isArray(fields) ? fields : [];
   const batchIndex = flat.indexOf('batch');
@@ -129,9 +106,6 @@ async function processStreamEntries(redis, result) {
       } catch (error) {
         console.error('Realtime stream event failed:', error?.message || error);
       } finally {
-        // Ack even on fan-out failure: a poison entry must not redeliver
-        // forever, and WS sends are best-effort by design. Awaited so the
-        // next pending ('0') read can't redeliver the same entry.
         acks.push(redis?.xAck(REALTIME_EVENTS_STREAM, REALTIME_GROUP, id).catch(() => {}) || Promise.resolve());
       }
     }
@@ -139,9 +113,6 @@ async function processStreamEntries(redis, result) {
   await Promise.all(acks);
 }
 
-// Reclaims entries left pending by a dead consumer name (deploys that changed
-// REALTIME_CONSUMER_NAME, crashed mid-batch). No-op on Redis builds without
-// XAUTOCLAIM.
 async function autoClaimPending(redis) {
   try {
     const result = await redis.sendCommand([
@@ -159,13 +130,10 @@ async function autoClaimPending(redis) {
       }
     }
   } catch {
-    // XAUTOCLAIM unavailable or transient — the '0' pending drain still covers
-    // restarts under the same consumer name.
   }
 }
 
 async function consumeRealtimeStream(redis) {
-  // Create the group once; BUSYGROUP means it already exists.
   try {
     await redis.sendCommand(['XGROUP', 'CREATE', REALTIME_EVENTS_STREAM, REALTIME_GROUP, '$', 'MKSTREAM']);
   } catch (error) {
@@ -174,8 +142,6 @@ async function consumeRealtimeStream(redis) {
 
   let iterations = 0;
   for (;;) {
-    // Pending entries first (delivered to this consumer but unacked — e.g.
-    // left behind by a previous process under the same consumer name).
     const pending = await redis.sendCommand([
       'XREADGROUP', 'GROUP', REALTIME_GROUP, REALTIME_CONSUMER,
       'COUNT', '200', 'STREAMS', REALTIME_EVENTS_STREAM, '0',
@@ -212,15 +178,11 @@ async function connectRedis() {
       }
     };
     try {
-      // Two connections: a subscribed client can only issue pub/sub commands,
-      // so the durable-stream consumer (XREADGROUP/XACK) needs its own client.
       const streamClient = createClient({ url });
       streamClient.on('error', (error) => console.error('Realtime Redis stream error:', error?.message || error));
       await streamClient.connect();
       redisStreamClient = streamClient;
       console.log(`Realtime relay consuming stream ${REALTIME_EVENTS_STREAM} (group ${REALTIME_GROUP})`);
-      // The consume loop runs until the client dies; on failure we fall
-      // through to the retry timer below.
       void consumeRealtimeStream(streamClient).catch(async (error) => {
         console.error('Realtime stream consumer stopped:', error?.message || error);
         if (redisStreamClient === streamClient) {
@@ -238,13 +200,11 @@ async function connectRedis() {
         await subscriber.subscribe(REDIS_CHANNEL, handleRealtimeEvent);
         console.log(`Realtime relay also subscribed to legacy channel ${REDIS_CHANNEL}`);
       } catch (error) {
-        // Pub/sub is the redundant path — the stream still delivers.
         console.error('Realtime relay pub/sub subscribe failed:', error?.message || error);
         if (redisSubscriber) { await redisSubscriber.quit().catch(() => {}); redisSubscriber = null; }
       }
     } catch (error) {
       console.error('Realtime relay failed to connect to Redis:', error?.message || error);
-      // Retry later — Redis may come up after boot or after a provider restart.
       scheduleRetry();
     }
   })().finally(() => { redisConnectPromise = null; });
@@ -285,10 +245,6 @@ function handleClientMessage(clientId, client, message) {
   }
 }
 
-// Presence mirrors the shanbase/postgresql relay protocol: each channel maps
-// clientId -> {userId, state, lastSeen}; joins/updates/leaves broadcast a full
-// presence-sync to every member. Entries expire when the client goes silent
-// (mobile WebViews throttle timers hard, so don't trust the socket alone).
 function broadcastPresenceSync(channel) {
   const entries = presenceChannels.get(channel);
   if (!entries) return;
@@ -343,9 +299,6 @@ function handleBroadcast(clientId, message) {
   }
 }
 
-// Topic names are HMACs of ids keyed by SUPABASE_SERVICE_ROLE_KEY — mirror
-// mariaDbRealtimeTopic/mariaDbConversationTopic in realtime.mjs so the hub can
-// verify a claimed topic actually belongs to this connection's user/conversation.
 function topicKey() {
   return String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
 }
@@ -364,13 +317,6 @@ function convTopicFor(conversationId) {
   return `veyra-conv-${digest}`;
 }
 
-// Subscribe authorization. Topics are unguessable capability strings, but a
-// member could still hand their conversation topic to a non-member — verify
-// ownership where we can:
-//   veyra-public-mariadb / wsb:* — public or presence-scoped, any ticketed user
-//   veyra-user-<hmac>            — must be THIS user's own topic
-//   veyra-conv-<hmac>            — must match the claimed conversation_id AND
-//                                  the user must be a conversation member
 async function authorizeTopic(client, topic, conversationId) {
   if (typeof topic !== 'string' || !topic || topic.length > 200 || !client.userId) return false;
   if (topic === 'veyra-public-mariadb' || topic.startsWith('wsb:')) return true;
@@ -439,8 +385,6 @@ function onConnection(ws, req) {
   const clientId = randomUUID();
   const client = {
     ws,
-    // Identity comes from the verified ticket (set during upgrade), never
-    // from a self-asserted query param.
     userId: req.wsUserId || null,
     topics: new Set(),
     lastSeen: Date.now(),
@@ -461,11 +405,7 @@ function onConnection(ws, req) {
   ws.send(JSON.stringify({ type: 'connected', clientId, timestamp: Date.now() }));
 }
 
-// Attaches the /ws (or custom path) WebSocket endpoint to an existing HTTP
-// server. Returns the WebSocketServer for callers that need it.
 export function attachRealtimeWebSocket(server, { path = '/ws' } = {}) {
-  // wss is shared across attach calls (e.g. index.mjs listen retries create a
-  // new http.Server each attempt) but every server gets its own upgrade hook.
   if (!wss) {
     wss = new WebSocketServer({ noServer: true });
     wss.on('connection', onConnection);
@@ -483,9 +423,6 @@ export function attachRealtimeWebSocket(server, { path = '/ws' } = {}) {
       socket.destroy();
       return;
     }
-    // Per-user ticket minted by GET /api/realtime/ws-ticket. Without a valid
-    // ticket there is no way to prove identity, so the socket is rejected —
-    // clients fall back to Supabase Realtime automatically.
     const userId = verifyWsTicket(url.searchParams.get('ticket'));
     if (!userId) {
       socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n');
@@ -505,8 +442,6 @@ export function attachRealtimeWebSocket(server, { path = '/ws' } = {}) {
           client.ws.terminate();
         }
       }
-      // Expire silent presence entries (throttled timers on mobile WebViews
-      // can stop pings while the socket stays open).
       const staleChannels = new Set();
       for (const [channel, entries] of presenceChannels) {
         for (const [cid, entry] of entries) {

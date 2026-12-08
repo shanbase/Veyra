@@ -27,9 +27,7 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
     setLoading(true);
     try {
       setInvites(await listServerInvites(serverId));
-    } catch {
-      // non-fatal — section still works for creating
-    } finally {
+    } catch { void 0; } finally {
       setLoading(false);
     }
   }, [serverId]);
@@ -42,7 +40,7 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
     setCreating(true);
     try {
       const result = await createServerInvite(serverId, channelId === "default" ? null : channelId, {
-        expires_in_hours: 720, // Discord-style: links live 30 days, unlimited uses
+        expires_in_hours: 720,
       });
       await refresh();
       try {

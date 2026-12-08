@@ -19,9 +19,6 @@ function safeHttpsUrl(url: string | null | undefined, fallback: string): string 
   }
 }
 
-// Preview-artwork sizing: landscape images (video thumbnails, article
-// heroes) go on top at 16:9 instead of being cropped into a tall side thumb;
-// tiny logos/icons stay in a compact contained tile next to the text.
 function isSmallImage(preview: LinkPreview): boolean {
   const longest = Math.max(preview.image_width || 0, preview.image_height || 0);
   return longest > 0 && longest < 300;
@@ -48,8 +45,6 @@ export function LinkPreviewCard({ url }: { url: string }) {
   }, [url]);
 
   if (!loaded) {
-    // Reserved space with a pulse so the card doesn't pop in and shove the
-    // messages below it once the unfurl lands.
     return (
       <div aria-hidden="true" className="mt-2 w-full max-w-[420px] animate-pulse rounded-xl border border-border/70 bg-muted/30 p-3">
         <div className="h-3 w-24 rounded bg-muted-foreground/20" />
@@ -60,7 +55,6 @@ export function LinkPreviewCard({ url }: { url: string }) {
     );
   }
 
-  // Nothing to show when the unfurl came back empty.
   if (!preview) return null;
 
   const domain = preview.site_name || hostnameOf(preview.url || url);
@@ -151,7 +145,6 @@ export function LinkPreviewCard({ url }: { url: string }) {
   );
 }
 
-// Renders up to two preview cards for the links in a message body.
 export function MessageLinkPreviews({ content }: { content: string | null | undefined }) {
   const links = extractLinks(content, 2);
   if (!links.length) return null;

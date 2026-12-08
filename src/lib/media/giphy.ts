@@ -1,11 +1,3 @@
-// GIPHY GIF search for the chat composer. Set VITE_GIPHY_API_KEY at build
-// time for a production key; the public beta key is the fallback so the
-// picker works out of the box (rate-limited).
-//
-// The beta key is heavily rate-limited, so every response is cached
-// (in-memory + sessionStorage) — picker reopens and repeated searches cost
-// zero API calls within the TTL windows.
-
 const API_KEY =
   (import.meta.env.VITE_GIPHY_API_KEY as string | undefined)?.trim() ||
   "dc6zaTOxFJmzC";
@@ -15,11 +7,8 @@ const PAGE_SIZE = 24;
 export interface GifItem {
   id: string;
   title: string;
-  /** Small preview used in the picker grid. */
   previewUrl: string;
-  /** Full animated GIF fetched and re-uploaded to chat storage on send. */
   sendUrl: string;
-  /** Ordered download fallbacks — downloadGif() walks these until one works. */
   sendCandidates: string[];
   width: number;
   height: number;
@@ -45,11 +34,6 @@ interface GiphyGif {
   title?: string;
   images?: GiphyImages;
 }
-
-// --- Response cache -------------------------------------------------------
-// Trending changes slowly; search results are keyed by normalized query.
-// sessionStorage survives picker close/reopen and tab restores within the
-// session; the in-memory map covers the common case with zero serialization.
 
 const CACHE_TTL = {
   trending: 10 * 60 * 1000,
@@ -87,7 +71,6 @@ function readSessionCache(key: string): CacheEntry | null {
 function writeSessionCache(key: string, entry: CacheEntry) {
   try {
     sessionStorage.setItem(SESSION_PREFIX + key, JSON.stringify(entry));
-    // Bound sessionStorage growth — drop oldest keys beyond the cap.
     const keys: string[] = [];
     for (let i = 0; i < sessionStorage.length; i++) {
       const k = sessionStorage.key(i);
@@ -99,9 +82,7 @@ function writeSessionCache(key: string, entry: CacheEntry) {
         sessionStorage.removeItem(k);
       }
     }
-  } catch {
-    // Storage full/unavailable — memory cache still works.
-  }
+  } catch { void 0; }
 }
 
 function getCached(endpoint: "search" | "trending", params: Record<string, string>): GifItem[] | null {
@@ -130,12 +111,6 @@ function setCached(endpoint: "search" | "trending", params: Record<string, strin
   writeSessionCache(key, entry);
 }
 
-// --- Rendition selection ----------------------------------------------------
-
-// Ordered send candidates, smallest reasonable first. `downsized` (320px)
-// is the chat-appropriate size; larger renditions are fallbacks for the rare
-// GIF that lacks it. This roughly halves upload size vs the old
-// downsized_medium (480px) primary.
 function sendCandidatesFor(images: GiphyImages): string[] {
   const urls = [
     images.downsized?.url,
@@ -201,11 +176,6 @@ export function fetchTrendingGifs(): Promise<GifItem[]> {
   return fetchGifs("trending");
 }
 
-/**
- * Downloads a GIF for upload, walking sendCandidates until one responds with
- * image bytes. GIPHY occasionally times out on individual renditions — the
- * fallback chain turns those into successes instead of failed sends.
- */
 export async function downloadGif(gif: GifItem): Promise<File> {
   const candidates = gif.sendCandidates?.length ? gif.sendCandidates : [gif.sendUrl];
   let lastError: unknown = null;

@@ -32,17 +32,9 @@ async function publish(server, topic, title, message) {
   } catch { return false; }
 }
 
-// Direct ntfy delivery used both inline and by the queue worker endpoint.
 export async function deliverPushNotification({ server, topic, title, message }) {
   return publish(server, topic, title, message);
 }
-
-// ---------------------------------------------------------------------------
-// Firebase Cloud Messaging (Android/iOS native push)
-// ---------------------------------------------------------------------------
-// Set FCM_SERVICE_ACCOUNT_JSON to the full service-account JSON downloaded
-// from Firebase Console → Project settings → Service accounts. When unset,
-// FCM delivery is silently skipped.
 
 const b64url = (value) => Buffer.from(value).toString('base64url');
 let fcmConfig;
@@ -112,7 +104,6 @@ async function sendFcmNotification(token, title, body, data = {}, android = {}) 
     if (response.ok) return true;
     const errorBody = await response.json().catch(() => ({}));
     const code = errorBody?.error?.details?.[0]?.errorCode || '';
-    // Retire dead tokens so we stop paying for failed sends.
     if (response.status === 404 || code === 'UNREGISTERED' || code === 'INVALID_ARGUMENT') {
       await pool.execute('UPDATE native_push_tokens SET enabled = FALSE WHERE token = ?', [token]);
     }
@@ -132,9 +123,6 @@ export async function sendTestNotification(userId) {
   return { ok, error: ok ? null : 'The ntfy server is currently unavailable.' };
 }
 
-// Users without a notification_preferences row still get sane defaults that
-// mirror the schema: DMs and announcements notify immediately, Global Chat
-// stays off unless they opt in.
 const DEFAULT_PREF = {
   ntfy_server: DEFAULT_SERVER,
   ntfy_topic: null,
@@ -162,8 +150,6 @@ function mentionsUser(content, username) {
 export async function notifyNewMessage(table, row) {
   const channel = table === 'messages' ? 'dm' : table === 'global_messages' ? 'global' : table === 'announcement_messages' ? 'announcement' : null;
   if (!channel || !row?.sender_id) return;
-  // Server channels share the `messages` table with DMs. A channel message
-  // must never fan out a push to every member — only direct @mentions notify.
   let isChannelConv = false;
   if (channel === 'dm' && row.conversation_id) {
     const [kindRows] = await pool.execute("SELECT kind FROM conversations WHERE id = ? LIMIT 1", [row.conversation_id]);
@@ -182,15 +168,12 @@ export async function notifyNewMessage(table, row) {
   const placeholders = ids.map(() => '?').join(',');
   const [prefs] = await pool.execute(`SELECT * FROM notification_preferences WHERE user_id IN (${placeholders})`, ids);
   const [profiles] = await pool.execute(`SELECT id, username FROM profiles WHERE id IN (${placeholders})`, ids);
-  // status_mode is a 1.2.8 column — query it defensively so notifications keep
-  // working if the API deploys ahead of the schema migration.
   const statusModeById = new Map();
   try {
     const [modes] = await pool.execute(`SELECT id, status_mode FROM profiles WHERE id IN (${placeholders})`, ids);
     for (const row of modes) statusModeById.set(row.id, row.status_mode);
-  } catch { /* column not migrated yet */ }
+  } catch {  }
   const usernameById = new Map(profiles.map((p) => [p.id, p.username]));
-  // FCM device tokens for the same recipient set (empty when FCM isn't used).
   const [tokenRows] = await pool.execute(`SELECT user_id, token FROM native_push_tokens WHERE user_id IN (${placeholders}) AND enabled = TRUE`, ids);
   const tokensByUser = new Map();
   for (const row of tokenRows) {
@@ -205,9 +188,6 @@ export async function notifyNewMessage(table, row) {
   };
   const sent = new Set();
   const channelKey = channel === 'dm' ? `dm:${row.conversation_id}` : channel;
-  // @everyone is an admin-only broadcast. The composer hides the suggestion
-  // for non-admins but the text can still be typed/pasted, so enforce it here:
-  // only senders with an admin role may trigger mention-all delivery.
   const mentionAllText = channel !== 'dm' && /(^|\s)@everyone(?=$|[^A-Za-z0-9_])/i.test(content);
   let mentionAll = false;
   if (mentionAllText) {
@@ -222,21 +202,13 @@ export async function notifyNewMessage(table, row) {
     const pref = { ...DEFAULT_PREF, ...(prefByUser.get(userId) || {}) };
     let mode = pref[`${channel}_mode`] || 'off';
     if (mode === 'off') continue;
-    // A direct @mention (or @everyone) overrides the channel's default mode so
-    // people actually see they were called out.
     const mentioned = (channel !== 'dm' || isChannelConv) && (mentionAll || mentionsUser(content, usernameById.get(userId)));
-    // Channel chatter never notifies unless you were @mentioned.
     if (isChannelConv && !mentioned) continue;
-    // do_not_disturb suppresses push/ntfy delivery but the user still shows as
-    // online; direct @mentions break through since they are explicit calls.
     if (statusModeById.get(userId) === 'do_not_disturb' && !mentioned) continue;
     if (mentioned) mode = 'every';
     let title;
     let message;
     if (mode === 'digest' && !mentioned) {
-      // Atomically claim the digest slot: the conditional UPDATE wins for
-      // stale rows and INSERT IGNORE wins for first-time rows. Concurrent
-      // senders serialize on the row so only one notification goes out.
       const cooldownSec = Math.max(1, Math.round(Number(pref.digest_cooldown_minutes || 10) * 60));
       const [updated] = await pool.execute(
         `UPDATE notification_digest_state SET last_notified_at = UTC_TIMESTAMP(3) WHERE user_id = ? AND channel_key = ? AND last_notified_at < DATE_SUB(UTC_TIMESTAMP(3), INTERVAL ${cooldownSec} SECOND)`,
@@ -260,8 +232,6 @@ export async function notifyNewMessage(table, row) {
       title = render(titleTemplate, { user: sender, message: content || '(no text)' });
       message = render(bodyTemplate, { user: sender, message: content || '(no text)' });
     }
-    // Native push goes to every registered device for this user — it does not
-    // require an ntfy topic.
     for (const token of tokensByUser.get(userId) || []) {
       void sendFcmNotification(token, title, message, fcmData);
     }

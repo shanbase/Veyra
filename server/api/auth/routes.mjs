@@ -94,7 +94,6 @@ export function registerAccountAuthRoutes(app) {
     await verifyCaptcha(req.body?.captchaToken, req.ip);
     const email = normalizeEmail(req.body?.email);
     const [rows] = await pool.execute('SELECT id, email, email_verified_at FROM auth_users WHERE email = ? LIMIT 1', [email]);
-    // Always answer the same way so the endpoint can't be used to enumerate accounts.
     if (rows.length && !rows[0].email_verified_at) {
       try { await createEmailToken(rows[0].id, rows[0].email, 'confirm'); }
       catch (error) { console.error('Confirmation resend failed:', error); return res.status(502).json({ error: 'Could not send the confirmation email right now.' }); }

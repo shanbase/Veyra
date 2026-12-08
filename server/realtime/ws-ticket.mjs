@@ -1,15 +1,5 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
-// Short-lived per-user tickets for the realtime WebSocket endpoint. The API
-// mints them (GET /api/realtime/ws-ticket, session-authenticated); the WS hub
-// verifies them on upgrade and binds the connection to the ticket's userId.
-// This replaces the old shared REALTIME_SECRET-in-the-bundle handshake, which
-// let anyone who read the JS bundle connect and subscribe to arbitrary topics.
-//
-// Ticket format: `${userId}.${expUnix}.${base64url-hmac}` where the MAC covers
-// `${userId}.${expUnix}`. userId is a UUID (no dots), so splitting on '.' is
-// unambiguous.
-
 const TTL_SECONDS = 24 * 60 * 60;
 
 function secret() {
@@ -34,8 +24,6 @@ export function issueWsTicket(userId) {
   return `${body}.${sig}`;
 }
 
-// Returns the ticket's userId, or null when the ticket is malformed, forged,
-// or expired.
 export function verifyWsTicket(ticket) {
   const key = secret();
   if (!key || typeof ticket !== 'string') return null;

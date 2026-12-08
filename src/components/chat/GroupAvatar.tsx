@@ -21,10 +21,6 @@ const SIZE_MAP = {
   lg: "h-12 w-12",
 } as const;
 
-/**
- * Renders up to four member avatars stacked as a collage. If there aren't
- * enough members, falls back to a single avatar or the group's initials.
- */
 export function GroupAvatar({ members, name, size = "md", className }: GroupAvatarProps) {
   const tiles = members.slice(0, 4);
   const initials =

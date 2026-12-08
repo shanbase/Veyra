@@ -1,11 +1,5 @@
 import type { Json } from "@/integrations/supabase/types";
 
-// Client-side mirrors of the server-side validation in server/api/data.mjs
-// (sanitizeProfileFields). The API remains the trust boundary — these helpers
-// only shape what the editors send and how stored JSON is read back. MariaDB
-// JSON columns can arrive as either parsed objects or raw strings depending on
-// the driver, so every reader goes through parseJsonValue.
-
 export type StatusMode = "online" | "idle" | "do_not_disturb";
 
 export const STATUS_MODES: { value: StatusMode; label: string; description: string }[] = [
@@ -91,16 +85,10 @@ export const PROFILE_LAYOUT_SECTIONS: { key: ProfileLayoutSection; label: string
   { key: "badges", label: "Badges" },
 ];
 
-// Sections the profile dialog renders in the user's chosen order. 'banner' is
-// fixed at the top and 'custom_status'/'badges' have dedicated placement, so
-// they are excluded from reordering.
 export const ORDERED_LAYOUT_SECTIONS: ProfileLayoutSection[] = ["bio", "links", "interests", "languages", "song"];
 
 export const DEFAULT_PROFILE_LAYOUT: ProfileLayoutSection[] = [...ORDERED_LAYOUT_SECTIONS];
 
-// Per-device preference: whether profile songs start playing automatically
-// when someone opens a profile. Default ON; stored in localStorage so it
-// follows the viewer, not the profile owner.
 export const PROFILE_SONG_AUTOPLAY_KEY = "veyra:profile-song-autoplay";
 export function profileSongAutoplayEnabled(): boolean {
   try { return localStorage.getItem(PROFILE_SONG_AUTOPLAY_KEY) !== "0"; } catch { return true; }
@@ -113,7 +101,6 @@ export function parseProfileLayout(value: Json | string | null | undefined): Pro
   const sections = parsed
     .map((entry) => String(entry))
     .filter((entry): entry is ProfileLayoutSection => known.has(entry as ProfileLayoutSection));
-  // Fill in any sections the user has not ordered yet, preserving defaults.
   for (const section of ORDERED_LAYOUT_SECTIONS) {
     if (!sections.includes(section)) sections.push(section);
   }

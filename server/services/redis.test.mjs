@@ -30,7 +30,6 @@ test('super admin role implies admin access', () => {
 });
 
 test('EZMSG error classification retries transient failures only', () => {
-  // Transient: connection loss, deadlocks, pool exhaustion, timeouts.
   for (const error of [
     { code: 'ECONNREFUSED', message: 'connect ECONNREFUSED 127.0.0.1:3306' },
     { code: 'ER_LOCK_DEADLOCK', message: 'Deadlock found when trying to get lock' },
@@ -45,7 +44,6 @@ test('EZMSG error classification retries transient failures only', () => {
   ]) {
     assert.equal(isTransientQueueError(error), true, JSON.stringify(error));
   }
-  // Permanent: constraint violations, bad payloads, unknown tables.
   for (const error of [
     { code: 'ER_DUP_ENTRY', message: "Duplicate entry 'x' for key 'PRIMARY'" },
     { code: 'ER_NO_REFERENCED_ROW_2', message: 'Cannot add or update a child row' },

@@ -14,8 +14,6 @@ export type MariaDbRefreshPayload = {
 };
 
 export interface MessageRealtimeDeps {
-  // True while the conversation this subscription belongs to is still the
-  // active one. Every state mutation — synchronous or async — must check it.
   isCurrent: () => boolean;
   userId: string | undefined;
   ownSenderProfile: Message["sender"];
@@ -32,8 +30,6 @@ export interface MessageRealtimeDeps {
   refetch: () => void;
   scrollAreaRef: MutableRefObject<HTMLElement | null>;
   scrollToBottom: (behavior?: ScrollBehavior) => void;
-  // The supabase facade's query builder is untyped for these ad-hoc chains.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   supabase: { from: (table: string) => any };
 }
 
@@ -50,10 +46,6 @@ function scrollViewport(scrollAreaRef: MutableRefObject<HTMLElement | null>) {
   ) as HTMLElement | null;
 }
 
-// Handles one postgres_changes payload for the messages table. The callback
-// can outlive its subscription (async lookups, deferred timers, or a payload
-// dispatched just before a conversation switch), so every path — refresh and
-// standard events alike — validates isCurrent() before touching state.
 export async function handleMessageRealtimePayload(
   payload: unknown,
   deps: MessageRealtimeDeps,
@@ -78,16 +70,12 @@ export async function handleMessageRealtimePayload(
     supabase,
   } = deps;
 
-  // A callback queued under a previous conversation must not mutate the
-  // newly active one's messages, timers, or scroll position.
   if (!isCurrent()) return;
 
   const change = payload as MariaDbRefreshPayload;
   if (change.refresh) {
     if (change.eventType === "DELETE" && change.keys?.id) {
       setMessages((previous) => {
-        // React may run this updater after a conversation switch — the
-        // entry isCurrent() check alone cannot cover deferred execution.
         if (!isCurrent()) return previous;
         return previous.filter((message) => message.id !== change.keys!.id);
       });
@@ -117,8 +105,6 @@ export async function handleMessageRealtimePayload(
           : Promise.resolve({ data: null }),
         signMessageMedia(received.image_url).catch(() => received.image_url),
       ]).then(async ([senderResult, replyResult, signedImageUrl]) => {
-        // The user may have switched conversations while enrichment
-        // was in flight — never merge into the new conversation's state.
         if (!isCurrent()) return;
         let repliedMessage: Message["replied_message"];
         if (replyResult.data) {
@@ -158,8 +144,6 @@ export async function handleMessageRealtimePayload(
     if (receiptOnly) {
       if (!receiptTimerRef.current) {
         const timer = setTimeout(() => {
-          // Only clear the ref if this callback still owns it — a newer
-          // conversation's timer may have replaced it meanwhile.
           if (receiptTimerRef.current === timer) receiptTimerRef.current = null;
           if (!isCurrent()) return;
           refreshReceiptStatuses();
@@ -195,7 +179,6 @@ export async function handleMessageRealtimePayload(
         newMsg.sender = sender || undefined;
       }
     }
-    // Fetch replied message data if exists
     if (newMsg.reply_to_id) {
       const { data: repliedMsg } = await supabase
         .from(messagesTable)
@@ -218,14 +201,9 @@ export async function handleMessageRealtimePayload(
     }
     newMsg.reactions = [];
     const rawImageUrl = newMsg.image_url || null;
-    // Signing is best-effort — a failure must not drop the live message.
     newMsg.image_url = await signMessageMedia(newMsg.image_url).catch(() => newMsg.image_url);
-    // The sender/reply/signing lookups above are async — the user may
-    // have switched conversations meanwhile. Never merge this message
-    // into a different conversation's state.
     if (!isCurrent()) return;
     reconcileLiveMessage({ ...newMsg, _status: "sent" }, rawImageUrl);
-    // Scroll to bottom only if user is already near the bottom
     setTimeout(() => {
       if (!isCurrent()) return;
       const v = scrollViewport(scrollAreaRef);
@@ -272,8 +250,6 @@ export async function handleMessageRealtimePayload(
   }
 }
 
-// Handles one postgres_changes payload for the message_reactions table.
-// Same lifecycle rules as the messages handler: validate before mutating.
 export function handleReactionRealtimePayload(
   payload: unknown,
   deps: ReactionRealtimeDeps,
@@ -286,9 +262,6 @@ export function handleReactionRealtimePayload(
   if (change.refresh) {
     const messageIds = messagesRef.current.map((message) => message.id);
     void fetchReactions(messageIds).then((reactionMap) => {
-      // The fetch is async — bail if the conversation changed so a
-      // stale reaction map cannot wipe the new conversation's
-      // reactions (every id would miss and reset to []).
       if (!isCurrent()) return;
       setMessages((previous) => {
         if (!isCurrent()) return previous;

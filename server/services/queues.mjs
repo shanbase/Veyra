@@ -1,19 +1,3 @@
-// Optional Altare Queues integration for background job publishing.
-//
-// Queues are DISABLED by default: with no ALTARE_QUEUE_URL configured the
-// module performs no network activity and callers run their inline fallback,
-// so Veyra keeps working without a queue connection.
-//
-// API contract (https://kv-us.altare.global style endpoints):
-//   enqueue:  POST {ALTARE_QUEUE_URL}/messages         { body: {...} }
-//   receive:  POST {ALTARE_QUEUE_URL}/messages/receive { max_messages, wait_seconds }
-//   ack:      POST {ALTARE_QUEUE_URL}/messages/ack     { receipts: [...] }
-//   retry:    POST {ALTARE_QUEUE_URL}/messages/retry   { receipts: [...], delay_seconds }
-// Authentication uses `Authorization: Bearer ${ALTARE_QUEUE_TOKEN}`.
-//
-// If publishing fails, callers run their fallback so jobs are never silently
-// discarded. See docs/queues.md and scripts/altare-queue-worker.mjs.
-
 const QUEUE_URL = String(process.env.ALTARE_QUEUE_URL || '').trim().replace(/\/+$/, '');
 const QUEUE_TOKEN = String(process.env.ALTARE_QUEUE_TOKEN || '').trim();
 const TIMEOUT_MS = Math.min(Math.max(Number(process.env.ALTARE_QUEUE_TIMEOUT_MS) || 5000, 500), 30000);
@@ -31,8 +15,6 @@ export function queuesEnabled() {
   return isValidEndpoint(QUEUE_URL);
 }
 
-// Call once at startup: a malformed queue URL is a configuration error that
-// must fail fast with an actionable message.
 export function assertQueuesConfig() {
   if (!QUEUE_URL) return;
   if (!isValidEndpoint(QUEUE_URL)) {
@@ -60,10 +42,6 @@ async function post(path, body) {
   return response.json();
 }
 
-// Enqueues { type, payload, idempotency_key } as the message body.
-// Returns { delivered: 'queued' | 'inline' | 'inline-fallback' | 'unavailable' }.
-// `fallback` is an async function run whenever the job could not be queued
-// (queues disabled or publish failure), so supported operations always execute.
 export async function enqueueJob(type, payload, { idempotencyKey, fallback } = {}) {
   if (!queuesEnabled()) {
     if (fallback) {

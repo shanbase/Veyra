@@ -77,15 +77,8 @@ import { createThread } from "@/lib/chat/servers";
 import { getCachedBundle, loadServerBundle, subscribeServer } from "@/lib/chat/serverCache";
 import { buildServerMemberRoleInfo, type ServerMemberRoleInfo } from "@/lib/chat/serverRoleInfo";
 
-
-
 const EXPIRED_ATTACHMENT_IMG = "/expired-attachment.png";
 
-// Preloads remote media into the browser cache so swapping a message's
-// image_url from local blob: previews to signed https URLs renders instantly
-// instead of flashing blank while the network fetch catches up.
-// Resolves true when the media actually decoded (or needed no fetch), false
-// on error/timeout — callers use that to decide whether the swap is safe.
 function preloadOneMedia(raw: string, timeoutMs = 2500): Promise<boolean> {
   return new Promise((resolve) => {
     try {
@@ -126,7 +119,6 @@ function preloadOneMedia(raw: string, timeoutMs = 2500): Promise<boolean> {
       if (kind === "image") {
         const img = new Image();
         img.onload = () => {
-          // decode() confirms the bytes are fully usable, not just headers.
           img.decode().then(() => finish(true)).catch(() => finish(true));
         };
         img.onerror = () => finish(false);
@@ -152,10 +144,6 @@ function preloadOneMedia(raw: string, timeoutMs = 2500): Promise<boolean> {
   });
 }
 
-// Resolves true only when every remote item decoded. Used before swapping a
-// just-sent message from blob: previews to signed URLs — swapping early is
-// what made media visibly blink. `timeoutMs` should be generous here (the
-// object was uploaded seconds ago and may still be propagating).
 function preloadChatMedia(imageUrlJson: string | null, timeoutMs = 2500): Promise<boolean> {
   if (!imageUrlJson) return Promise.resolve(true);
   let urls: string[] = [];
@@ -168,7 +156,6 @@ function preloadChatMedia(imageUrlJson: string | null, timeoutMs = 2500): Promis
   return Promise.all(urls.map((url) => preloadOneMedia(String(url), timeoutMs)))
     .then((results) => results.every(Boolean));
 }
-// Re-exported for existing importers (messages/* helpers and tests).
 export type { Message, Reaction, Profile } from "./messages/types";
 import type { Message, Reaction, Profile } from "./messages/types";
 import type { MediaPreview } from "./composer/attachments";
@@ -183,10 +170,8 @@ interface ChatViewProps {
   isActive?: boolean;
 }
 
-// Spam brake: this many sends inside the window triggers the blocking notice.
 const SPAM_WINDOW_MS = 10_000;
 const SPAM_MAX_MESSAGES = 8;
-// Max files (images/videos/etc.) attachable to a single message.
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
 
 export function ChatView({ conversationId: conversationIdProp, onBack, onOpenServerNav, isMobile = false, channel = "dm", isActive = true }: ChatViewProps) {
@@ -205,24 +190,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [revealedBlocked, setRevealedBlocked] = useState<Set<string>>(new Set());
   const unlimitedChars = isAdmin || isSuperAdmin;
   const MAX_MESSAGE_CHARS = 2000;
-  // Channel config — replaces global/announcements components
   const isDM = channel === "dm";
   const isAnnouncements = channel === "announcements";
   const isGlobal = channel === "global";
   const messagesTable: "messages" | "global_messages" | "announcement_messages" =
     isDM ? "messages" : isAnnouncements ? "announcement_messages" : "global_messages";
-  const conversationId = isDM ? (conversationIdProp ?? null) : channel; // sentinel id for non-DM
-  // Group state — set after we look up the conversation row. Groups disable
-  // read receipts (would be misleading with many recipients) and replace the
-  // DM header with a group header + settings.
+  const conversationId = isDM ? (conversationIdProp ?? null) : channel;
   const [isGroupConv, setIsGroupConv] = useState(false);
   const [groupInfo, setGroupInfo] = useState<{ name: string | null; my_role: "owner" | "admin" | "member" | null }>({ name: null, my_role: null });
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
-  // Server channel state — set when the conversation row is a server channel.
   const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
-  // Server-channel role presentation (name color, top-role chip, nickname,
-  // owner) keyed by user id — mirrors the members panel's Discord look.
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [serverMemberInfo, setServerMemberInfo] = useState<Record<string, ServerMemberRoleInfo>>({});
   useEffect(() => {
@@ -231,15 +209,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       return;
     }
     let cancelled = false;
-    // Ride the shared server bundle (same fetch the sidebar paints from) so
-    // landing in a channel costs one getServer, not one per surface.
     const apply = () => {
       const bundle = getCachedBundle(activeServerId);
       if (bundle && !cancelled) setServerMemberInfo(buildServerMemberRoleInfo(bundle.detail));
     };
     const reload = (force = false) => {
       loadServerBundle(activeServerId, force).then(apply).catch(() => {
-        // Role colors are decorative — headers fall back to plain names.
       });
     };
     apply();
@@ -257,24 +232,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       supabase.removeChannel(ch);
     };
   }, [activeServerId]);
-  // Merged name->url map for every server the signed-in user belongs to.
-  // Loaded once per user via the expressions store and shared with the
-  // pickers, so custom emoji render in DMs/groups/global too — not just
-  // inside the owning server's channels.
   const globalEmojiMap = useExpressions((s) => s.emojiMap);
   const ensureExpressions = useExpressions((s) => s.ensureLoaded);
   useEffect(() => {
     if (user?.id) void ensureExpressions(user.id);
   }, [user?.id, ensureExpressions]);
-  // Open thread panel — a thread is itself a conversation rendered in a
-  // slide-over ChatView (kind='thread', same server permissions).
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
   const showReceipts = isDM && !isGroupConv;
   const supportsPinning = isDM || isAnnouncements;
   const canPost = isAnnouncements ? (isAdmin || isSuperAdmin) : true;
   const channelTitle = isGlobal ? "Global Chat" : isAnnouncements ? "Announcements" : null;
 
-  // Mark announcements/global mentions as read when the channel becomes active
   useEffect(() => {
     if (!isActive || !user?.id) return;
     let cancelled = false;
@@ -294,9 +262,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
   }, [isAnnouncements, isGlobal, isActive, user?.id]);
 
-
-  // The authenticated user already includes the profile username, so use it
-  // immediately instead of waiting for another profile request.
   useEffect(() => {
     if (!user?.id) {
       setMyUsername(null);
@@ -305,8 +270,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     setMyUsername(ownSenderProfile?.username || null);
   }, [user?.id, ownSenderProfile?.username]);
 
-  // Notification preferences for the desktop tray path — loaded once per user
-  // so realtime callbacks don't hit the API per message.
   useEffect(() => {
     if (!user?.id) {
       setNotifPrefs(null);
@@ -326,9 +289,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
   }, [user?.id]);
 
-  // Presence/typing channel: DMs and server channels use their conversation
-  // id; global chat rides a synthetic "global" channel so typing works there
-  // too. Announcements stays presence-free (admin-posting only).
   const presenceId = isDM ? (conversationIdProp ?? null) : isGlobal ? "global" : null;
   const { typingUsers, setTyping } = usePresence(presenceId);
   const [messages, setMessages] = useState<Message[]>([]);
@@ -365,8 +325,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [mediaPreviews, setMediaPreviews] = useState<MediaPreview[]>([]);
   const [gifPickerOpen, setGifPickerOpen] = useState(false);
-  // Load the current channel's mute state: conversation_members.muted for
-  // DMs/groups, profiles.global_muted for Global Chat.
   useEffect(() => {
     if (!user?.id) { setMuted(false); return; }
     if (isGlobal) {
@@ -393,25 +351,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-  // Desktop (Electron) OS notification for incoming messages. Muted channels
-  // are skipped; the main process additionally suppresses alerts while the
-  // window is focused. A ref keeps the realtime callback free of stale state.
   const notifyDesktopRef = useRef<(payload: unknown) => void>(() => {});
   notifyDesktopRef.current = (payload: unknown) => {
     const change = payload as { eventType?: string; new?: Message };
     const incoming = change?.new;
     if (change?.eventType !== "INSERT" || !incoming || incoming.sender_id === user?.id) return;
     if (muted) return;
-    // Respect the same notification modes the server uses for push: 'off'
-    // silences the tray, 'digest' throttles to one alert per cooldown window,
-    // and a direct @mention overrides both (mirrors notifyNewMessage).
     const notifyChannel = isDM ? "dm" : isGlobal ? "global" : "announcement";
     const mode = notifPrefs
       ? String(notifPrefs[`${notifyChannel}_mode`] || "off")
       : notifyChannel === "global" ? "off" : "every";
     const mentioned = notifyChannel !== "dm" && messageMentionsMe(String(incoming.content || ""), myUsername);
-    // Mirrors notifyNewMessage: mode "off" skips everyone — mentions only
-    // upgrade digest to immediate, they never override an explicit opt-out.
     if (mode === "off") return;
     if (mode === "digest" && !mentioned) {
       const cooldownMs = Number(notifPrefs?.digest_cooldown_minutes || 15) * 60_000;
@@ -441,14 +391,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [loadingMore, setLoadingMore] = useState(false);
   const loadingMoreRef = useRef(false);
   const fetchMessagesRef = useRef<((loadMore?: boolean) => Promise<void>) | null>(null);
-  // Incremented whenever the active conversation changes. In-flight fetches
-  // capture the epoch at start and bail before touching state if it moved on,
-  // so a slow DM-A request can never merge into DM-B's messages or cache.
   const conversationEpochRef = useRef(0);
-  // Tracks the conversation that async work (fetches, realtime callbacks,
-  // debounced writes) currently belongs to. Refuses stale writes after a
-  // conversation switch. Synced by the effect declared just above the
-  // fetch/subscription effect so it is always current before fetches start.
   const activeConversationRef = useRef<string | null>(conversationId);
   const [showScrollButton, setShowScrollButton] = useState(false);
   const [isTabVisible, setIsTabVisible] = useState(!document.hidden);
@@ -456,7 +399,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [lightboxImages, setLightboxImages] = useState<string[]>([]);
   const [lightboxIndex, setLightboxIndex] = useState(0);
 
-  // Polls visible in this channel: messageId -> pollId and resultMessageId -> pollId
   const [pollByMsgId, setPollByMsgId] = useState<Record<string, string>>({});
   const [resultPollByMsgId, setResultPollByMsgId] = useState<Record<string, string>>({});
 
@@ -526,7 +468,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const longPressFiredRef = useRef(false);
   const dragCounterRef = useRef(0);
 
-
   const scrollRef = useRef<HTMLDivElement>(null);
   const scrollAreaRef = useRef<HTMLDivElement>(null);
   const typingTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -535,9 +476,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const initialScrollSettledRef = useRef(false);
   const wasActiveRef = useRef(isActive);
   const userScrolledRef = useRef(false);
-  // True while the user is parked at the bottom (or just sent a message): new
-  // incoming messages then snap the view down. Scrolling up releases the
-  // stick; returning to the bottom re-engages it.
   const stickToBottomRef = useRef(true);
   const pendingOutgoingMessagesRef = useRef(new Map<string, {
     content: string;
@@ -567,8 +505,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const fetchPinnedMessages = useCallback(async () => {
     if (!supportsPinning) return;
     if (isDM && !conversationIdProp) return;
-    // The queries below are async — remember which conversation this fetch
-    // belongs to so a switch cannot apply its results to the new one.
     const targetConversation = activeConversationRef.current;
 
     let q: any = (supabase as any)
@@ -584,7 +520,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       return;
     }
 
-    // Fetch sender profiles
     const senderIds = [...new Set((data || []).map((m: any) => m.sender_id).filter((id: string | null) => id && id !== user?.id))] as string[];
     const { data: profiles } = senderIds.length > 0
       ? await supabase.from("profiles").select("id, username, display_name, avatar_url").in("id", senderIds)
@@ -596,8 +531,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       sender: msg.sender_id === user?.id ? ownSenderProfile : msg.sender_id ? profilesMap.get(msg.sender_id) : undefined,
     }));
 
-    // A conversation switch must not let this conversation's pinned messages
-    // leak into the new one's header.
     if (activeConversationRef.current !== targetConversation) return;
     setPinnedMessages(pinnedWithSenders as Message[]);
   }, [conversationIdProp, isDM, supportsPinning, messagesTable, user?.id, ownSenderProfile]);
@@ -649,8 +582,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const roundedDuration = Math.round(duration);
     const localJson = JSON.stringify([`audio:${buildAudioBody(localBlobUrl, roundedDuration, waveform)}`]);
 
-    // Show the voice message instantly with a local blob preview; the remote
-    // storage URL replaces it once the upload + insert finish.
     const optimisticMessage: Message = {
       id: tempId,
       content: "",
@@ -665,7 +596,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       _status: "sending",
     };
     if (stillActive) {
-      // Sending always returns the view to the latest message.
       stickToBottomRef.current = true;
       setMessages((prev) => [...prev, optimisticMessage]);
       const viewport = scrollAreaRef.current?.querySelector("[data-radix-scroll-area-viewport]") as HTMLElement | null;
@@ -727,8 +657,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           next[index] = {
             ...prev[index],
             ...data,
-            // Keep the local blob preview until the signed remote URL is
-            // cached — see dispatchMessage for why this prevents flicker.
             image_url: localJson ?? finalImageUrl,
             reactions: prev[index].reactions || [],
             _status: "sent",
@@ -737,10 +665,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         });
         const finalImageUrl = signedJson ?? data.image_url;
         if (localJson && finalImageUrl && finalImageUrl !== localJson) {
-          // Swap only after the signed URL has actually decoded — swapping on
-          // a timer is what made the voice preview blink. The blob stays
-          // mounted until then; on timeout we swap anyway so the persisted
-          // message never keeps a session-local blob: URL.
           void preloadChatMedia(finalImageUrl, 30000).then(() => {
             setMessages((prev) => prev.map((message) =>
               message.id === data.id || message.image_url === localJson
@@ -827,11 +751,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     messagesRef.current = messages;
   }, [messages]);
 
-  // Sync the active-conversation marker and bump the fetch epoch BEFORE the
-  // fetch/subscription effect below runs. fetchMessages captures the epoch
-  // synchronously when it is invoked, so this ordering is what lets the new
-  // conversation's fetch start with a fresh epoch while requests started
-  // under the previous conversation observe the bump and bail via isStale().
   useEffect(() => {
     activeConversationRef.current = conversationId;
     conversationEpochRef.current += 1;
@@ -910,8 +829,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   }, [conversationId, conversationIdProp, isDM, supportsPinning, messagesTable, showReceipts, user, isActive, ownSenderProfile, reconcileLiveMessage]);
 
-  // Broadcasts missed while the realtime channel was down are not replayed,
-  // so resync the visible conversation whenever the channel recovers.
   useEffect(() => onMariaDbRealtimeReconnect(() => {
     if (!isActive || !conversationId) return;
     void fetchMessagesRef.current?.();
@@ -934,7 +851,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const becameActive = isActive && !wasActiveRef.current;
     wasActiveRef.current = isActive;
     if (!isActive) return;
-    // Only scroll to bottom on first batch of messages for this conversation.
     if ((isInitialLoad.current || becameActive) && messages.length > 0) {
       isInitialLoad.current = false;
       initialScrollSettledRef.current = false;
@@ -945,7 +861,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         "[data-radix-scroll-area-viewport]",
       ) as HTMLElement | null;
 
-      // Mark as user-initiated only on real touch/wheel input.
       const markScrolled = () => {
         userScrolledRef.current = true;
         initialScrollSettledRef.current = true;
@@ -990,21 +905,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   }, [isActive, messages.length, scrollToBottom]);
 
-  // Stick-to-bottom: whenever the tail message changes (send or receive),
-  // snap to the latest — but only while the user hasn't scrolled up into
-  // history. useLayoutEffect keeps the pin applied before paint so the jump
-  // is never visible as a flash. Returning to the bottom re-engages via
-  // handleScroll.
   const lastMessageId = messages.length ? messages[messages.length - 1].id : null;
   useLayoutEffect(() => {
     if (!stickToBottomRef.current || !lastMessageId) return;
     scrollToBottom("instant");
   }, [lastMessageId, scrollToBottom]);
 
-  // Height-pin: media finishing loading, edits, and reaction chips all resize
-  // the message list AFTER the tail-scroll above already ran — without this
-  // the view silently drifts off the bottom. While stuck, re-pin on any
-  // content resize (rAF-throttled so bursts coalesce).
   useEffect(() => {
     const viewport = scrollAreaRef.current?.querySelector(
       "[data-radix-scroll-area-viewport]",
@@ -1026,19 +932,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
   }, []);
 
-  // Track the currently-loaded conversation so async writes (debounced cache
-  // persistence, in-flight fetches) can refuse to apply when the conversation
-  // has switched underneath them. Defense-in-depth against cross-DM bleed.
-  // The ref itself is declared near conversationEpochRef and synced by the
-  // effect placed before the fetch/subscription effect above.
   useEffect(() => {
-    // Reset state when conversation changes. Hydrate from cache synchronously
-    // so the UI never flashes empty while the network fetch is in flight.
     const cached = getCachedMessages<Message>(conversationId);
     setMessages(cached && cached.length > 0 ? cached : []);
-    // Cached messages carry signed media URLs that may have expired while the
-    // cache sat on disk — re-sign them in the background so downloads and
-    // previews self-heal without waiting for the network fetch.
     if (cached?.length) {
       const mediaMessages = cached.filter((m) => m.image_url);
       if (mediaMessages.length) {
@@ -1053,9 +949,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
             if (updates.size && activeConversationRef.current === conversationId) {
               setMessages((prev) => prev.map((m) => updates.has(m.id) ? { ...m, image_url: updates.get(m.id)! } : m));
             }
-          } catch {
-            // Re-signing is best-effort — the fetch path signs again anyway.
-          }
+          } catch { void 0; }
         })();
       }
     }
@@ -1071,9 +965,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     loadingMoreRef.current = false;
     setLoadingMore(false);
     const presetTimer = setTimeout(() => setShowQuickPresets(true), 1000);
-    // Independent settle guarantee — ensures scroll-up pagination becomes
-    // available even if the per-message scroll effect keeps cancelling its
-    // own settle timer when new messages arrive in quick succession.
     const settleTimer = setTimeout(() => {
       initialScrollSettledRef.current = true;
     }, 2500);
@@ -1083,24 +974,18 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
   }, [conversationId]);
 
-  // Persist the most recent messages to the local cache (debounced) so
-  // remounts and conversation switches render instantly without refetching.
   useEffect(() => {
     if (!conversationId) return;
     if (messages.length === 0) return;
     const writeForId = conversationId;
     const snapshot = messages;
     const handle = setTimeout(() => {
-      // Guard: never write a snapshot under a key that no longer represents
-      // the active conversation. This prevents one DM's messages from
-      // leaking into another DM's cache slot.
       if (activeConversationRef.current !== writeForId) return;
       setCachedMessages(writeForId, snapshot);
     }, 400);
     return () => clearTimeout(handle);
   }, [conversationId, messages]);
 
-  // Track tab visibility
   useEffect(() => {
     const handleVisibilityChange = () => {
       setIsTabVisible(!document.hidden);
@@ -1129,9 +1014,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           console.warn(`Could not update conversation receipts (${rpc}):`, error.message);
           return;
         }
-        // Let the sidebar clear this conversation's unread badge instantly —
-        // the realtime UPDATE echo is filtered out there to avoid refetch
-        // storms, so the badge update rides a local event instead.
         if (rpc === "mark_conversation_read") {
           window.dispatchEvent(new CustomEvent("veyra:conversation-read", {
             detail: { conversationId: conversationToSync },
@@ -1145,7 +1027,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (receiptWriteTimerRef.current) clearTimeout(receiptWriteTimerRef.current);
   }, []);
 
-  // Keep group header in sync when membership / name changes elsewhere.
   useEffect(() => {
     if (!isDM || !conversationIdProp || !isGroupConv) return;
     const ch = supabase
@@ -1174,17 +1055,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     return () => {
       supabase.removeChannel(ch);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isDM, conversationIdProp, isGroupConv]);
 
   const fetchOtherUser = async () => {
     if (!conversationId || !user) return;
-    // Every await below can outlive the conversation it was started for —
-    // refuse to apply header/member state once the user has switched.
     const isCurrent = () => activeConversationRef.current === conversationId;
 
-    // Look up whether this conversation is a group so we can branch the
-    // header / mention candidates / read-receipt behavior.
     const { data: conv } = await supabase
       .from("conversations")
       .select("id, is_group, name, kind, server_id, topic")
@@ -1194,8 +1070,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const isChannel = conv?.kind === "channel" || !!conv?.server_id;
     const isGroup = !!conv?.is_group || isChannel;
 
-    // loadServerExpressions warms the shared store for this server; the
-    // merged map it feeds is what actually renders custom emoji everywhere.
     const serverIdForEmoji = conv?.server_id || null;
     setActiveServerId(serverIdForEmoji);
     if (serverIdForEmoji) {
@@ -1234,8 +1108,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           : null,
       );
       setOtherUser(null);
-      // Mention candidates: every other group member (channels cap at 100 —
-      // server channels can have far more members than a group chat).
       setDmMembers(
         orderedMembers
           .filter((p) => p.id !== user.id)
@@ -1283,7 +1155,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-
   const fetchMessages = async (loadMore = false) => {
     const showSkeleton = !loadMore && messagesRef.current.length === 0;
     if (showSkeleton) setMessagesLoading(true);
@@ -1316,7 +1187,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-
   fetchMessagesRef.current = fetchMessages;
 
   const handleScroll = useCallback(() => {
@@ -1324,19 +1194,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const scrollViewport = scrollArea?.querySelector('[data-radix-scroll-area-viewport]') as HTMLElement | null;
 
     if (scrollViewport) {
-      // Any scroll event that moves us away from the bottom means the
-      // initial auto-scroll-to-bottom flurry is over — unlock pagination.
       const distanceFromBottom =
         scrollViewport.scrollHeight - scrollViewport.scrollTop - scrollViewport.clientHeight;
       if (distanceFromBottom > 20) {
         initialScrollSettledRef.current = true;
       }
 
-      // Trigger pagination once the user has actually scrolled up.
-      // Use a generous threshold so it fires before the user has to hit the very top,
-      // and gate on initialScrollSettledRef (flips true on any real user scroll or
-      // after the auto-scroll-to-bottom flurry settles) instead of isInitialLoad,
-      // which can be reset by unrelated re-fetches.
       if (
         initialScrollSettledRef.current &&
         !loadingMoreRef.current &&
@@ -1346,21 +1209,15 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         void fetchMessagesRef.current?.(true);
       }
 
-      // Check if scrolled up to show jump button
       const isNearBottom = distanceFromBottom < 150;
       setShowScrollButton(!isNearBottom);
-      // Track whether new messages should pull the view down. 100px of slack
-      // keeps the stick engaged through small layout shifts (media loads).
       stickToBottomRef.current = distanceFromBottom < 100;
     }
   }, [hasMore, conversationId]);
 
   const lastTypingSentRef = useRef(0);
   const handleTyping = useCallback(() => {
-    // Broadcast channels (announcements) have no presence channel.
     if (!presenceId) return;
-    // Throttle the realtime "typing" broadcast so it fires at most once every
-    // 1.2s instead of on every keystroke (keeps typing snappy on mobile).
     const now = Date.now();
     if (now - lastTypingSentRef.current > 1200) {
       lastTypingSentRef.current = now;
@@ -1385,8 +1242,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (!conversationId || !user) return;
     if (!canPost) return;
 
-    // Client-side spam brake: too many sends in a short window locks the
-    // composer behind a blocking notice until the user acknowledges it.
     const now = Date.now();
     sendTimestampsRef.current = sendTimestampsRef.current.filter((t) => now - t < SPAM_WINDOW_MS);
     if (sendTimestampsRef.current.length >= SPAM_MAX_MESSAGES) {
@@ -1403,15 +1258,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     setMediaPreviews([]);
 
     const tempId = crypto.randomUUID();
-    // Media upload and composer state reads below are async — the user may
-    // have switched conversations meanwhile. The DB insert still runs (it
-    // targets this conversation via the closure), but the optimistic message
-    // and its reconciliation marker belong to this conversation's state only.
     const stillActive = activeConversationRef.current === conversationId;
 
-    // Local preview payload: identical wire format to the remote URLs but
-    // backed by blob: object URLs, so media renders instantly while the real
-    // uploads run in the background.
     const localUrls: string[] = previewsToSend.map((preview) => {
       if (preview.type === "video") return `video:${preview.url}`;
       if (preview.type === "music") {
@@ -1453,7 +1301,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
 
     if (stillActive) {
-      // Sending always returns the view to the latest message.
       stickToBottomRef.current = true;
       setMessages((prev) => [...prev, optimisticMessage]);
       const viewport = scrollAreaRef.current?.querySelector("[data-radix-scroll-area-viewport]") as HTMLElement | null;
@@ -1476,19 +1323,14 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       }
     };
 
-    // Upload any media, then insert. The optimistic message is already visible.
     let imageUrlJson: string | null = null;
     if (previewsToSend.length > 0) {
       setUploadingMedia(true);
       try {
-        // Upload attachments in parallel — sequential awaits made multi-file
-        // sends take N× as long. Promise.all preserves order.
         const folder = isDM ? conversationIdProp : channel;
         const urls: string[] = await Promise.all(previewsToSend.map(async (preview) => {
-          // Resolve lazily-downloaded attachments (GIFs) before compress/upload.
           const sourceFile = preview.pendingFile ? await preview.pendingFile : preview.file;
           if (!sourceFile) throw new Error("Attachment failed to load.");
-          // Use pre-compressed file if available, otherwise compress now
           const fileToUpload =
             preview.type === "image"
               ? (preview.compressedFile || await compressImageForUpload(sourceFile))
@@ -1528,7 +1370,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       }
     }
 
-    // Signing is best-effort — never let it block sending the message.
     const optimisticImageUrl = imageUrlJson ? await signMessageMedia(imageUrlJson).catch(() => imageUrlJson) : null;
 
     if (stillActive) {
@@ -1562,8 +1403,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     } else {
       pendingOutgoingMessagesRef.current.delete(tempId);
       setMessages((prev) => {
-        // Realtime may already have merged this message under its real id
-        // while keeping the local blob preview — match either shape.
         let index = prev.findIndex((message) => message.id === tempId);
         if (index < 0 && localImageUrlJson) {
           index = prev.findIndex((message) =>
@@ -1575,9 +1414,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         next[index] = {
           ...prev[index],
           ...data,
-          // Keep the local blob preview mounted — the signed remote URLs are
-          // swapped in below only after they've been fetched into cache, so
-          // media never flashes blank between the two.
           image_url: localImageUrlJson ?? finalImageUrl,
           reactions: prev[index].reactions || [],
           _status: "sent",
@@ -1586,15 +1422,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       });
       const finalImageUrl = optimisticImageUrl ?? data.image_url;
       if (localImageUrlJson && finalImageUrl && finalImageUrl !== localImageUrlJson) {
-        // Swap only after the signed URLs have actually decoded — swapping on
-        // a timer is what made media previews blink. The blob previews stay
-        // mounted until then; on timeout we swap anyway so the persisted
-        // message never keeps a session-local blob: URL.
         void preloadChatMedia(finalImageUrl, 30000).then(() => {
           setMessages((prev) => prev.map((message) =>
             message.id === data.id || message.image_url === localImageUrlJson
               ? { ...message, image_url: finalImageUrl } : message));
-          // Let React commit the signed URLs before releasing the blobs.
           setTimeout(() => previewsToSend.forEach((preview) => URL.revokeObjectURL(preview.url)), 500);
         });
       } else {
@@ -1615,13 +1446,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const handleGifSelect = (gif: GifItem) => {
     setGifPickerOpen(false);
     if (!conversationId || !user || !canPost) return;
-    // Appear-first: the optimistic message renders the remote GIF URL
-    // immediately while the asset downloads + uploads in the background.
-    // downloadGif walks the rendition fallback chain so a single timed-out
-    // GIPHY URL doesn't fail the whole send.
     const pendingFile = downloadGif(gif);
-    // Rejection is surfaced through dispatchMessage's upload error path;
-    // this noop keeps it handled if dispatch bails before awaiting it.
     void pendingFile.catch(() => {});
     const gifPreview: MediaPreview = {
       pendingFile,
@@ -1635,9 +1460,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     );
   };
 
-  // Sticker send: attaches a sticker: ref directly (no upload — the image
-  // already lives in the owning server's bucket). The server re-validates
-  // membership + existence in validateStickerRefs before the row lands.
   const handleStickerSelect = async (sticker: ServerSticker) => {
     if (!conversationId || !user || !canPost) return;
     const ref = encodeSticker({ url: sticker.url, name: sticker.name, server_id: sticker.server_id });
@@ -1687,7 +1509,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const addFilesToPreview = (files: File[]) => {
     const validFiles: MediaPreview[] = [];
     for (const file of files) {
-      // Reject folders: zero-size with no type, or names ending in /
       if ((file.size === 0 && !file.type) || file.name.endsWith('/')) {
         toast({
           title: "Folders can't be attached",
@@ -1697,9 +1518,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         continue;
       }
       const kind = classifyFile(file);
-      // Non-video attachments (images, music, generic files) land in
-      // chat-images; videos go to chat-videos — validate against that bucket's
-      // cap, matching the server-side per-bucket limits.
       const bucket: ChatUploadBucket = kind === "video" ? "chat-videos" : "chat-images";
       if (exceedsChatUploadSize(file, bucket)) {
         toast({
@@ -1717,8 +1535,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       validFiles.push(preview);
     }
     if (validFiles.length === 0) return;
-    // Apply the attachment cap BEFORE starting compression so rejected files
-    // never occupy the worker queue.
     const remaining = MAX_ATTACHMENTS_PER_MESSAGE - mediaPreviews.length;
     if (remaining <= 0) {
       for (const preview of validFiles) URL.revokeObjectURL(preview.url);
@@ -1738,7 +1554,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         variant: "destructive",
       });
     }
-    // Start pre-compression for accepted images in background
     for (const preview of accepted) {
       if (preview.type !== "image") continue;
       const file = preview.file;
@@ -1749,7 +1564,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           ));
         }
       }).catch(() => {
-        // Pre-compression failed, will compress at send time
       });
     }
     setMediaPreviews((prev) => {
@@ -1771,7 +1585,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       return prev.filter((_, i) => i !== index);
     });
   };
-
 
   const startEditing = (message: Message) => {
     setEditingMessageId(message.id);
@@ -1884,9 +1697,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-  // Downloads a message's image/GIF/video attachment (menu Save item).
-  // Blob-fetch first; if storage CORS blocks it, open the file so the
-  // browser's own Save can take it from there.
   const saveMediaAttachment = async (media: SavableMedia) => {
     const saved = await downloadMediaFile(media.url, media.kind);
     if (saved) return;
@@ -1896,8 +1706,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-  // Shared dispatcher for the Discord-style message menu (right-click and the
-  // hover "…" button both feed into this).
   const handleMessageMenuAction = (menuMessage: Message, action: string, clickedMedia?: SavableMedia | null) => {
     if (action.startsWith("react:")) {
       void toggleReaction(menuMessage.id, action.slice("react:".length));
@@ -1911,8 +1719,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         startEditing(menuMessage);
         break;
       case "react":
-        // Opens the always-rendered hover reaction picker (the inline one only
-        // exists on messages that already have reactions).
         setOpenEmojiPopover(menuMessage.id);
         break;
       case "delete":
@@ -1922,8 +1728,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         void togglePin(menuMessage);
         break;
       case "saveMedia": {
-        // The attachment actually right-clicked wins; otherwise the
-        // message's first image/GIF/video (see firstSavableMedia).
         const media = clickedMedia ?? firstSavableMedia(menuMessage.image_url);
         if (media) void saveMediaAttachment(media);
         break;
@@ -1952,7 +1756,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-  // Threads only exist inside server channels.
   const canThread = !!channelInfo && isDM;
 
   const openThreadForMessage = async (message: Message) => {
@@ -1963,7 +1766,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     try {
       const result = await createThread(message.id);
       setOpenThreadId(result.thread_id);
-      // Reflect the linkage locally so the pill appears without a refetch.
       setMessages((prev) =>
         prev.map((m) =>
           m.id === message.id ? { ...m, thread_conversation_id: result.thread_id } : m,
@@ -1974,8 +1776,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
-  // The action menu must stay inside the chat scroll area — clamping to the
-  // window would let it slide under the composer on the latest messages.
   const getChatMenuBounds = () => {
     const root = scrollAreaRef.current;
     const viewport = root?.querySelector?.("[data-radix-scroll-area-viewport]") as HTMLElement | null;
@@ -2047,8 +1847,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     return new Date(current).toDateString() !== new Date(previous).toDateString();
   };
 
-
-
   const groupReactions = (reactions: Reaction[]) => {
     const grouped: { [emoji: string]: { count: number; userIds: string[] } } = {};
     reactions.forEach((r) => {
@@ -2063,8 +1861,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
   const isOtherUserTyping = otherUser && typingUsers.has(otherUser.id);
 
-  // Resolve display names for typing users — DM/group members are already
-  // loaded; channels/global need a profiles lookup for unknown ids.
   const [typingProfileNames, setTypingProfileNames] = useState<Record<string, string>>({});
   useEffect(() => {
     const known = new Set<string>();
@@ -2099,8 +1895,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     return typingProfileNames[id] || "Someone";
   };
   const otherTypingIds = [...typingUsers].filter((id) => id !== user?.id);
-  // 1:1 DMs keep their dedicated "typing..." line; group DMs render their own
-  // multi-typer text in the header. This label serves channels + global.
   const typingLabel = (() => {
     if (otherTypingIds.length === 0 || (isDM && !isGroupConv)) return null;
     if (otherTypingIds.length === 1) return `${typingNameFor(otherTypingIds[0])} is typing…`;
@@ -2246,9 +2040,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
               && nextMessage._status === "read"
               && serverDateMs(nextMessage.created_at) - serverDateMs(message.created_at) <= 5 * 60 * 1000;
 
-            // Message chaining: consecutive messages from the same sender
-            // within 5 minutes collapse into one visual group — only the
-            // first shows the avatar/name/timestamp header.
             const prevGap = prevMessage
               ? serverDateMs(message.created_at) - serverDateMs(prevMessage.created_at)
               : NaN;
@@ -2277,9 +2068,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
             const senderRoleInfo = message.sender_id ? serverMemberInfo[message.sender_id] : undefined;
             const senderDisplayName = senderRoleInfo?.nickname || message.sender?.display_name || message.sender?.username || "Unknown";
 
-            // In shared rooms, collapse messages from blocked users behind a
-            // placeholder (their avatar, name and content stay hidden until
-            // explicitly revealed). DMs are unaffected — blocking unfriends.
             const senderBlocked = !isDM && !isOwn && isBlocked(message.sender_id);
             if (senderBlocked && !revealedBlocked.has(message.id)) {
               return (
@@ -2332,12 +2120,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                   onContextMenuCapture={(e) => {
                     e.preventDefault();
                     if (isMobile) return;
-                    // Always the message menu list. When the click lands on
-                    // sent media (ChatImage/ChatVideo mark targets with
-                    // data-save-media), remember that attachment so the
-                    // menu's Save item downloads exactly it; clicks
-                    // elsewhere fall back to the message's first media.
-                    // Avatars/emoji/link previews are unmarked plain <img>.
                     let clickedMedia: SavableMedia | null = null;
                     const holder =
                       e.target instanceof Element ? e.target.closest("[data-save-media]") : null;
@@ -2362,7 +2144,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                     (e.currentTarget as any).__lpStart = { x: startX, y: startY };
                     longPressFiredRef.current = false;
                     if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
-                    try { window.getSelection()?.removeAllRanges(); } catch { /* selection API unavailable */ }
+                    try { window.getSelection()?.removeAllRanges(); } catch { void 0; }
                     swipeStateRef.current = null;
                     const bg = e.currentTarget.parentElement?.querySelector(`[data-swipe-bg="${message.id}"]`) as HTMLElement | null;
                     if (bg) { bg.style.opacity = '0'; bg.style.transition = ''; }
@@ -2370,10 +2152,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                     e.currentTarget.style.transition = '';
                     longPressTimerRef.current = setTimeout(() => {
                       longPressFiredRef.current = true;
-                      try { (navigator as any).vibrate?.(15); } catch { /* vibration unavailable */ }
-                      try { window.getSelection()?.removeAllRanges(); } catch { /* selection API unavailable */ }
-                      // The press may have started in a conversation the user
-                      // has since left — don't open the action sheet for it.
+                      try { (navigator as any).vibrate?.(15); } catch { void 0; }
+                      try { window.getSelection()?.removeAllRanges(); } catch { void 0; }
                       if (activeConversationRef.current !== conversationId) return;
                       setMobileActionMessage(message);
                     }, 400);
@@ -2580,7 +2360,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         </div>
                         )}
 
-
                         <div className={`text-foreground break-words min-w-0 ${message.is_forwarded ? "border-l-2 border-white/70 pl-2 sm:pl-2.5" : ""}`}>
                           {message.is_forwarded && (
                             <div className="flex items-center gap-1.5 mb-1">
@@ -2773,9 +2552,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                             );
                           })()}
                           {message.content && renderMessageBody(message, hoverTime)}
-                          {/* Fallback for media-only / poll messages where the
-                              markdown suffix can't reach the last text line —
-                              pinned to the bottom-right corner of the message. */}
                           {!isChainStart && (!message.content || message.content.startsWith("[[poll:")) && (
                             <span className={`absolute bottom-1 ${isOwn && isChainEnd ? "right-10" : "right-2"} text-[10px] text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none`}>
                               {formatMessageTime(message.created_at)}
@@ -2858,13 +2634,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         )}
                       </div>
 
-                      {/* Hover actions float over the row's top-right corner
-                          (Discord-style) instead of sitting in flow — in
-                          flow they forced every row to button height
-                          (28px), leaving dead space between chained
-                          single-line messages. Pointer-events stay off
-                          until the row itself is hovered/focused so the
-                          invisible toolbar never blocks the message above. */}
                       {isMobile ? null : (
                       <div className="pointer-events-none absolute -top-3 right-2 z-20 flex items-center gap-0.5 rounded-md border border-border bg-popover p-0.5 opacity-0 shadow-md transition-opacity group-hover:pointer-events-auto group-hover:opacity-100 group-focus-within:pointer-events-auto group-focus-within:opacity-100">
                         <Button
@@ -2876,8 +2645,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         >
                           <Reply className="h-4 w-4" />
                         </Button>
-                        <Popover 
-                          open={openEmojiPopover === message.id} 
+                        <Popover
+                          open={openEmojiPopover === message.id}
                           onOpenChange={(open) => setOpenEmojiPopover(open ? message.id : null)}
                         >
                           <PopoverTrigger asChild>
@@ -3009,8 +2778,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onSubmit={sendMessage}
       />
 
-
-
       <AlertDialog open={!!deleteMessageId} onOpenChange={() => setDeleteMessageId(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -3031,8 +2798,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         </AlertDialogContent>
       </AlertDialog>
 
-      {/* Thread slide-over — a thread is a conversation, so the whole chat
-          surface (history, composer, realtime, reactions) is reused. */}
       {openThreadId && (
         <div className="absolute inset-y-0 right-0 z-30 flex w-[420px] max-w-[94%] flex-col border-l border-border bg-background shadow-2xl">
           <div className="flex items-center gap-2 border-b border-border px-3 py-2 flex-shrink-0">
@@ -3053,7 +2818,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         </div>
       )}
 
-      {/* Discord-style message action menu (right-click / hover "…") */}
       <MessageActionMenu
         state={actionMenu}
         isOwn={actionMenu?.message.sender_id === user?.id}
@@ -3100,7 +2864,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
             void fetchOtherUser();
           }}
           onLeft={() => {
-            // Reuse the friend-removed event to clear active conversation in ChatLayout.
             window.dispatchEvent(
               new CustomEvent("friend-removed", {
                 detail: { conversationId: conversationIdProp },
@@ -3110,7 +2873,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         />
       )}
 
-      {/* Mobile long-press action sheet */}
       <MobileActionSheet
         message={mobileActionMessage}
         onClose={() => setMobileActionMessage(null)}
@@ -3131,9 +2893,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onSaveMedia={(media) => void saveMediaAttachment(media)}
       />
 
-      {/* Spam brake notice — blocks all interaction until acknowledged.
-          Portaled like the action menu: inside the backdrop-blur chat
-          pane, `fixed inset-0` would only cover that pane. */}
       {showSpamWarning && createPortal(
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-2xl text-center">

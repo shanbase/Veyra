@@ -15,7 +15,6 @@ export interface BadgeDef {
   icon: BadgeIcon;
   description: string;
   className: string;
-  /** When true, badge is automatically granted based on profile data (no admin grant needed). */
   auto?: boolean;
 }
 
@@ -67,7 +66,6 @@ export function getBadge(id: string): BadgeDef | undefined {
 export function resolveProfileBadges(badgesJson: unknown, profileCreatedAt: string | null): BadgeDef[] {
   const resolved: BadgeDef[] = [];
 
-  // Auto badges based on profile data
   if (profileCreatedAt) {
     const signupDate = new Date(profileCreatedAt);
     const cutoff = new Date("2026-12-01T00:00:00Z");
@@ -76,7 +74,6 @@ export function resolveProfileBadges(badgesJson: unknown, profileCreatedAt: stri
     }
   }
 
-  // Manual badges from JSON
   if (badgesJson) {
     let badgeIds: string[] = [];
     if (typeof badgesJson === "string") {

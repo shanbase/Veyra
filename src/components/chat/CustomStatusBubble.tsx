@@ -16,12 +16,6 @@ interface Props {
   onChange?: (next: CustomStatusData) => void;
 }
 
-/**
- * Discord-style custom-status bubble shown next to a profile avatar.
- * MUST be rendered inside a `relative` parent (typically the avatar wrapper).
- * Renders a big floating dot near the top-right of the avatar and a chat
- * bubble below it (with its own small connector dot), positioned absolutely.
- */
 export function CustomStatusBubble({
   status,
   isOwner = false,
@@ -84,7 +78,6 @@ export function CustomStatusBubble({
         isOwner && "cursor-pointer hover:bg-accent",
       )}
     >
-      {/* Connector dot is merged into the bubble: no lower outline, plus a wide cover hides the bubble's top border where they meet. */}
       <span
         aria-hidden
         className={cn(
@@ -103,16 +96,13 @@ export function CustomStatusBubble({
     </button>
   );
 
-  // Layer that sits to the right of the avatar (parent must be `relative`).
   const layer = (
     <>
-      {/* Big tail dot near top-right of the avatar */}
       <span
         aria-hidden
         className="absolute w-2.5 h-2.5 rounded-full bg-popover border border-border shadow-sm pointer-events-none"
         style={{ top: "16%", left: "calc(100% + 2px)" }}
       />
-      {/* Bubble — lower than the big dot, overlapping the banner above the avatar slightly */}
       <div
         className="absolute pointer-events-auto"
         style={{ top: "32%", left: "calc(100% + 8px)" }}

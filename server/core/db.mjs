@@ -5,12 +5,6 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 
 dotenv.config({ path: ['.env.local', '.env'] });
 
-// Database dialect selection. MariaDB stays the default; setting
-// USE_MARIADB=false switches the whole API to PostgreSQL (plain TCP, no TLS —
-// see docs/postgres.md). Every query in server/ is written against a small
-// mysql2-compatible surface, so both drivers are normalized to the same
-// `pool.query` / `pool.execute` / `pool.getConnection` contract and SQL is
-// translated to PostgreSQL syntax at this single boundary.
 export const dialect = String(process.env.USE_MARIADB ?? 'true').trim().toLowerCase() === 'false'
   ? 'postgres'
   : 'mariadb';
@@ -21,23 +15,10 @@ const configuredPoolSize = Number(
     ? process.env.POSTGRES_POOL_SIZE || process.env.MARIADB_POOL_SIZE || 1
     : process.env.MARIADB_POOL_SIZE || process.env.POSTGRES_POOL_SIZE || 1,
 );
-// Serverless hosts create multiple warm instances. Keep each instance's
-// connection footprint deliberately small for managed-database connection caps.
 const connectionLimit = Number.isFinite(configuredPoolSize)
   ? Math.min(Math.max(Math.floor(configuredPoolSize), 1), 2)
   : 1;
 
-// ---------------------------------------------------------------------------
-// PostgreSQL support
-// ---------------------------------------------------------------------------
-
-// node-postgres returns int8/bigint, timestamps, and dates as JS types that
-// do not match what mysql2 produces for the same columns. Normalize them so
-// API responses stay identical across dialects:
-//   int8        -> number        (mysql2 returns numbers for COUNT(*) etc.)
-//   timestamp   -> 'YYYY-MM-DD HH:MM:SS.mmm' string (mysql2 DATETIME behavior)
-//   timestamptz -> raw string
-//   date        -> 'YYYY-MM-DD' string
 if (isPostgres) {
   pg.types.setTypeParser(20, (value) => (value === null ? null : Number(value)));
   pg.types.setTypeParser(1114, (value) => value);
@@ -45,16 +26,12 @@ if (isPostgres) {
   pg.types.setTypeParser(1082, (value) => value);
 }
 
-// Columns declared BOOLEAN in database/schema.postgres.sql. The API compares
-// them against 0/1 literals in a few places; these are rewritten to FALSE/TRUE.
 const BOOLEAN_COLUMNS = [
   'allow_friend_requests', 'announcement_custom_enabled', 'dm_custom_enabled',
   'enabled', 'global_custom_enabled', 'is_group', 'is_pinned',
   'multiple_choice', 'username_set',
 ];
 
-// Conflict targets for `ON DUPLICATE KEY UPDATE` -> `ON CONFLICT ... DO UPDATE`.
-// Keyed by table name; covers every unique constraint in schema.postgres.sql.
 const UPSERT_CONFLICT = {
   admin_logs: 'id',
   announcement_messages: 'id',
@@ -97,17 +74,12 @@ function intervalFn(unit, expr) {
   return `make_interval(${arg} => ${expr})`;
 }
 
-// Rewrites the small set of MySQL-only syntax used across server/ into
-// PostgreSQL. Runs before `?` -> `$n` binding; `?` placeholders are preserved.
-// Exported for unit tests.
 export function translateSql(sql) {
   let out = sql;
 
-  // INSERT IGNORE -> INSERT ... ON CONFLICT DO NOTHING (appended at the end).
   const isInsertIgnore = /\bINSERT\s+IGNORE\s+INTO\b/i.test(out);
   out = out.replace(/\bINSERT\s+IGNORE\s+INTO\b/gi, 'INSERT INTO');
 
-  // ON DUPLICATE KEY UPDATE col = VALUES(col), ... -> ON CONFLICT ... DO UPDATE.
   out = out.replace(/\bON\s+DUPLICATE\s+KEY\s+UPDATE\b([\s\S]*)$/i, (_match, tail) => {
     const table = /\bINSERT\s+INTO\s+[`"]?(\w+)[`"]?/i.exec(out)?.[1];
     const conflict = table ? UPSERT_CONFLICT[table] : null;
@@ -122,41 +94,33 @@ export function translateSql(sql) {
     return `ON CONFLICT (${conflict}) DO UPDATE SET ${assignments.join(', ')}`;
   });
 
-  // DATE_ADD(expr, INTERVAL x UNIT) / DATE_SUB(expr, INTERVAL x UNIT)
   for (const [fn, sign] of [['DATE_ADD', '+'], ['DATE_SUB', '-']]) {
     const pattern = new RegExp(`\\b${fn}\\(\\s*([^,]+?)\\s*,\\s*INTERVAL\\s+(.+?)\\s+(SECOND|MINUTE|HOUR|DAY|WEEK|MONTH|YEAR)s?\\s*\\)`, 'gi');
     out = out.replace(pattern, (_m, expr, amount, unit) => `(${expr.trim()} ${sign} ${intervalFn(unit, amount.trim())})`);
   }
 
-  // Standalone INTERVAL x UNIT (e.g. `NOW() - INTERVAL 1 DAY`).
   out = out.replace(/\bINTERVAL\s+([?$][\w.]*|\d+(?:\.\d+)?|[a-zA-Z_]\w*)\s+(SECOND|MINUTE|HOUR|DAY|WEEK|MONTH|YEAR)s?\b/gi,
     (_m, amount, unit) => intervalFn(unit, amount));
 
-  // Temporal functions -> NOW() (session timezone is pinned to UTC).
   out = out.replace(/\bUTC_TIMESTAMP\s*\(\s*\d*\s*\)/gi, 'NOW()');
   out = out.replace(/\bCURRENT_TIMESTAMP\s*\(\s*\d*\s*\)/gi, 'NOW()');
   out = out.replace(/\bCURRENT_DATE\s*\(\s*\)/gi, 'CURRENT_DATE');
   out = out.replace(/\bDATE\s*\(([^()]*)\)/g, '($1)::date');
 
-  // MySQL JSON helpers -> PostgreSQL jsonb equivalents (same arg shape).
   out = out.replace(/\bJSON_ARRAYAGG\s*\(/gi, 'JSONB_AGG(');
   out = out.replace(/\bJSON_OBJECT\s*\(/gi, 'JSONB_BUILD_OBJECT(');
 
-  // Boolean column comparisons written as = 0 / = 1.
   for (const column of BOOLEAN_COLUMNS) {
     out = out.replace(new RegExp(`\\b${column}\\s*=\\s*0\\b`, 'g'), `${column} = FALSE`);
     out = out.replace(new RegExp(`\\b${column}\\s*=\\s*1\\b`, 'g'), `${column} = TRUE`);
   }
 
-  // MySQL identifier quoting -> ANSI double quotes.
   out = out.replace(/`([^`]+)`/g, '"$1"');
 
   if (isInsertIgnore) out += ' ON CONFLICT DO NOTHING';
   return out;
 }
 
-// Replaces `?` placeholders with $1..$n, skipping string literals and comments.
-// Exported for unit tests.
 export function bindParams(sql) {
   let index = 0;
   let out = '';
@@ -205,12 +169,10 @@ async function showColumnsPg(client, table) {
 }
 
 function shapeResult(result) {
-  // pg returns an array of results for multi-statement simple queries.
   const res = Array.isArray(result) ? result[result.length - 1] : result;
   if (!res || typeof res !== 'object') return [[], undefined];
   const command = String(res.command || '').toUpperCase();
   if (command === 'SELECT' || command === 'SHOW') return [res.rows || [], res.fields];
-  // mysql2 returns a ResultSetHeader for writes; mimic affectedRows/insertId.
   const affected = res.rowCount ?? (res.rows ? res.rows.length : 0);
   return [{ affectedRows: affected, changedRows: affected, insertId: null }, res.fields];
 }
@@ -240,14 +202,11 @@ function pgConfig() {
     user: process.env.POSTGRES_USER,
     password: process.env.POSTGRES_PASSWORD,
     database: process.env.POSTGRES_DATABASE,
-    // Plain TCP only — TLS is intentionally not used for PostgreSQL.
     ssl: false,
     max: connectionLimit,
     idleTimeoutMillis: 5000,
     connectionTimeoutMillis: 30000,
     allowExitOnIdle: false,
-    // All DATETIME columns are UTC; pin the session timezone so NOW() and
-    // timestamp casts behave exactly like mysql2's `timezone: 'Z'`.
     options: '-c timezone=UTC',
   };
 }
@@ -269,11 +228,6 @@ function createPgPool(config = pgConfig()) {
   const pgPool = new pg.Pool(config);
   pgPool.on('error', (error) => console.error('PostgreSQL pool error:', error.message));
 
-  // Pin each physical connection's timezone to UTC. The startup `options`
-  // parameter already does this; the awaited SET is a fallback for hosts that
-  // ignore it. It must be awaited on first checkout — firing it un-awaited
-  // from the pool 'connect' event triggers pg's "client already executing a
-  // query" deprecation and can interleave with the caller's first real query.
   const utcInitialized = new WeakSet();
   const acquireClient = async () => {
     const client = await pgPool.connect();
@@ -311,8 +265,6 @@ function createPgPool(config = pgConfig()) {
     execute,
     getConnection,
     end: () => pgPool.end(),
-    // Load stats for replica selection: active = checked-out clients,
-    // waiting = clients queued because the pool is saturated.
     stats: () => ({ active: pgPool.totalCount - pgPool.idleCount, waiting: pgPool.waitingCount }),
   };
 }
@@ -337,15 +289,6 @@ const rawPool = isPostgres
       decimalNumbers: true,
     });
 
-// ---------------------------------------------------------------------------
-// Primary-database circuit breaker + health monitor
-// ---------------------------------------------------------------------------
-// After DB_FAILURE_THRESHOLD consecutive connectivity failures the pool is
-// considered down: queries fail fast instead of each waiting out the driver's
-// 30 s connect timeout, and a background probe retries on a slower cadence.
-// When the active dialect is PostgreSQL the outage also raises automatic
-// maintenance mode (see autoMaintenanceState) so users see the maintenance
-// screen instead of per-request 503s; MariaDB outages only trip the breaker.
 const DB_FAILURE_THRESHOLD = 3;
 const DB_PROBE_INTERVAL_MS = 60 * 1000;
 const DB_RETRY_INTERVAL_MS = 2 * 60 * 1000;
@@ -402,14 +345,11 @@ async function runProbe() {
   probeInFlight = true;
   try {
     if (dbDown) {
-      // Slow cadence while down: a single cheap probe decides recovery.
       try {
         await rawPool.query('SELECT 1');
         noteDbSuccess();
-      } catch { /* still down — next probe in DB_RETRY_INTERVAL_MS */ }
+      } catch {  }
     } else {
-      // While healthy, run the same 3-attempt check so a silent outage is
-      // detected even when there is no traffic to surface it.
       for (let attempt = 0; attempt < DB_FAILURE_THRESHOLD; attempt += 1) {
         try {
           await rawPool.query('SELECT 1');
@@ -431,15 +371,9 @@ async function runProbe() {
 export function startDbHealthMonitor() {
   if (monitorStarted) return;
   monitorStarted = true;
-  // Give the database a moment to accept connections after process start
-  // before the first probe; traffic failures count toward the threshold too.
   scheduleProbe(15 * 1000);
 }
 
-// Automatic maintenance state for the API layer. Only PostgreSQL outages
-// raise it — a MariaDB outage just opens the circuit breaker. Returns null
-// when no automatic maintenance applies so callers can fall through to the
-// env/Redis maintenance flag.
 export function autoMaintenanceState() {
   if (!dbDown || !isPostgres) return null;
   return {
@@ -472,25 +406,12 @@ export const pool = {
   end: () => rawPool.end(),
 };
 
-// Read replicas: POSTGRES_READ_URL (default) plus optional per-region URLs
-// POSTGRES_READ_URL_SG / POSTGRES_READ_URL_AMS (Postgres dialect only).
-// Each variable accepts a COMMA-SEPARATED list of postgres:// URLs — every
-// read picks the least-busy node in the region and fails over to its
-// siblings, then the primary, on connection errors. app.mjs sets the
-// request region from the Vercel geo header; user-facing SELECTs go to the
-// matching region's replicas while writes/auth/consistency-sensitive reads
-// stay on the primary pool. Unset URLs degrade to the primary pool.
-// DISABLE_REGIONAL_DB=true bypasses every read replica — all queries use the
-// primary — for when the replica tier is down or unwanted.
 export const regionStore = new AsyncLocalStorage();
 const readReplicasDisabled = /^(1|true|yes)$/i.test(String(process.env.DISABLE_REGIONAL_DB || '').trim());
 if (readReplicasDisabled && (process.env.POSTGRES_READ_URL || process.env.POSTGRES_READ_URL_SG || process.env.POSTGRES_READ_URL_AMS)) {
   console.warn('DISABLE_REGIONAL_DB is set — ignoring POSTGRES_READ_URL* and serving all reads from the primary.');
 }
 
-// Region split: Singapore replicas serve Asia + Middle East + Oceania
-// (closest to SG); Amsterdam replicas serve the rest of the world
-// (Europe, the Americas, Africa). Anything not listed goes to 'ams'.
 const SG_REGIONS = new Set(
   'CN JP KP KR MN TW HK MO VN TH KH LA MM MY SG BN ID PH TL IN PK BD LK NP BT MV AF KZ KG UZ TM TJ IR IQ IL PS JO LB SY SA AE BH QA KW OM YE TR CY GE AM AZ AU NZ FJ PG SB VU NC PF WS TO KI FM MH PW NR TV CK NU AS GU MP NF'.split(' ')
 );
@@ -503,8 +424,6 @@ export function currentRegion() {
   return regionStore.getStore() || null;
 }
 
-// Connection-level failures worth failing over on; query-level errors
-// (bad SQL, constraint violations) still propagate to the caller.
 const isReplicaConnError = (error) =>
   ['ECONNREFUSED', 'ETIMEDOUT', 'ECONNRESET', 'EPIPE', 'ENOTFOUND', 'EAI_AGAIN', 'PROTOCOL_CONNECTION_LOST', 'ECONNABORTED'].includes(error?.code)
   || /connection|timeout|terminated|unreachable|too many connections/i.test(String(error?.message || ''));
@@ -520,8 +439,6 @@ function makeReadPool(envVar) {
         ssl: false,
         max: Number(process.env.POSTGRES_READ_POOL_SIZE || 2),
         idleTimeoutMillis: 5000,
-        // A dead replica must fail over fast — 30s stalls were the p99/p999
-        // killer once the regional tier went live.
         connectionTimeoutMillis: 5000,
         allowExitOnIdle: false,
         options: '-c timezone=UTC',
@@ -530,21 +447,16 @@ function makeReadPool(envVar) {
         console.error(`Postgres read replica (${envVar}) unreachable:`, error?.message || error));
       members.push(replica);
     } catch {
-      // Malformed URL — skip this node.
     }
   }
   if (!members.length) return null;
 
-  // Load score: queued (waiting) clients dominate, then active clients.
-  // Random jitter breaks ties so nodes share traffic even at idle.
   const score = (member) => {
     const s = member.stats?.() || {};
     return (s.waiting || 0) * 1000 + (s.active || 0) + Math.random();
   };
   const byLoad = () => [...members].sort((a, b) => score(a) - score(b));
 
-  // Try each replica in least-loaded order; connection failures advance to
-  // the next sibling, and total replica failure falls back to the primary.
   const query = async (sql, params) => {
     for (const member of byLoad()) {
       try {
@@ -577,11 +489,8 @@ const readPoolDefault = makeReadPool('POSTGRES_READ_URL');
 const readPoolSG = makeReadPool('POSTGRES_READ_URL_SG');
 const readPoolAMS = makeReadPool('POSTGRES_READ_URL_AMS');
 
-// Back-compat: the original single-replica export.
 export const poolRead = readPoolDefault || pool;
 
-// Region-aware read pool for the current request. Falls back: region pool →
-// default replica → primary.
 export function readPool() {
   const region = currentRegion();
   const regional = region === 'sg' ? readPoolSG : region === 'ams' ? readPoolAMS : null;

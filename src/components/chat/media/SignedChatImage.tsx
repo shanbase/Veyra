@@ -4,10 +4,6 @@ import { cn } from "@/lib/utils";
 
 type SignedChatImageProps = React.ComponentProps<typeof ChatImage>;
 
-/**
- * Signs a private chat-storage URL before painting, then delegates to
- * ChatImage for load/retry. While signing, renders a shimmer (never alt text).
- */
 export function SignedChatImage({ src, className, placeholderClassName, alt, ...rest }: SignedChatImageProps) {
   const signed = useSignedChatUrl(src);
 

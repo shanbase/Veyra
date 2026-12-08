@@ -4,20 +4,8 @@ import { EmojiImage, EmojiText } from "@/components/chat/messages/EmojiImage";
 import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 import { isSingleEmoji } from "@/lib/chat/twemoji";
 
-/**
- * Live preview of the composer text: renders :shortcodes: (custom server
- * emoji first, then universal unicode) and raw unicode emoji as images,
- * exactly like MessageMarkdown will after sending — but while typing.
- *
- * Rendered in a mirror div UNDER a transparent-text textarea, so the caret
- * stays editable and the preview tracks scroll/wrapping pixel-for-pixel.
- * Only swaps text that resolves to a real emoji; everything else is plain
- * text, so partial typing like ":plea" stays untouched until it completes.
- */
-
 interface ComposerEmojiPreviewProps {
   text: string;
-  /** name -> image url for custom emoji (merged across joined servers). */
   customEmojis?: Record<string, string>;
 }
 
@@ -72,8 +60,6 @@ export function ComposerEmojiPreview({ text, customEmojis }: ComposerEmojiPrevie
       i += 1;
     }
     flush();
-    // Trailing newline needs a filler so the mirror keeps the last line's
-    // height (same trick as classic textarea mirrors).
     if (text.endsWith("\n")) out.push(<br key={`br-${key++}`} />);
     return out;
   }, [text, customEmojis]);

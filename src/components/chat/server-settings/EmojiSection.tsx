@@ -42,9 +42,7 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
     setLoading(true);
     try {
       setEmojis(await listServerEmojis(serverId));
-    } catch {
-      // non-fatal
-    } finally {
+    } catch { void 0; } finally {
       setLoading(false);
     }
   }, [serverId]);
@@ -169,7 +167,6 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
         </div>
       )}
 
-      {/* Upload dialog */}
       <Dialog open={uploadOpen} onOpenChange={(o) => { if (!uploading) { setUploadOpen(o); if (!o) resetUpload(); } }}>
         <DialogContent className="sm:max-w-sm">
           <DialogHeader>
@@ -234,7 +231,6 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
         </DialogContent>
       </Dialog>
 
-      {/* Delete confirm */}
       <AlertDialog open={!!deleteTarget} onOpenChange={(o) => !o && setDeleteTarget(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>

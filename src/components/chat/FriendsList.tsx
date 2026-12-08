@@ -135,12 +135,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     return () => window.removeEventListener("custom-status-updated", onStatus);
   }, [user]);
 
-
-
   const fetchUnreadAnnouncements = async () => {
     if (!user) return;
 
-    // Read last-read timestamp from the user's profile (syncs across devices)
     const { data: profile } = await supabase
       .from("profiles")
       .select("announcements_last_read_at")
@@ -208,8 +205,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     if (user) cachedSet(`groups:${user.id}`, mapped);
   };
 
-  // DM + group lists always refresh together — one RPC instead of two keeps
-  // every realtime burst to a single request.
   const fetchSidebarLists = async () => {
     if (!user) return;
     const { data, error } = await supabase.rpc("get_user_conversation_lists");
@@ -227,8 +222,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
   useEffect(() => {
     if (user) {
-      // Hydrate from cache instantly so the sidebar renders without waiting
-      // on the network, then refresh in the background.
       const cached = getCachedDmList<Conversation>(user.id);
       if (cached && cached.length > 0) setConversations(cached);
       const cachedGroups = cachedGet<GroupEntry[]>(`groups:${user.id}`);
@@ -248,23 +241,18 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     }
   }, [user]);
 
-  // Keep the cached DM list in sync with any local mutations (pin toggles,
-  // unfriend, unread updates from realtime, etc.).
   useEffect(() => {
     if (!user) return;
     const h = setTimeout(() => setCachedDmList(user.id, conversations), 300);
     return () => clearTimeout(h);
   }, [user, conversations]);
 
-  // Same write-through for the group list so it also paints instantly.
   useEffect(() => {
     if (!user) return;
     const h = setTimeout(() => cachedSet(`groups:${user.id}`, groups), 300);
     return () => clearTimeout(h);
   }, [user, groups]);
 
-  // Warm the message cache when the user shows intent to open a chat, so the
-  // first paint of ChatView hydrates from localStorage instead of the network.
   const prefetchMessages = (conversationId: string, showReceipts = true) => {
     if (!user) return;
     const username = user.username || user.user_metadata?.username || user.email?.split("@")[0] || "You";
@@ -279,7 +267,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     });
   };
 
-  // Subscribe to new announcements
   useEffect(() => {
     if (!user) return;
 
@@ -303,7 +290,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     };
   }, [user]);
 
-  // Clear announcement badge when read from another component (e.g. ChatView)
   useEffect(() => {
     const handler = () => setUnreadAnnouncementCount(0);
     window.addEventListener("announcements-read", handler);
@@ -324,7 +310,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
       return;
     }
 
-    // One batched profile lookup instead of a query per request.
     const senderIds = [...new Set((data || []).map((request) => request.sender_id))];
     const { data: senderProfiles } = senderIds.length
       ? await supabase.from("profiles").select("*").in("id", senderIds)
@@ -342,9 +327,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
   const fetchFriendRequestsRef = useRef(fetchFriendRequests);
   fetchFriendRequestsRef.current = fetchFriendRequests;
 
-  // Live friend-request updates. The server only sends friend_requests
-  // events to the request's sender and receiver, so no client filter is
-  // needed — any event here concerns this user.
   useEffect(() => {
     if (!user) return;
     const channel = supabase
@@ -379,7 +361,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
   const togglePin = async (conv: Conversation) => {
     if (!user) return;
-    // optimistic update
     setConversations((prev) => {
       const updated = prev.map((c) => (c.id === conv.id ? { ...c, is_pinned: !c.is_pinned } : c));
       return [...updated].sort((a, b) => {
@@ -423,7 +404,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
   const unfriend = async () => {
     if (!showUnfriendDialog || !user) return;
-    // Optimistic: remove the conversation immediately, reconcile on failure.
     const removed = showUnfriendDialog;
     const otherId = removed.other_user?.id;
     setUnfriending(true);
@@ -465,7 +445,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     }
   };
 
-  // Subscribe to message changes to update unread counts (DMs + groups)
   useEffect(() => {
     if (!user) return;
 
@@ -485,10 +464,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
             actor_id?: string;
             columns?: string[];
           };
-          // The sidebar renders no message content or receipts, so UPDATEs
-          // (edits, read/delivered receipts — which fire constantly in active
-          // chats) can never change a row. Only inserts/deletes move
-          // last_message_at or membership-visible state.
           if (change.eventType === 'UPDATE') return;
           if (!sidebarRefreshTimerRef.current) {
             sidebarRefreshTimerRef.current = setTimeout(() => {
@@ -507,9 +482,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     };
   }, [user]);
 
-  // Live-refresh groups AND the DM list when membership changes — accepting
-  // a friend request inserts conversation_members rows for the new DM, so
-  // without this the conversation only appears after a full reload.
   useEffect(() => {
     if (!user) return;
     let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -539,8 +511,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     };
   }, [user]);
 
-  // Clear a conversation's unread badge the moment the open chat marks it
-  // read — no refetch needed, the badge is the only thing that changes.
   useEffect(() => {
     const handler = (event: Event) => {
       const conversationId = (event as CustomEvent).detail?.conversationId as string | undefined;
@@ -554,7 +524,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
     return () => window.removeEventListener("veyra:conversation-read", handler);
   }, []);
 
-  // Refresh when a friend is removed elsewhere (e.g. UserProfileDialog)
   useEffect(() => {
     let refreshTimer: number | null = null;
     const handler = (event: Event) => {
@@ -605,8 +574,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         .select("*")
         .or(`sender_id.eq.${targetUser.id},receiver_id.eq.${targetUser.id}`);
 
-      // Only block if there's a pending or accepted relationship — a
-      // previously rejected/cancelled row shouldn't prevent re-adding.
       const blocking = existingRequest?.find(
         (r) =>
           ((r.sender_id === user.id && r.receiver_id === targetUser.id) ||
@@ -624,8 +591,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         return;
       }
 
-      // Clear any stale reverse-direction row so the unique constraint
-      // can't block a fresh request after a prior rejection / unfriend.
       await supabase
         .from("friend_requests")
         .delete()
@@ -651,7 +616,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
   };
 
   const handleFriendRequest = async (requestId: string, accept: boolean) => {
-    // Optimistic: drop the request from the list immediately, restore on failure.
     const previous = friendRequests;
     setFriendRequests((prev) => prev.filter((r) => r.id !== requestId));
     const { error } = await supabase
@@ -667,7 +631,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
 
     toast({ title: accept ? "Friend added!" : "Request declined" });
     if (accept) {
-      // Conversation row appears once the server-side friend link lands.
       setTimeout(fetchConversations, 500);
     }
   };
@@ -753,7 +716,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         </div>
       )}
 
-      {/* Announcements & Global Chat Buttons */}
       <div className="px-4 py-2 space-y-2">
         <Button
           variant="outline"
@@ -982,9 +944,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                               </>
                             )}
                           </Button>
-                          <Button 
-                            variant="destructive" 
-                            className="w-full" 
+                          <Button
+                            variant="destructive"
+                            className="w-full"
                             onClick={() => setShowUnfriendDialog(conv)}
                           >
                             <UserMinus className="h-4 w-4 mr-2" />
@@ -1006,7 +968,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         </ScrollArea>
       </div>
 
-      {/* Admin Dashboard Link - shows for admins */}
       {isAdmin && (
         <div className="px-4 py-2">
           <Button
@@ -1029,7 +990,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
         </div>
       )}
 
-      {/* Unfriend Dialog */}
       <AlertDialog open={!!showUnfriendDialog} onOpenChange={() => setShowUnfriendDialog(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -1095,7 +1055,6 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
           </Button>
         </div>
       </div>
-
 
       <UserProfileDialog
         userId={profileOpenUserId}

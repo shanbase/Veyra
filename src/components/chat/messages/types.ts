@@ -1,6 +1,3 @@
-// Shared chat-domain types. Extracted from ChatView so message helpers,
-// list items, and tests don't depend on the container component.
-
 export interface Reaction {
   id: string;
   emoji: string;
