@@ -4,6 +4,58 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.0
+
+The Discord-parity release: full servers with channels, roles, emoji and stickers; a real Friends page with message requests; richer profiles, gradients and tags; and a ground-up pass on notifications, settings, mobile, and security.
+
+### Servers (new)
+
+- **Full Discord-style servers:** categories and text channels with drag-and-drop organization, per-channel permission overwrites, threads, roles with colors/hoisting/mentionability and drag-to-reorder priority, a dedicated server-settings page (Overview, Channels, Members, Roles, Emoji, Stickers, Invites, Audit Log, Danger Zone), and a members rail with role-colored names.
+- **Banners that actually show:** the server banner (image or color gradient) now fills the top of the sidebar channel list, and uploads go through a drag-to-reposition crop editor with a Reposition action for existing banners.
+- **Server profile:** name, icon, banner, banner color presets, a 50-character description, up to 5 traits, and a live preview card — all shown in invite link cards.
+- **Server tags — free for everyone:** servers define a ≤4-character tag with one of 12 custom SVG badge icons, tinted by a tag color. Members pick one tag in Settings → Server Tags; it renders next to their name in messages, the member list, and profiles.
+- **Invite links that look like servers:** pasting or DM-sending an invite renders a rich card (banner, icon, description, live member count, Join button, expired state) instead of a generic link preview, refreshed within a minute of server changes.
+- **Creation templates:** pick Create My Own, Gaming, Friends, Study Group, or School Club — each seeds real categories and channels — or join via an invite code right in the same dialog.
+- **Moderation:** kick, ban (with reason, banned-users list, and join blocking), and timeouts (10m–1w) with role-hierarchy enforcement; channel drag-and-drop, permission overwrites, and an audit log with search, action filters, and pagination.
+- **Invite dialog:** Discord-style friend picker (search, one-tap DM invites), copyable 30-day link, and an Edit link shortcut into settings.
+
+### Friends, DMs & profiles
+
+- **`/friends` page:** Online / All / Pending / Add Friend tabs, search, blocked-account banner, Active Now panel, and per-friend Message/Remove/Block actions.
+- **Message requests:** people who aren't your friends can start a chat via a Message button on their profile — gated by their new "Allow message requests" privacy setting (on by default). Requests arrive under a dedicated **Message Requests** sidebar entry with a red count badge; accepting turns the chat into a normal DM, declining deletes it.
+- **Close Chat:** closing a DM hides it from your list only (messages intact); it reappears on the next message, and the conversation is permanently deleted only once *both* sides have closed it.
+- **Compact DM list:** groups now live in Direct Messages, rows are tighter on desktop and Android, and the sidebar gains Friends / Message Requests / Announcements / Global Chat nav rows with unread badges.
+- **Ignore users:** alongside Block (which unfriends and hides messages), Ignore silences a user's notifications without touching the friendship. Both lists live in Settings → Privacy & Security → Blocked & Ignored Users.
+- **Profiles:** full-bleed 2:1 banners blended into the profile gradient, gradient presets (8) and an 8-direction angle picker with a live preview, and tag display on profiles/messages/member lists. Custom server emoji and stickers now work everywhere — in chat text (`:name:`), the emoji picker, and the `:shortcode:` autocomplete — with the cache refreshed instantly after upload.
+
+### Chat, media & GIFs
+
+- **Bigger, calmer messages:** 15–16px text with Discord line-height, emoji scaled to match (1.5em), and single-emoji messages rendered jumbo.
+- **Discord-familiar chat UI:** grouped message chains, role chips and owner crowns in headers, hover actions, cursor-anchored menus with media Save, and a mobile long-press action sheet at parity.
+- **GIFs by URL:** the picker no longer downloads and re-uploads GIFs — the CDN URL is stored directly, so sends are near-instant. Pasted Tenor/Giphy/Discord CDN links (and direct `.gif` links) render as inline GIF embeds with the raw link text hidden; copying a GIF-only message copies the GIF's own link. Hovering any sent GIF — attachment or embed — offers a gold star that saves it to your synced Favorites. (Trade-off: these GIFs live on the provider's CDN; if a link dies upstream, the embed degrades gracefully.)
+- **Media repairs:** video lightbox sizes from real dimensions over signed URLs, inline videos keep their natural aspect with a duration badge, multi-photo grids fill their cells evenly, and forwarded storage media is re-hosted into the target chat so recipients can actually load it.
+- **Shift+Backspace** while hovering your own message deletes it instantly (optimistic, restored on server error).
+- **Emoji autocomplete:** Discord ranking (prefix matches first), full-composer-width panel that grows tall, keyboard navigation with scroll-follow, and a Twemoji URL fix (VS16 kept between ❤️ and ZWJ) plus native-glyph fallback for emoji the CDN lacks.
+
+### Notifications
+
+- **Firebase only:** the parallel ntfy path is removed — push is Firebase Cloud Messaging to registered device tokens (Android), plus desktop OS notifications while unfocused. Queue jobs carry device tokens; test notifications in Settings now ping your actual devices.
+- **New Settings → Notifications** section: per-channel modes (All messages / Mentions only / Digest / Off), digest cooldown, and delivery notes. Mentions (including `@everyone` from admins) always break through except in Do Not Disturb.
+- Blocked and ignored users no longer trigger notifications to you, on any surface.
+
+### Settings, admin & mobile
+
+- **Searchable settings:** sidebar search jumps to any card ("music", "banner", "tags", "blocked"…), Profile gets quick-jump chips, sections sync to the URL (`?section=`), and forms use Discord's floating **"Careful — you have unsaved changes!"** bar (Server Profile, About, Profile Gradient).
+- **Admin dashboard performance:** daily stats rewritten from hundreds of correlated scans to three range GROUP BYs merged in memory, counts/top-users cached for 60s, new server/moderation stat cards, and a 7D/14D/30D activity range switcher.
+- **Mobile:** the layout now tracks the visual viewport so the composer stays clear of the on-screen keyboard (iOS included), latest message stays pinned while typing, larger touch targets in channel/settings lists, Settings search on mobile, and safe-area padding on the sidebar user card. PWA install, swipe-to-reply, long-press actions, and safe-area handling were added in the waves before this.
+- **Security:** login no longer leaks account existence via timing (scrypt always runs), native pairing exchange is rate-limited, role-hierarchy enforced for kick/ban/timeout, CSP gained `form-action 'self'`, and index additions back the new analytics queries.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.0.exe`
+- Android: `AndroidVeyra1.3.0.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.2.10 HF (native 1.2.11)
 
 Hotfix release that moves the native apps' primary host from Altare to Vercel and repairs the in-app update channel.
