@@ -664,6 +664,7 @@ export function createApp() {
       title: String(gif?.title || 'GIF').slice(0, 200),
       previewUrl: previewUrl || sendUrl,
       sendUrl,
+      provider: typeof gif?.provider === 'string' && gif.provider ? gif.provider.slice(0, 32) : 'giphy',
       width: Number.isFinite(gif?.width) ? Math.max(0, Math.floor(gif.width)) : 0,
       height: Number.isFinite(gif?.height) ? Math.max(0, Math.floor(gif.height)) : 0,
     };

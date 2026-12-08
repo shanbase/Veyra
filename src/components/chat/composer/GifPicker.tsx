@@ -157,7 +157,7 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
             label="Favorites"
             count={favorites.length}
           />
-          <span className="ml-auto pr-1 text-[10px] text-muted-foreground">Hold a GIF to favorite</span>
+          <span className="ml-auto pr-1 text-[10px] text-muted-foreground">Hover a GIF to favorite it</span>
         </div>
       )}
 
@@ -228,16 +228,18 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
                     aria-pressed={favorited}
                     onClick={(event) => handleFavoriteClick(gif, event)}
                     className={cn(
-                      "absolute right-1 top-1 flex h-7 w-7 items-center justify-center rounded-full",
-                      "bg-black/50 backdrop-blur-sm transition-opacity",
-                      "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100",
-                      "hover:bg-black/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300",
+                      "absolute left-1 top-1 flex h-7 w-7 items-center justify-center rounded-md",
+                      "bg-black/60 backdrop-blur-sm transition-all hover:bg-black/80",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300",
+                      favorited
+                        ? "opacity-100"
+                        : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100",
                     )}
                   >
                     <Star
                       className={cn(
                         "h-4 w-4 transition-colors",
-                        favorited ? "fill-yellow-300 text-yellow-300" : "text-yellow-200/90",
+                        favorited ? "fill-yellow-400 text-yellow-400" : "text-white/90",
                       )}
                     />
                   </button>

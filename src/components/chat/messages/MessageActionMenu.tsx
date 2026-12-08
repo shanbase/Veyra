@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
+import { isGifOnlyMessage } from "@/lib/chat/linkPreviews";
 import { computeMenuPosition, type MenuBounds } from "./menuPosition";
 
 export const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮"] as const;
@@ -123,6 +124,7 @@ export function MessageActionMenu({
   if (!state) return null;
 
   const canModerate = isOwn || isSuperAdmin;
+  const gifOnly = isGifOnlyMessage(state.message);
   const savableMedia = state.media ?? firstSavableMedia(state.message.image_url);
   const run = (action: string) => {
     onAction(action);
@@ -182,8 +184,8 @@ export function MessageActionMenu({
             />
           )}
           <MenuItem icon={Forward} label="Forward Message" onClick={() => run("forward")} />
-          {state.message.content && (
-            <MenuItem icon={Copy} label="Copy Text" onClick={() => run("copyText")} />
+          {(state.message.content || gifOnly) && (
+            <MenuItem icon={Copy} label={gifOnly ? "Copy GIF Link" : "Copy Text"} onClick={() => run("copyText")} />
           )}
           <MenuItem icon={Hash} label="Copy Message ID" onClick={() => run("copyId")} />
           {canModerate && (

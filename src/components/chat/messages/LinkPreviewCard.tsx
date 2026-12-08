@@ -96,19 +96,6 @@ export function LinkPreviewCard({ url }: { url: string }) {
           className="block max-h-80 w-full bg-muted/40 object-contain"
           onError={() => setImageFailed(true)}
         />
-        <div className="flex items-center gap-1.5 px-3 py-2 text-xs text-muted-foreground">
-          {preview.icon && !iconFailed && (
-            <img
-              src={preview.icon}
-              alt=""
-              loading="lazy"
-              className="h-4 w-4 flex-shrink-0 rounded-[3px] object-contain"
-              onError={() => setIconFailed(true)}
-            />
-          )}
-          <span className="truncate">{domain}</span>
-          <ExternalLink className="h-3 w-3 flex-shrink-0 opacity-60" />
-        </div>
       </a>
     );
   }

@@ -14,6 +14,7 @@ import {
 import { toast } from "@/hooks/use-toast";
 import { EMOJI_OPTIONS } from "@/lib/chat/emojiOptions";
 import { firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
+import { isGifOnlyMessage, resolveGifCopyUrl } from "@/lib/chat/linkPreviews";
 import type { Message } from "./messages/types";
 
 interface MobileActionSheetProps {
@@ -66,6 +67,7 @@ export function MobileActionSheet({
           const own = m.sender_id === currentUserId;
           const close = onClose;
           const savableMedia = firstSavableMedia(m.image_url);
+          const gifOnly = isGifOnlyMessage(m);
           return (
             <div className="flex min-h-0 flex-col">
               <div className="flex shrink-0 justify-around items-center px-3 pt-5 pb-3">
@@ -157,13 +159,14 @@ export function MobileActionSheet({
                   <Forward className="h-5 w-5 text-muted-foreground" />
                   <span className="text-base">Forward message</span>
                 </button>
-                {m.content && (
+                {(m.content || gifOnly) && (
                   <button
                     type="button"
                     onClick={async () => {
                       try {
-                        await navigator.clipboard.writeText(m.content!);
-                        toast({ title: "Copied to clipboard" });
+                        const gifUrl = await resolveGifCopyUrl(m).catch(() => null);
+                        await navigator.clipboard.writeText(gifUrl || m.content || "");
+                        toast({ title: gifUrl ? "GIF link copied" : "Copied to clipboard" });
                       } catch {
                         toast({ title: "Could not copy", variant: "destructive" });
                       }
@@ -172,7 +175,7 @@ export function MobileActionSheet({
                     className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
                   >
                     <Copy className="h-5 w-5 text-muted-foreground" />
-                    <span className="text-base">Copy text</span>
+                    <span className="text-base">{gifOnly ? "Copy GIF link" : "Copy text"}</span>
                   </button>
                 )}
                 <button

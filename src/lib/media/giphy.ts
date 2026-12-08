@@ -12,6 +12,8 @@ export interface GifItem {
   sendCandidates: string[];
   width: number;
   height: number;
+  /** Source provider ("giphy" today); favorites store it so any provider's GIFs can be saved. */
+  provider?: string;
 }
 
 interface GiphyImageAsset {
@@ -137,6 +139,7 @@ function toGifItem(gif: GiphyGif): GifItem | null {
     sendCandidates: candidates,
     width: parseInt(dims?.width || "0", 10) || 0,
     height: parseInt(dims?.height || "0", 10) || 0,
+    provider: "giphy",
   };
 }
 

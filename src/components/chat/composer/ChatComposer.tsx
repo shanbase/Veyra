@@ -292,7 +292,7 @@ export function ChatComposer({
             </div>
           )}
 
-          <div className={`flex items-end gap-0.5 bg-muted/70 px-2 py-1 ${replyingTo ? "-mt-1 rounded-b-lg rounded-t-none" : "rounded-lg"}`}>
+          <div className={`flex items-end gap-0.5 bg-muted/70 px-2 py-1 transition-colors focus-within:bg-accent ${replyingTo ? "-mt-1 rounded-b-lg rounded-t-none" : "rounded-lg"}`}>
             <input
               ref={fileInputRef}
               type="file"

@@ -61,6 +61,7 @@ import { EmojiImage } from "@/components/chat/messages/EmojiImage";
 import { isSingleEmoji } from "@/lib/chat/twemoji";
 import { SmilePlus } from "lucide-react";
 import { messageMentionsMe } from "@/lib/chat/mentions";
+import { isGifOnlyMessage, resolveGifCopyUrl } from "@/lib/chat/linkPreviews";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import type { MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
 import type { GifItem } from "@/lib/media/giphy";
@@ -1795,12 +1796,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       case "forward":
         setForwardMessage(menuMessage);
         break;
-      case "copyText":
-        void navigator.clipboard
-          .writeText(menuMessage.content || "")
-          .then(() => toast({ title: "Copied to clipboard" }))
-          .catch(() => toast({ title: "Copy failed", variant: "destructive" }));
+      case "copyText": {
+        // GIF-only messages copy the GIF's own link, not the message text.
+        void (async () => {
+          const gifUrl = await resolveGifCopyUrl(menuMessage).catch(() => null);
+          if (gifUrl) {
+            await navigator.clipboard.writeText(gifUrl);
+            toast({ title: "GIF link copied" });
+            return;
+          }
+          await navigator.clipboard.writeText(menuMessage.content || "");
+          toast({ title: "Copied to clipboard" });
+        })().catch(() => toast({ title: "Copy failed", variant: "destructive" }));
         break;
+      }
       case "copyId":
         void navigator.clipboard
           .writeText(menuMessage.id)
@@ -2182,7 +2191,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         }
                       : undefined
                   }
-                  className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-500 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start min-w-0 ${
+                  className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-150 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start min-w-0 ${
                     messageMentionsMe(message.content, myUsername) && message.sender_id !== user?.id
                       ? "ring-1 ring-destructive/40 bg-destructive/[0.04]"
                       : ""
@@ -2623,7 +2632,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                               </div>
                             );
                           })()}
-                          {message.content && renderMessageBody(message, hoverTime)}
+                          {message.content && !isGifOnlyMessage(message) && renderMessageBody(message, hoverTime)}
                           {!isChainStart && (!message.content || message.content.startsWith("[[poll:")) && (
                             <span className={`absolute bottom-1 ${isOwn && isChainEnd ? "right-10" : "right-2"} text-[10px] text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none`}>
                               {formatMessageTime(message.created_at)}
