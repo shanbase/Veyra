@@ -210,6 +210,7 @@ export default function Settings() {
       throw new Error(`Maximum file size is ${MAX_UPLOAD_SIZE_LABEL}.`);
     }
     let signedUpload: { mode?: string; path?: string; token?: string; uploadUrl?: string; publicUrl?: string; error?: string } | null = null;
+    let signOk = false;
     for (let attempt = 0; attempt < 3; attempt++) {
       const signResponse = await apiFetch('/api/storage/profile-upload', {
         method: 'POST',
@@ -217,13 +218,13 @@ export default function Settings() {
         body: JSON.stringify({ bucket, contentType, size: data.size }),
       });
       signedUpload = await signResponse.json() as typeof signedUpload;
-      if (signResponse.ok && signedUpload?.publicUrl) break;
+      signOk = signResponse.ok;
+      if (signOk && signedUpload?.publicUrl) break;
       if (signResponse.status < 500 && signResponse.status !== 429) break;
       if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 400 * (attempt + 1)));
     }
-    if (!signedUpload) throw new Error('Could not prepare the profile image upload.');
-    if (!signResponse.ok || !signedUpload.publicUrl || (signedUpload.mode !== 'bucket' && (!signedUpload.path || !signedUpload.token))) {
-      throw new Error(signedUpload.error || 'Could not prepare the profile image upload.');
+    if (!signOk || !signedUpload?.publicUrl || (signedUpload.mode !== 'bucket' && (!signedUpload.path || !signedUpload.token))) {
+      throw new Error(signedUpload?.error || 'Could not prepare the profile image upload.');
     }
 
     if (signedUpload.mode === 'bucket') {
