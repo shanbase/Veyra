@@ -39,7 +39,7 @@ export function ServerTagPicker() {
         supabase.from("profiles").select("tag_server_id").eq("id", user.id).maybeSingle(),
       ]);
       if (cancelled) return;
-      setServers(serverList.filter((s) => !!s.tag_name));
+      setServers(serverList);
       setTagServerId((profileRes.data as any)?.tag_server_id ?? null);
       setLoading(false);
     })();
@@ -71,10 +71,11 @@ export function ServerTagPicker() {
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Tag className="h-5 w-5" />
-          Server Tag
+          Server Tags
         </CardTitle>
         <CardDescription>
-          Display a tag earned from a server next to your name in chats, member lists, and profiles.
+          Pick one tag from a server you&apos;re in to display next to your name in chats, member
+          lists, and your profile. Servers without a tag yet can add one in Server Settings.
         </CardDescription>
       </CardHeader>
       <CardContent>
@@ -84,7 +85,7 @@ export function ServerTagPicker() {
           </div>
         ) : servers.length === 0 ? (
           <p className="text-sm text-muted-foreground">
-            None of your servers have a tag yet. Server owners can set one up in Server Settings.
+            You&apos;re not in any servers yet.
           </p>
         ) : (
           <div className="space-y-1.5">
@@ -102,22 +103,31 @@ export function ServerTagPicker() {
             </button>
             {servers.map((server) => {
               const selected = tagServerId === server.id;
+              const hasTag = !!server.tag_name;
               return (
                 <button
                   key={server.id}
                   type="button"
-                  disabled={saving}
+                  disabled={saving || !hasTag}
                   onClick={() => void choose(server.id)}
                   className={cn(
-                    "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50",
+                    "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors",
+                    hasTag ? "hover:bg-accent/50" : "cursor-default opacity-60",
                     selected ? "border-primary/60 bg-primary/5" : "border-border",
                   )}
                 >
                   <ServerIcon server={server} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-medium">{server.name}</span>
+                    {!hasTag && (
+                      <span className="block truncate text-xs text-muted-foreground">
+                        No tag yet — the server owner can add one in Server Settings
+                      </span>
+                    )}
                   </span>
-                  <ServerTagPill badge={server.tag_badge} name={server.tag_name} color={server.tag_color} />
+                  {hasTag && (
+                    <ServerTagPill badge={server.tag_badge} name={server.tag_name} color={server.tag_color} />
+                  )}
                   {selected && <Check className="h-4 w-4 flex-shrink-0 text-primary" />}
                 </button>
               );

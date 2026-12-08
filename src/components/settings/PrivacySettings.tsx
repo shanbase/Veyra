@@ -181,7 +181,7 @@ export default function PrivacySettings() {
 
   return (
     <>
-    <Card>
+    <Card id="settings-requests" className="scroll-mt-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Users className="h-5 w-5" />
@@ -236,7 +236,7 @@ export default function PrivacySettings() {
       </CardContent>
     </Card>
 
-    <Card>
+    <Card id="settings-blocked" className="scroll-mt-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Ban className="h-5 w-5" />

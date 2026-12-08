@@ -9,11 +9,12 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2 } from "lucide-react";
+import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search } from "lucide-react";
 import PasswordSettings from "@/components/settings/PasswordSettings";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import { ProfileDetailsEditor } from "@/components/settings/ProfileDetailsEditor";
 import { ServerTagPicker } from "@/components/settings/ServerTagPicker";
+import { Input } from "@/components/ui/input";
 import { FriendCodeCard } from "@/components/settings/FriendCodeCard";
 import { AvatarCard } from "@/components/settings/AvatarCard";
 import { BannerCard } from "@/components/settings/BannerCard";
@@ -134,6 +135,7 @@ export default function Settings() {
   const [shellVersion, setShellVersion] = useState<string | null>(null);
   const [checkingUpdates, setCheckingUpdates] = useState(false);
   const [activeSection, setActiveSection] = useState("profile");
+  const [settingsQuery, setSettingsQuery] = useState("");
   const signedFooterAvatar = useSignedChatUrl(avatarUrl);
 
   // Native shells only: show the installed binary version in the updates card.
@@ -559,6 +561,48 @@ export default function Settings() {
     </div>
   );
 
+  const SETTINGS_SEARCH_INDEX = [
+    { section: "profile", anchor: "settings-avatar", label: "Avatar", keywords: "avatar picture pfp photo image" },
+    { section: "profile", anchor: "settings-details", label: "Profile details, music & layout", keywords: "music song audio profile song interests languages layout details" },
+    { section: "profile", anchor: "settings-banner", label: "Profile banner", keywords: "banner image video gif crop cover" },
+    { section: "profile", anchor: "settings-server-tag", label: "Server tags", keywords: "server tag tags badge altr display name pill" },
+    { section: "profile", anchor: "settings-friend-code", label: "Friend code", keywords: "friend code add friend qr link" },
+    { section: "profile", anchor: "settings-gradient", label: "Profile gradient", keywords: "gradient color colors profile card" },
+    { section: "username", anchor: "settings-username", label: "Username", keywords: "username name change handle" },
+    { section: "about", anchor: "settings-about", label: "Bio & pronouns", keywords: "bio about pronouns about me description" },
+    { section: "appearance", anchor: "settings-appearance", label: "Appearance", keywords: "theme appearance dark light color font mode" },
+    { section: "privacy", anchor: "settings-password", label: "Password", keywords: "password change security login credential" },
+    { section: "privacy", anchor: "settings-requests", label: "Friend & message requests", keywords: "friend requests message requests privacy allow who can contact" },
+    { section: "privacy", anchor: "settings-blocked", label: "Blocked & ignored users", keywords: "block ignored unblock unignore banned mute people" },
+    { section: "session", anchor: "settings-session", label: "Session & sign out", keywords: "session sign out logout devices updates app version" },
+  ];
+
+  const settingsSearchResults = (() => {
+    const q = settingsQuery.trim().toLowerCase();
+    if (!q) return [];
+    return SETTINGS_SEARCH_INDEX.filter(
+      (entry) =>
+        entry.label.toLowerCase().includes(q) || entry.keywords.toLowerCase().includes(q),
+    ).slice(0, 8);
+  })();
+
+  const goToSetting = (section: string, anchor: string) => {
+    setActiveSection(section);
+    setSettingsQuery("");
+    window.setTimeout(() => {
+      document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }, 60);
+  };
+
+  const PROFILE_JUMPS = [
+    { anchor: "settings-avatar", label: "Avatar" },
+    { anchor: "settings-details", label: "Details & music" },
+    { anchor: "settings-banner", label: "Banner" },
+    { anchor: "settings-server-tag", label: "Server tags" },
+    { anchor: "settings-friend-code", label: "Friend code" },
+    { anchor: "settings-gradient", label: "Gradient" },
+  ];
+
   const SECTIONS = [
     {
       id: "profile",
@@ -568,42 +612,67 @@ export default function Settings() {
         profileSkeleton
       ) : (
         <div className="space-y-6">
-          <AvatarCard
-            avatarUrl={avatarUrl}
-            username={currentUsername}
-            uploading={uploadingAvatar}
-            cooldownLabel={avatarRemaining > 0 ? formatRemaining(avatarRemaining) : null}
-            cooldownHint="Can be changed once every 5 minutes"
-            inputRef={fileInputRef}
-            onFileChange={handleAvatarSelect}
-            onPick={() => fileInputRef.current?.click()}
-          />
+          <div className="flex flex-wrap gap-1.5">
+            {PROFILE_JUMPS.map((jump) => (
+              <button
+                key={jump.anchor}
+                type="button"
+                onClick={() => goToSetting("profile", jump.anchor)}
+                className="rounded-full bg-muted/70 px-3 py-1 text-xs font-medium transition-colors hover:bg-muted"
+              >
+                {jump.label}
+              </button>
+            ))}
+          </div>
 
-          <BannerCard
-            bannerUrl={bannerUrl}
-            mediaKind={bannerMediaKind}
-            uploading={uploadingBanner}
-            cooldownLabel={bannerRemaining > 0 ? formatRemaining(bannerRemaining) : null}
-            cooldownHint="Can be changed once every 5 minutes"
-            inputRef={bannerInputRef}
-            onFileChange={handleBannerSelect}
-            onPick={() => bannerInputRef.current?.click()}
-          />
+          <div id="settings-avatar" className="scroll-mt-4">
+            <AvatarCard
+              avatarUrl={avatarUrl}
+              username={currentUsername}
+              uploading={uploadingAvatar}
+              cooldownLabel={avatarRemaining > 0 ? formatRemaining(avatarRemaining) : null}
+              cooldownHint="Can be changed once every 5 minutes"
+              inputRef={fileInputRef}
+              onFileChange={handleAvatarSelect}
+              onPick={() => fileInputRef.current?.click()}
+            />
+          </div>
 
-          <ProfileDetailsEditor />
+          <div id="settings-details" className="scroll-mt-4">
+            <ProfileDetailsEditor />
+          </div>
 
-          <ServerTagPicker />
+          <div id="settings-banner" className="scroll-mt-4">
+            <BannerCard
+              bannerUrl={bannerUrl}
+              mediaKind={bannerMediaKind}
+              uploading={uploadingBanner}
+              cooldownLabel={bannerRemaining > 0 ? formatRemaining(bannerRemaining) : null}
+              cooldownHint="Can be changed once every 5 minutes"
+              inputRef={bannerInputRef}
+              onFileChange={handleBannerSelect}
+              onPick={() => bannerInputRef.current?.click()}
+            />
+          </div>
 
-          <FriendCodeCard />
+          <div id="settings-server-tag" className="scroll-mt-4">
+            <ServerTagPicker />
+          </div>
 
-          <GradientCard
-            gradient={gradient}
-            savedGradient={savedGradient}
-            saving={savingGradient}
-            onChange={setGradient}
-            onSave={handleGradientSave}
-            onReset={() => setGradient(savedGradient)}
-          />
+          <div id="settings-friend-code" className="scroll-mt-4">
+            <FriendCodeCard />
+          </div>
+
+          <div id="settings-gradient" className="scroll-mt-4">
+            <GradientCard
+              gradient={gradient}
+              savedGradient={savedGradient}
+              saving={savingGradient}
+              onChange={setGradient}
+              onSave={handleGradientSave}
+              onReset={() => setGradient(savedGradient)}
+            />
+          </div>
         </div>
       ),
     },
@@ -613,6 +682,7 @@ export default function Settings() {
       icon: AtSign,
       content: (
         <div className="space-y-6">
+          <div id="settings-username" className="scroll-mt-4">
           <UsernameCard
             username={username}
             currentUsername={currentUsername}
@@ -622,6 +692,7 @@ export default function Settings() {
             onUsernameChange={setUsername}
             onSave={handleUsernameChange}
           />
+          </div>
         </div>
       ),
     },
@@ -631,6 +702,7 @@ export default function Settings() {
       icon: PenLine,
       content: (
         <div className="space-y-6">
+          <div id="settings-about" className="scroll-mt-4">
           <AboutCard
             bio={bio}
             pronouns={pronouns}
@@ -643,6 +715,7 @@ export default function Settings() {
             onTogglePreview={() => setShowBioPreview((v) => !v)}
             onSave={handleAboutSave}
           />
+          </div>
         </div>
       ),
     },
@@ -652,7 +725,9 @@ export default function Settings() {
       icon: Palette,
       content: (
         <div className="space-y-6">
-          <AppearanceCard />
+          <div id="settings-appearance" className="scroll-mt-4">
+            <AppearanceCard />
+          </div>
         </div>
       ),
     },
@@ -662,7 +737,9 @@ export default function Settings() {
       icon: Shield,
       content: (
         <div className="space-y-6">
-          <PasswordSettings />
+          <div id="settings-password" className="scroll-mt-4">
+            <PasswordSettings />
+          </div>
           <PrivacySettings />
         </div>
       ),
@@ -673,6 +750,7 @@ export default function Settings() {
       icon: MonitorSmartphone,
       content: (
         <div className="space-y-6">
+          <div id="settings-session" className="scroll-mt-4">
           <SessionCard
             showUpdates={isNativeVeyraApp()}
             shellVersion={shellVersion}
@@ -680,6 +758,7 @@ export default function Settings() {
             onCheckUpdates={handleCheckUpdates}
             onSignOut={handleSignOut}
           />
+          </div>
         </div>
       ),
     },
@@ -708,6 +787,45 @@ export default function Settings() {
           </div>
         </div>
         <h2 className="sr-only">Account preferences</h2>
+        <div className="relative hidden px-3 pt-3 sm:block">
+          <Search className="pointer-events-none absolute left-5 top-[30px] h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Input
+            value={settingsQuery}
+            onChange={(e) => setSettingsQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && settingsSearchResults[0]) {
+                const first = settingsSearchResults[0];
+                goToSetting(first.section, first.anchor);
+              }
+            }}
+            placeholder="Search settings"
+            className="h-9 border-transparent bg-muted/70 pl-9"
+            aria-label="Search settings"
+          />
+          {settingsQuery.trim() && (
+            <div className="absolute inset-x-3 top-full z-20 mt-1 overflow-hidden rounded-lg border border-border bg-popover shadow-xl">
+              {settingsSearchResults.length === 0 ? (
+                <p className="px-3 py-2.5 text-sm text-muted-foreground">
+                  No settings match “{settingsQuery.trim()}”
+                </p>
+              ) : (
+                settingsSearchResults.map((result) => (
+                  <button
+                    key={`${result.section}-${result.anchor}`}
+                    type="button"
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-accent"
+                    onClick={() => goToSetting(result.section, result.anchor)}
+                  >
+                    <span className="flex-1 truncate">{result.label}</span>
+                    <span className="text-xs capitalize text-muted-foreground">
+                      {SECTIONS.find((s) => s.id === result.section)?.label ?? result.section}
+                    </span>
+                  </button>
+                ))
+              )}
+            </div>
+          )}
+        </div>
         <nav aria-label="Settings sections" className="min-h-0 sm:flex-1 sm:overflow-y-auto">
           <div className="flex gap-1 overflow-x-auto sm:flex-col sm:overflow-visible p-2.5 sm:space-y-0.5">
             {SECTIONS.map((section) => (
