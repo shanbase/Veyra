@@ -195,7 +195,7 @@ export function ExpressionPicker({ onSelectEmoji, onSelectSticker, mode = "compo
                       <button
                         key={sticker.id}
                         type="button"
-                        title={`:${sticker.name}:`}
+                        title={sticker.name}
                         onClick={() => onSelectSticker?.(sticker)}
                         className="flex aspect-square items-center justify-center rounded-lg p-1.5 transition-colors hover:bg-muted"
                       >

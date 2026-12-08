@@ -9,7 +9,7 @@ interface EmojiImageProps {
 }
 
 const SIZE_CLASSES = {
-  inline: "h-[1.375em] w-[1.375em] align-[-0.3em]",
+  inline: "h-[1.5em] w-[1.5em] align-[-0.3em]",
   reaction: "h-5 w-5",
   picker: "h-6 w-6",
 } as const;
@@ -19,7 +19,7 @@ const SIZE_CLASSES = {
 const failedUrls = new Set<string>();
 
 const FALLBACK_CLASSES: Record<keyof typeof SIZE_CLASSES, string> = {
-  inline: "inline-block text-[1.375em] leading-none align-[-0.3em]",
+  inline: "inline-block text-[1.5em] leading-none align-[-0.3em]",
   reaction: "inline-flex h-5 w-5 items-center justify-center text-base leading-none",
   picker: "inline-flex h-6 w-6 items-center justify-center text-xl leading-none",
 };

@@ -164,7 +164,9 @@ export function fetchLinkPreview(url: string): Promise<LinkPreview | null> {
       cache.delete(oldest);
     }
     pending.then((result) => {
-      if (!result) setTimeout(() => cache.delete(url), 60_000);
+      // Failures retry soon; server invite cards go stale fast (member
+      // counts, icon/banner changes), so refetch those after a minute too.
+      if (!result || result.server_card) setTimeout(() => cache.delete(url), 60_000);
     });
   }
   return pending;

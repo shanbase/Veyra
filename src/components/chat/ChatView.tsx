@@ -480,13 +480,22 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (pollMarker) return <PollCard pollId={pollMarker[1]} />;
     if (pollByMsgId[msg.id]) return <PollCard pollId={pollByMsgId[msg.id]} />;
     if (resultPollByMsgId[msg.id]) return <PollResultCard pollId={resultPollByMsgId[msg.id]} onJump={(id) => scrollToMessage(id)} />;
+    const trimmedContent = msg.content.trim();
+    const customShortcode = trimmedContent.match(/^:([a-z0-9_]{2,32}):$/);
+    const isJumboEmoji =
+      isSingleEmoji(trimmedContent) ||
+      (!!customShortcode && !!globalEmojiMap[customShortcode[1]]);
     return (
       <MessageMarkdown
         content={msg.content}
         isOwn={false}
         myUsername={myUsername}
         customEmojis={Object.keys(globalEmojiMap).length ? globalEmojiMap : undefined}
-        className="text-[13px] sm:text-sm leading-snug whitespace-pre-wrap break-words"
+        className={
+          isJumboEmoji
+            ? "text-5xl leading-none whitespace-pre-wrap break-words"
+            : "text-[15px] sm:text-base leading-[1.375] whitespace-pre-wrap break-words"
+        }
         suffix={suffix}
       />
     );

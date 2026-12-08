@@ -17,6 +17,7 @@ interface ExpressionsState {
   loadedForUserId: string | null;
   ensureLoaded: (userId: string | null) => Promise<void>;
   loadServerExpressions: (serverId: string) => Promise<void>;
+  invalidate: () => void;
   reset: () => void;
 }
 
@@ -108,5 +109,14 @@ export const useExpressions = create<ExpressionsState>((set, get) => ({
   reset: () => {
     inflight = null;
     set({ ...EMPTY, userId: null, loadedForUserId: null, loading: false });
+  },
+
+  // Drop the cached expression lists (keeps the signed-in user) so the next
+  // ensureLoaded/loadServerExpressions refetches — e.g. right after uploading
+  // or deleting a server emoji/sticker, which otherwise stays invisible in
+  // chat and the picker until a full reload.
+  invalidate: () => {
+    inflight = null;
+    set({ ...EMPTY, loadedForUserId: null, loading: false });
   },
 }));

@@ -16,6 +16,7 @@ import {
   type ServerEmoji,
 } from "@/lib/chat/servers";
 import { useAuth } from "@/hooks/useAuth";
+import { useExpressions } from "@/lib/chat/expressionsStore";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
@@ -76,6 +77,8 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
       toast({ title: `Emoji :${cleanName}: created — type :${cleanName}: in chat` });
       resetUpload();
       setUploadOpen(false);
+      useExpressions.getState().invalidate();
+      void useExpressions.getState().ensureLoaded(user?.id ?? null);
       await refresh();
     } catch (error: any) {
       toast({ title: "Couldn't create emoji", description: error.message, variant: "destructive" });
@@ -91,6 +94,8 @@ export function EmojiSection({ serverId, canManage }: EmojiSectionProps) {
       await deleteServerEmoji(deleteTarget.id);
       toast({ title: `:${deleteTarget.name}: deleted` });
       setDeleteTarget(null);
+      useExpressions.getState().invalidate();
+      void useExpressions.getState().ensureLoaded(user?.id ?? null);
       await refresh();
     } catch (error: any) {
       toast({ title: "Couldn't delete emoji", description: error.message, variant: "destructive" });

@@ -3,6 +3,8 @@ import { redisGetJson, redisSetJson } from './redis.mjs';
 import { pool } from '../core/db.mjs';
 
 const CACHE_TTL_SECONDS = 24 * 3600;
+// Invite cards carry live data (member counts, icon, banner) — keep them fresh.
+const INVITE_CARD_TTL_SECONDS = 60;
 const NEGATIVE_TTL_SECONDS = 3600;
 const FETCH_TIMEOUT_MS = 6000;
 const OEMBED_TIMEOUT_MS = 3000;
@@ -566,7 +568,7 @@ export async function getLinkPreview(rawUrl) {
   if (inviteMatch) {
     const card = await buildServerInvitePreview(startUrl.toString(), inviteMatch[1]);
     if (card) {
-      await store(card, CACHE_TTL_SECONDS);
+      await store(card, INVITE_CARD_TTL_SECONDS);
       return card;
     }
   }

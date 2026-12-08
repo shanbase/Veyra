@@ -123,8 +123,8 @@ function parseInline(
                 src={custom}
                 alt={`:${m[1]}:`}
                 title={`:${m[1]}:`}
-                className="inline-block h-[1.375em] w-[1.375em] object-contain align-[-0.3em]"
-                placeholderClassName="inline-block h-[1.375em] w-[1.375em] align-[-0.3em]"
+                className="inline-block h-[1.5em] w-[1.5em] object-contain align-[-0.3em]"
+                placeholderClassName="inline-block h-[1.5em] w-[1.5em] align-[-0.3em]"
               />
             ),
           };

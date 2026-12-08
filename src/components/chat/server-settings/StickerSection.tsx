@@ -16,6 +16,7 @@ import {
   type ServerSticker,
 } from "@/lib/chat/servers";
 import { useAuth } from "@/hooks/useAuth";
+import { useExpressions } from "@/lib/chat/expressionsStore";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
@@ -73,9 +74,11 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
       const fileName = `${user?.id}/global/server-stickers/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
       const url = await uploadChatMedia("chat-images", fileName, compressed);
       await createServerSticker(serverId, cleanName, url);
-      toast({ title: `Sticker :${cleanName}: created — send it from the sticker picker in any chat` });
+      toast({ title: `Sticker "${cleanName}" created — send it from the sticker picker in any chat` });
       resetUpload();
       setUploadOpen(false);
+      useExpressions.getState().invalidate();
+      void useExpressions.getState().ensureLoaded(user?.id ?? null);
       await refresh();
     } catch (error: any) {
       toast({ title: "Couldn't create sticker", description: error.message, variant: "destructive" });
@@ -91,6 +94,8 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
       await deleteServerSticker(deleteTarget.id);
       toast({ title: `:${deleteTarget.name}: deleted` });
       setDeleteTarget(null);
+      useExpressions.getState().invalidate();
+      void useExpressions.getState().ensureLoaded(user?.id ?? null);
       await refresh();
     } catch (error: any) {
       toast({ title: "Couldn't delete sticker", description: error.message, variant: "destructive" });
