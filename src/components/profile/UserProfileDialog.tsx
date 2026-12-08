@@ -110,6 +110,11 @@ function mixHex(a: string, b: string, t: number): string {
   return rgbToHex(ar + (br - ar) * t, ag + (bg - ag) * t, ab + (bb - ab) * t);
 }
 
+function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
 function shade(hex: string, pct: number): string {
   // pct -100..100 — negative darkens, positive lightens
   const target = pct < 0 ? "#000000" : "#ffffff";
@@ -299,6 +304,13 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
         day: "numeric",
       })
     : null;
+  const hasBanner = !!profile?.banner_url;
+  // Color the banner's lower edge melts into: the profile gradient at banner
+  // height (mostly the `to` stop, which sits at the top), or the plain card
+  // background when no gradient is active.
+  const bannerFadeColor =
+    gradActive && grad ? mixHex(grad.from, grad.to, 0.6) : "hsl(var(--background))";
+  const bannerFade = `linear-gradient(to bottom, transparent 42%, ${bannerFadeColor} 80%, transparent 100%)`;
 
   // ---- Profile customization (1.2.8) ----
   const interests = parseStringArray(profile?.interests ?? null);
@@ -666,7 +678,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className={`p-0 overflow-hidden max-w-md w-[calc(100vw-1.5rem)] sm:w-full gap-0 rounded-2xl [&>button.absolute]:bg-black/40 [&>button.absolute]:backdrop-blur-sm [&>button.absolute]:text-white [&>button.absolute]:p-1 [&>button.absolute]:opacity-100 [&>button.absolute]:hover:bg-black/60 ${gradActive ? "border-0" : ""}`}
+        className={`p-0 sm:p-0 overflow-hidden max-w-md w-[calc(100vw-1.5rem)] sm:w-full gap-0 rounded-2xl [&>button.absolute]:bg-black/40 [&>button.absolute]:backdrop-blur-sm [&>button.absolute]:text-white [&>button.absolute]:p-1 [&>button.absolute]:opacity-100 [&>button.absolute]:hover:bg-black/60 ${gradActive ? "border-0" : ""}`}
         style={
           gradActive
             ? {
@@ -684,30 +696,56 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
           <ProfileDialogSkeleton />
         ) : (
           <>
-        {/* Banner */}
-        <div className="relative h-[7.5rem] sm:h-36 w-full overflow-hidden bg-muted">
-          {song && (
-            <div className="absolute left-3 top-3 z-10">
-              <ProfileSongDisc song={song} audioRef={songAudioRef} playing={songPlaying} />
-              <audio
-                ref={songAudioRef}
-                preload="none"
-                src={song.url}
-                className="hidden"
-                onPlay={() => setSongPlaying(true)}
-                onPause={() => setSongPlaying(false)}
-                onEnded={() => setSongPlaying(false)}
+        {/* Banner: full-bleed at the uploaded 2:1 ratio (matches the Settings
+            crop), with its edges blended into the profile gradient — tinted
+            by the gradient stops and faded at the bottom into the gradient
+            color behind it, so photo and gradient read as one surface. With
+            a gradient but no banner photo, the gradient itself is the header. */}
+        <div
+          className={`relative w-full ${
+            hasBanner || gradActive ? "aspect-[2/1]" : "h-28 sm:h-32"
+          } ${hasBanner || !gradActive ? "bg-muted" : ""}`}
+        >
+          <div className="absolute inset-0 overflow-hidden [&>span]:block [&>span]:h-full">
+            {song && (
+              <div className="absolute left-3 top-3 z-10">
+                <ProfileSongDisc song={song} audioRef={songAudioRef} playing={songPlaying} />
+                <audio
+                  ref={songAudioRef}
+                  preload="none"
+                  src={song.url}
+                  className="hidden"
+                  onPlay={() => setSongPlaying(true)}
+                  onPause={() => setSongPlaying(false)}
+                  onEnded={() => setSongPlaying(false)}
+                />
+              </div>
+            )}
+            {profile?.banner_url && profile.banner_media_kind === "video" ? (
+              <video src={profile.banner_url} autoPlay muted loop playsInline className="h-full w-full object-cover" />
+            ) : profile?.banner_url ? (
+              <SignedChatImage src={profile.banner_url} alt="" className="h-full w-full object-cover" placeholderClassName="h-full w-full" />
+            ) : null}
+            {hasBanner && gradActive && grad && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0"
+                style={{
+                  background: `linear-gradient(to bottom, ${hexToRgba(grad.to, 0.3)}, transparent 40%), linear-gradient(0deg, ${hexToRgba(grad.from, 0.16)}, ${hexToRgba(grad.to, 0.1)})`,
+                }}
               />
-            </div>
+            )}
+          </div>
+          {hasBanner && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 -bottom-12 top-0"
+              style={{ background: bannerFade }}
+            />
           )}
-          {profile?.banner_url && profile.banner_media_kind === "video" ? (
-            <video src={profile.banner_url} autoPlay muted loop playsInline className="h-full w-full object-cover" />
-          ) : profile?.banner_url ? (
-            <SignedChatImage src={profile.banner_url} alt="" className="h-full w-full object-cover" placeholderClassName="h-full w-full" />
-          ) : null}
         </div>
 
-        <div className="px-4 sm:px-5 pb-5 -mt-10 flex flex-col items-start text-left">
+        <div className="px-4 sm:px-5 pb-5 -mt-12 flex flex-col items-start text-left">
           <div className="relative w-fit">
             <Avatar className="h-20 w-20 sm:h-24 sm:w-24 border-4 border-background shadow-md flex-shrink-0">
               {signedAvatarUrl && <AvatarImage src={signedAvatarUrl} />}

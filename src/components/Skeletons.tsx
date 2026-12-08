@@ -86,8 +86,8 @@ export function SettingsCardSkeleton() {
 export function ProfileDialogSkeleton() {
   return (
     <div aria-hidden="true">
-      <Skeleton className="h-[7.5rem] w-full rounded-none sm:h-36" />
-      <div className="px-4 sm:px-5 pb-5 -mt-10 space-y-3">
+      <Skeleton className="aspect-[2/1] w-full rounded-none" />
+      <div className="px-4 sm:px-5 pb-5 -mt-12 space-y-3">
         <Skeleton className="h-20 w-20 rounded-full border-4 border-background sm:h-24 sm:w-24" />
         <div className="space-y-2 pt-1">
           <Skeleton className="h-6 w-44" />
