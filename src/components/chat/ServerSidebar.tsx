@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Hash, Plus, ChevronDown, ChevronRight, Settings, LogOut, UserPlus,
-  Pencil, Trash2, ShieldCheck,
+  Pencil, Trash2, ShieldCheck, Users,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -25,8 +25,9 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   createChannel, deleteChannel,
   deleteCategory, updateChannel, updateCategory,
-  createServerInvite, leaveServer, type ServerChannel, type ServerCategory, type ServerDetail,
+  createServerInvite, leaveServer, bannerGradientCss, type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { useServerBundle } from "@/hooks/useServerBundle";
 import { loadServerBundle } from "@/lib/chat/serverCache";
 import { hasPerm, PERMISSIONS, permBits } from "@/lib/chat/permissions";
@@ -37,6 +38,27 @@ interface ServerSidebarProps {
   serverId: string;
   selectedChannelId: string | null;
   onSelectChannel: (channelId: string) => void;
+}
+
+function ServerBannerImage({ src }: { src: string }) {
+  const signed = useSignedChatUrl(src);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => { setLoaded(false); }, [signed]);
+  return (
+    <div className="h-28 w-full overflow-hidden bg-sidebar-accent">
+      {signed && (
+        <img
+          src={signed}
+          alt=""
+          onLoad={() => setLoaded(true)}
+          className={cn(
+            "h-full w-full object-cover transition-opacity duration-300",
+            loaded ? "opacity-100" : "opacity-0",
+          )}
+        />
+      )}
+    </div>
+  );
 }
 
 export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: ServerSidebarProps) {
@@ -148,10 +170,13 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
       <div
         key={channel.id}
         className={cn(
-          "group flex items-center gap-1 rounded-md mx-2 px-2 py-1.5 text-sm cursor-pointer transition-colors",
+          "group relative flex items-center gap-1 rounded-md mx-2 px-2 py-1.5 text-sm cursor-pointer transition-colors",
           active ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium" : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
         )}
       >
+        {totalUnread > 0 && !active && (
+          <span className="absolute left-0 top-1/2 h-2 w-1 -translate-y-1/2 rounded-r-full bg-foreground" />
+        )}
         <button
           type="button"
           className="flex items-center gap-1.5 flex-1 min-w-0 text-left"
@@ -162,8 +187,8 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
             );
           }}
         >
-          <Hash className="h-4 w-4 flex-shrink-0 opacity-70" />
-          <span className="truncate">{channel.name}</span>
+          <Hash className={cn("h-4 w-4 flex-shrink-0 opacity-70", (active || totalUnread > 0) && "opacity-100")} />
+          <span className={cn("truncate", totalUnread > 0 && !active && "font-semibold text-foreground")}>{channel.name}</span>
           {totalUnread > 0 && (
             <span className="ml-auto h-4 min-w-4 px-1 rounded-full bg-primary text-primary-foreground text-[10px] font-bold flex items-center justify-center flex-shrink-0">
               {totalUnread > 99 ? "99+" : totalUnread}
@@ -210,35 +235,83 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
 
   return (
     <div className="w-60 flex-shrink-0 bg-sidebar/50 border-r border-sidebar-border flex flex-col h-full">
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild>
-          <button className="flex items-center gap-2 px-4 h-12 border-b border-sidebar-border hover:bg-sidebar-accent/50 transition-colors w-full text-left flex-shrink-0">
-            <span className="font-semibold text-sm truncate flex-1">{detail.server.name}</span>
-            <ChevronDown className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-          </button>
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-56">
+      {/* Server banner + name header (Discord-style): banner image or color
+          gradient fills the top of the sidebar, name overlays its bottom. */}
+      <div className="relative flex-shrink-0">
+        {detail.server.banner_url ? (
+          <ServerBannerImage src={detail.server.banner_url} />
+        ) : detail.server.banner_gradient ? (
+          <div
+            className="h-28 w-full"
+            style={{ background: bannerGradientCss(detail.server.banner_gradient) }}
+          />
+        ) : null}
+        <div
+          className={
+            detail.server.banner_url || detail.server.banner_gradient
+              ? "absolute inset-x-0 bottom-0 flex h-12 items-center gap-1 bg-gradient-to-t from-black/70 via-black/30 to-transparent px-3"
+              : "flex h-12 items-center gap-1 border-b border-sidebar-border px-3"
+          }
+        >
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                className={cn(
+                  "flex min-w-0 flex-1 items-center gap-1.5 rounded-md px-1 py-1 text-left transition-colors",
+                  detail.server.banner_url || detail.server.banner_gradient
+                    ? "text-white hover:bg-white/10"
+                    : "hover:bg-sidebar-accent/50",
+                )}
+              >
+                <span className="flex-1 truncate text-sm font-semibold">{detail.server.name}</span>
+                <ChevronDown className="h-4 w-4 flex-shrink-0 opacity-80" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="start" className="w-56">
+              {canInvite && (
+                <DropdownMenuItem onClick={() => setInviteOpen(true)}>
+                  <UserPlus className="h-4 w-4 mr-2" /> Invite People
+                </DropdownMenuItem>
+              )}
+              {canManageServer && (
+                <DropdownMenuItem onClick={() => navigate(`/s/${serverId}/settings`)}>
+                  <Settings className="h-4 w-4 mr-2" /> Server Settings
+                </DropdownMenuItem>
+              )}
+              {canManageRoles && (
+                <DropdownMenuItem onClick={() => navigate(`/s/${serverId}/settings?section=roles`)}>
+                  <ShieldCheck className="h-4 w-4 mr-2" /> Roles
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-destructive" onClick={handleLeave}>
+                <LogOut className="h-4 w-4 mr-2" /> Leave Server
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           {canInvite && (
-            <DropdownMenuItem onClick={() => setInviteOpen(true)}>
-              <UserPlus className="h-4 w-4 mr-2" /> Invite People
-            </DropdownMenuItem>
+            <button
+              type="button"
+              onClick={() => setInviteOpen(true)}
+              aria-label="Invite people"
+              title="Invite people"
+              className={cn(
+                "flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-md transition-colors",
+                detail.server.banner_url || detail.server.banner_gradient
+                  ? "text-white hover:bg-white/15"
+                  : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-foreground",
+              )}
+            >
+              <UserPlus className="h-5 w-5" />
+            </button>
           )}
-          {canManageServer && (
-            <DropdownMenuItem onClick={() => navigate(`/s/${serverId}/settings`)}>
-              <Settings className="h-4 w-4 mr-2" /> Server Settings
-            </DropdownMenuItem>
-          )}
-          {canManageRoles && (
-            <DropdownMenuItem onClick={() => navigate(`/s/${serverId}/settings?section=roles`)}>
-              <ShieldCheck className="h-4 w-4 mr-2" /> Roles
-            </DropdownMenuItem>
-          )}
-          <DropdownMenuSeparator />
-          <DropdownMenuItem className="text-destructive" onClick={handleLeave}>
-            <LogOut className="h-4 w-4 mr-2" /> Leave Server
-          </DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
+        </div>
+      </div>
+
+      <div className="flex flex-shrink-0 items-center gap-2 px-4 py-2 text-sm text-muted-foreground">
+        <Users className="h-4 w-4" />
+        Members: {detail.members.length}
+      </div>
 
       <ScrollArea className="flex-1">
         <div className="py-2">
@@ -332,7 +405,10 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         open={inviteOpen}
         onOpenChange={setInviteOpen}
         serverId={serverId}
+        serverName={detail.server.name}
         channels={channels}
+        landChannelId={selectedChannelId}
+        landChannelName={channels.find((c) => c.id === selectedChannelId)?.name}
       />
       {permsChannel && (
         <ChannelPermissionsDialog

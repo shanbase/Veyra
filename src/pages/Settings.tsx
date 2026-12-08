@@ -13,6 +13,7 @@ import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, S
 import PasswordSettings from "@/components/settings/PasswordSettings";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import { ProfileDetailsEditor } from "@/components/settings/ProfileDetailsEditor";
+import { ServerTagPicker } from "@/components/settings/ServerTagPicker";
 import { FriendCodeCard } from "@/components/settings/FriendCodeCard";
 import { AvatarCard } from "@/components/settings/AvatarCard";
 import { BannerCard } from "@/components/settings/BannerCard";
@@ -590,6 +591,8 @@ export default function Settings() {
           />
 
           <ProfileDetailsEditor />
+
+          <ServerTagPicker />
 
           <FriendCodeCard />
 

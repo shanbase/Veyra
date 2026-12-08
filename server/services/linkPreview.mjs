@@ -1,5 +1,6 @@
 import dns from 'node:dns/promises';
 import { redisGetJson, redisSetJson } from './redis.mjs';
+import { pool } from '../core/db.mjs';
 
 const CACHE_TTL_SECONDS = 24 * 3600;
 const NEGATIVE_TTL_SECONDS = 3600;
@@ -486,8 +487,61 @@ export function directMediaPreview(rawUrl) {
   };
 }
 
+// Rich preview for /invite/<code> links: banner, icon, description, member
+// count for the Join card in chat. Returns null for unknown codes so the
+// caller falls through to the normal fetch path.
+export async function buildServerInvitePreview(pageUrl, code) {
+  try {
+    const [invites] = await pool.execute(
+      'SELECT server_id, uses, max_uses, expires_at FROM server_invites WHERE code = ? LIMIT 1',
+      [code],
+    );
+    const invite = invites[0];
+    if (!invite) return null;
+    const [servers] = await pool.execute(
+      'SELECT id, name, icon_url, banner_url, banner_gradient, description FROM servers WHERE id = ? LIMIT 1',
+      [invite.server_id],
+    );
+    const server = servers[0];
+    if (!server) return null;
+    const [countRows] = await pool.execute(
+      'SELECT COUNT(*) AS member_count FROM server_members WHERE server_id = ?',
+      [server.id],
+    );
+    const expired = Boolean(
+      (invite.expires_at && new Date(invite.expires_at) < new Date()) ||
+      (invite.max_uses != null && invite.uses >= invite.max_uses),
+    );
+    return {
+      url: pageUrl,
+      title: server.name,
+      description: server.description || null,
+      image: server.banner_url || null,
+      image_width: null,
+      image_height: null,
+      icon: server.icon_url || null,
+      site_name: 'Veyra',
+      author: null,
+      media_type: 'website',
+      video: null,
+      server_card: {
+        server_id: server.id,
+        name: server.name,
+        icon_url: server.icon_url || null,
+        banner_url: server.banner_url || null,
+        banner_gradient: server.banner_gradient || null,
+        description: server.description || null,
+        member_count: Number(countRows[0]?.member_count || 0),
+        expired,
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function getLinkPreview(rawUrl) {
-  const key = `veyra:v2:linkprev:${String(rawUrl).slice(0, 500)}`;
+  const key = `veyra:v3:linkprev:${String(rawUrl).slice(0, 500)}`;
   const memory = memoryGet(key);
   if (memory && typeof memory === 'object') return memory;
   const cached = await redisGetJson(key);
@@ -505,6 +559,16 @@ export async function getLinkPreview(rawUrl) {
   if (direct) {
     await store(direct, CACHE_TTL_SECONDS);
     return direct;
+  }
+
+  // Server invite links get a rich server card instead of scraping the SPA shell.
+  const inviteMatch = startUrl.pathname.match(/^\/invite\/([A-Za-z0-9_-]{1,64})$/);
+  if (inviteMatch) {
+    const card = await buildServerInvitePreview(startUrl.toString(), inviteMatch[1]);
+    if (card) {
+      await store(card, CACHE_TTL_SECONDS);
+      return card;
+    }
   }
 
   const { bytes, finalUrl, contentType } = await fetchCapped(startUrl);

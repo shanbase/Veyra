@@ -12,6 +12,16 @@ export interface LinkPreview {
   author?: string | null;
   media_type?: string | null;
   video?: string | null;
+  server_card?: {
+    server_id: string;
+    name: string;
+    icon_url: string | null;
+    banner_url: string | null;
+    banner_gradient: string | null;
+    description: string | null;
+    member_count: number;
+    expired: boolean;
+  } | null;
   error?: string;
 }
 

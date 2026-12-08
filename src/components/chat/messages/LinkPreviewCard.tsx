@@ -4,6 +4,7 @@ import { extractLinks, fetchLinkPreview, type LinkPreview } from "@/lib/chat/lin
 import {
   getFavoriteGifs, subscribeGifFavorites, toggleFavoriteGif, gifItemFromChatUrl,
 } from "@/lib/media/gifFavorites";
+import { bannerGradientCss } from "@/lib/chat/servers";
 
 function hostnameOf(url: string): string {
   try {
@@ -41,6 +42,7 @@ export function LinkPreviewCard({ url }: { url: string }) {
   const [loaded, setLoaded] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
   const [iconFailed, setIconFailed] = useState(false);
+  const [bannerFailed, setBannerFailed] = useState(false);
   const [favoriteGifIds, setFavoriteGifIds] = useState<Set<string>>(
     () => new Set(getFavoriteGifs().map((gif) => gif.id)),
   );
@@ -59,6 +61,7 @@ export function LinkPreviewCard({ url }: { url: string }) {
     setPreview(null);
     setImageFailed(false);
     setIconFailed(false);
+    setBannerFailed(false);
     void fetchLinkPreview(url).then((result) => {
       if (cancelled) return;
       setPreview(result);
@@ -89,6 +92,67 @@ export function LinkPreviewCard({ url }: { url: string }) {
     : !hasImage && preview.icon && !iconFailed ? preview.icon : null;
   const isVideo = preview.media_type === "video";
   const isAudio = preview.media_type === "audio" || preview.media_type === "music";
+
+  // Server invite links: rich card with banner, icon, description, members.
+  if (preview.server_card) {
+    const card = preview.server_card;
+    return (
+      <div className="mt-2 w-full max-w-[400px] overflow-hidden rounded-xl border border-border/70 bg-muted/30 shadow-sm">
+        <div
+          className="h-24 w-full bg-muted"
+          style={
+            card.banner_gradient && (!card.banner_url || bannerFailed)
+              ? { background: bannerGradientCss(card.banner_gradient) }
+              : undefined
+          }
+        >
+          {card.banner_url && !bannerFailed && (
+            <img
+              src={card.banner_url}
+              alt=""
+              loading="lazy"
+              referrerPolicy="no-referrer"
+              className="h-full w-full object-cover"
+              onError={() => setBannerFailed(true)}
+            />
+          )}
+        </div>
+        <div className="px-3 pb-3">
+          <div className="relative -mt-6 mb-2 h-12 w-12 overflow-hidden rounded-xl border-4 border-card bg-sidebar-accent">
+            {card.icon_url ? (
+              <img src={card.icon_url} alt="" loading="lazy" className="h-full w-full object-cover" />
+            ) : (
+              <div className="flex h-full w-full items-center justify-center font-bold text-muted-foreground">
+                {card.name?.[0]?.toUpperCase() || "?"}
+              </div>
+            )}
+          </div>
+          <p className="truncate font-semibold leading-tight">{card.name}</p>
+          <p className="mt-0.5 text-xs text-muted-foreground">
+            {card.member_count} {card.member_count === 1 ? "Member" : "Members"}
+          </p>
+          {card.description && (
+            <p className="mt-1.5 line-clamp-2 text-sm text-foreground/90">{card.description}</p>
+          )}
+          <div className="mt-3 flex justify-end">
+            {card.expired ? (
+              <span className="text-sm text-muted-foreground">This invite has expired</span>
+            ) : (
+              <a
+                href={href}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={(e) => e.stopPropagation()}
+                className="inline-flex h-8 items-center rounded-md bg-primary px-3 text-sm font-medium text-primary-foreground transition-opacity hover:opacity-90"
+              >
+                Join Server
+              </a>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   // GIF pages (Tenor/Giphy share pages, direct .gif links): show the GIF
   // itself as the embed — Discord-style — instead of a thumbnail card.

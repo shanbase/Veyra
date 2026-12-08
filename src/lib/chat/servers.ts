@@ -8,11 +8,37 @@ export interface ServerSummary {
   name: string;
   icon_url: string | null;
   banner_url: string | null;
+  banner_gradient?: string | null;
+  description?: string | null;
+  traits?: string[];
+  tag_name?: string | null;
+  tag_badge?: string | null;
+  tag_color?: string | null;
   owner_id: string | null;
   created_at: string;
   joined_at: string;
   nickname: string | null;
   member_count: number;
+}
+
+export function parseTraits(raw: unknown): string[] {
+  if (Array.isArray(raw)) return raw.filter((t): t is string => typeof t === "string");
+  if (typeof raw !== "string" || !raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((t) => typeof t === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function normalizeServer<T extends { traits?: unknown }>(server: T): T & { traits: string[] } {
+  return { ...server, traits: parseTraits(server.traits) };
+}
+
+export function bannerGradientCss(gradient: string | null | undefined): string | undefined {
+  if (!gradient) return undefined;
+  return `linear-gradient(135deg, ${gradient}, color-mix(in srgb, ${gradient} 55%, black))`;
 }
 
 export interface ServerMember {
@@ -22,6 +48,7 @@ export interface ServerMember {
   username: string;
   display_name: string | null;
   avatar_url: string | null;
+  tag_server_id?: string | null;
   role_ids?: string[];
 }
 
@@ -75,6 +102,12 @@ export interface ServerDetail {
     name: string;
     icon_url: string | null;
     banner_url: string | null;
+    banner_gradient?: string | null;
+    description?: string | null;
+    traits?: string[];
+    tag_name?: string | null;
+    tag_badge?: string | null;
+    tag_color?: string | null;
     owner_id: string | null;
     created_at?: string;
   };
@@ -88,13 +121,15 @@ export interface ServerDetail {
 export async function listMyServers(): Promise<ServerSummary[]> {
   const { data, error } = await rpc("list_my_servers");
   if (error) throw error;
-  return (data as ServerSummary[]) || [];
+  return ((data as ServerSummary[]) || []).map(normalizeServer);
 }
 
 export async function getServer(serverId: string): Promise<ServerDetail> {
   const { data, error } = await rpc("get_server", { _server_id: serverId });
   if (error) throw error;
-  return data as ServerDetail;
+  const detail = data as ServerDetail;
+  if (detail?.server) detail.server = normalizeServer(detail.server);
+  return detail;
 }
 
 export async function listServerChannels(serverId: string): Promise<{ categories: ServerCategory[]; channels: ServerChannel[] }> {
@@ -103,13 +138,29 @@ export async function listServerChannels(serverId: string): Promise<{ categories
   return data as { categories: ServerCategory[]; channels: ServerChannel[] };
 }
 
-export async function createServer(name: string, iconUrl?: string | null) {
-  const { data, error } = await rpc("create_server", { _name: name, _icon_url: iconUrl ?? null });
+export async function createServer(name: string, iconUrl?: string | null, template?: string | null) {
+  const { data, error } = await rpc("create_server", {
+    _name: name,
+    _icon_url: iconUrl ?? null,
+    _template: template ?? null,
+  });
   if (error) throw error;
-  return data as { server_id: string; channel_id: string; server?: ServerSummary };
+  const result = data as { server_id: string; channel_id: string; server?: ServerSummary };
+  if (result.server) result.server = normalizeServer(result.server);
+  return result;
 }
 
-export async function updateServer(serverId: string, fields: { name?: string; icon_url?: string | null; banner_url?: string | null }) {
+export async function updateServer(serverId: string, fields: {
+  name?: string;
+  icon_url?: string | null;
+  banner_url?: string | null;
+  banner_gradient?: string | null;
+  description?: string | null;
+  traits?: string[] | null;
+  tag_name?: string | null;
+  tag_badge?: string | null;
+  tag_color?: string | null;
+}) {
   const { error } = await rpc("update_server", { _server_id: serverId, _fields: fields });
   if (error) throw error;
 }

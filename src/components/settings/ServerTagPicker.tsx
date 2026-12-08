@@ -1,0 +1,130 @@
+import { useEffect, useState } from "react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
+import { listMyServers, type ServerSummary } from "@/lib/chat/servers";
+import { ServerTagPill } from "@/components/chat/ServerTagPill";
+import { toast } from "@/hooks/use-toast";
+import { Check, Loader2, Tag } from "lucide-react";
+import { cn } from "@/lib/utils";
+
+function ServerIcon({ server }: { server: ServerSummary }) {
+  const signed = useSignedChatUrl(server.icon_url);
+  return (
+    <Avatar className="h-9 w-9 flex-shrink-0 rounded-lg">
+      {signed && <AvatarImage src={signed} />}
+      <AvatarFallback className="rounded-lg">
+        {server.name?.[0]?.toUpperCase() || "?"}
+      </AvatarFallback>
+    </Avatar>
+  );
+}
+
+/** Lets a member pick which server's tag (if any) shows next to their name. */
+export function ServerTagPicker() {
+  const { user } = useAuth();
+  const [servers, setServers] = useState<ServerSummary[]>([]);
+  const [tagServerId, setTagServerId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    void (async () => {
+      const [serverList, profileRes] = await Promise.all([
+        listMyServers().catch(() => [] as ServerSummary[]),
+        supabase.from("profiles").select("tag_server_id").eq("id", user.id).maybeSingle(),
+      ]);
+      if (cancelled) return;
+      setServers(serverList.filter((s) => !!s.tag_name));
+      setTagServerId((profileRes.data as any)?.tag_server_id ?? null);
+      setLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.id]);
+
+  const choose = async (serverId: string | null) => {
+    if (!user || saving || serverId === tagServerId) return;
+    const previous = tagServerId;
+    setTagServerId(serverId);
+    setSaving(true);
+    const { error } = await supabase
+      .from("profiles")
+      .update({ tag_server_id: serverId } as any)
+      .eq("id", user.id);
+    setSaving(false);
+    if (error) {
+      setTagServerId(previous);
+      toast({ title: "Couldn't update server tag", description: error.message, variant: "destructive" });
+      return;
+    }
+    toast({ title: serverId ? "Server tag applied" : "Server tag removed" });
+  };
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Tag className="h-5 w-5" />
+          Server Tag
+        </CardTitle>
+        <CardDescription>
+          Display a tag earned from a server next to your name in chats, member lists, and profiles.
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        {loading ? (
+          <div className="flex items-center justify-center py-6 text-muted-foreground">
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+        ) : servers.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            None of your servers have a tag yet. Server owners can set one up in Server Settings.
+          </p>
+        ) : (
+          <div className="space-y-1.5">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => void choose(null)}
+              className={cn(
+                "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50",
+                !tagServerId ? "border-primary/60 bg-primary/5" : "border-border",
+              )}
+            >
+              <span className="flex-1 text-sm font-medium">No tag</span>
+              {!tagServerId && <Check className="h-4 w-4 text-primary" />}
+            </button>
+            {servers.map((server) => {
+              const selected = tagServerId === server.id;
+              return (
+                <button
+                  key={server.id}
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void choose(server.id)}
+                  className={cn(
+                    "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50",
+                    selected ? "border-primary/60 bg-primary/5" : "border-border",
+                  )}
+                >
+                  <ServerIcon server={server} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{server.name}</span>
+                  </span>
+                  <ServerTagPill badge={server.tag_badge} name={server.tag_name} color={server.tag_color} />
+                  {selected && <Check className="h-4 w-4 flex-shrink-0 text-primary" />}
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </CardContent>
+    </Card>
+  );
+}

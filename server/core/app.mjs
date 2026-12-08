@@ -568,6 +568,7 @@ export function createApp() {
     try {
       const scopes = [...new Set(validated.map((item) => item.scope))]
         .filter((scope) => scope !== 'global' && scope !== 'announcements');
+      const allowedScopes = new Set(['global', 'announcements']);
       for (const scope of scopes) {
         const isMember = await cachedRead(req.user.id, 'conversation_members', { conversation_id: scope }, async () => {
           const [members] = await pool.execute(
@@ -576,12 +577,20 @@ export function createApp() {
           );
           return members.length > 0;
         });
-        if (!isMember) return res.status(403).json({ error: 'You cannot access this conversation media.' });
+        if (isMember) allowedScopes.add(scope);
+      }
+      // Batch requests sign only the items the caller may access — one
+      // foreign-scope ref (e.g. forwarded media) must not 403 the whole
+      // batch and break every other image on the page.
+      const signable = validated.filter((item) => allowedScopes.has(item.scope));
+      if (!signable.length) {
+        if (batch) return res.json({ urls: {}, expiresIn: 3600 });
+        return res.status(403).json({ error: 'You cannot access this conversation media.' });
       }
       if (bucketStorageEnabled()) {
         const bucketSignCacheKey = ({ bucket, path }) =>
           `veyra:v1:sign:bucket:${bucket}:${createHash('sha256').update(path).digest('hex').slice(0, 32)}`;
-        const signed = await Promise.all(validated.map(async ({ bucket, path }) => {
+        const signed = await Promise.all(signable.map(async ({ bucket, path }) => {
           const key = bucketSignCacheKey({ bucket, path });
           const cached = await redisGetJson(key);
           if (cached) return { key: `${bucket}/${path}`, url: cached };
@@ -602,7 +611,7 @@ export function createApp() {
       }
       const signCacheKey = ({ bucket, path }) =>
         `veyra:v1:sign:${bucket}:${createHash('sha256').update(path).digest('hex').slice(0, 32)}`;
-      const signed = await Promise.all(validated.map(async ({ bucket, path }) => {
+      const signed = await Promise.all(signable.map(async ({ bucket, path }) => {
         const key = signCacheKey({ bucket, path });
         const cached = await redisGetJson(key);
         if (cached) return { key: `${bucket}/${path}`, url: cached };

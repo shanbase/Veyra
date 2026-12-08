@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useGlobalPresence } from "@/hooks/usePresence";
 import { getServer, type ServerDetail, type ServerRole } from "@/lib/chat/servers";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
+import { ServerTagPill } from "@/components/chat/ServerTagPill";
 import { cn } from "@/lib/utils";
 
 interface ServerMembersPanelProps {
@@ -130,6 +131,9 @@ export function ServerMembersPanel({ serverId }: ServerMembersPanelProps) {
             >
               {name}
             </span>
+            {m.tag_server_id === detail.server.id && detail.server.tag_name && (
+              <ServerTagPill badge={detail.server.tag_badge} name={detail.server.tag_name} color={detail.server.tag_color} />
+            )}
             {isOwner && (
               <span title="Server Owner" role="img" aria-label="Server Owner" className="inline-flex flex-shrink-0 text-amber-500">
                 <Crown className="h-3.5 w-3.5" />

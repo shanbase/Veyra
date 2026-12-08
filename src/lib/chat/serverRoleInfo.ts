@@ -5,6 +5,7 @@ export interface ServerMemberRoleInfo {
   roleName: string | null;
   nickname: string | null;
   isOwner: boolean;
+  tagServerId: string | null;
 }
 
 export function buildServerMemberRoleInfo(
@@ -24,6 +25,7 @@ export function buildServerMemberRoleInfo(
       roleName: assigned[0]?.name ?? null,
       nickname: member.nickname || null,
       isOwner: detail.server.owner_id === member.user_id,
+      tagServerId: member.tag_server_id ?? null,
     };
   }
   return info;

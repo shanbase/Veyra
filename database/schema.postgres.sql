@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS profiles (
   username_set BOOLEAN NOT NULL DEFAULT FALSE,
   allow_friend_requests BOOLEAN NOT NULL DEFAULT TRUE,
   allow_message_requests BOOLEAN NOT NULL DEFAULT TRUE,
+  tag_server_id VARCHAR(36) NULL,
   announcements_last_read_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   global_mentions_last_read_at TIMESTAMP(3) NULL,
   global_muted BOOLEAN NOT NULL DEFAULT FALSE,
@@ -212,6 +213,16 @@ CREATE TABLE IF NOT EXISTS blocked_users (
   CONSTRAINT uq_blocked_users_pair UNIQUE (blocker_id, blocked_id),
   CONSTRAINT fk_blocker_profile FOREIGN KEY (blocker_id) REFERENCES profiles(id) ON DELETE CASCADE,
   CONSTRAINT fk_blocked_profile FOREIGN KEY (blocked_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS ignored_users (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  ignorer_id VARCHAR(36) NOT NULL,
+  ignored_id VARCHAR(36) NOT NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT uq_ignored_users_pair UNIQUE (ignorer_id, ignored_id),
+  CONSTRAINT fk_ignorer_profile FOREIGN KEY (ignorer_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_ignored_profile FOREIGN KEY (ignored_id) REFERENCES profiles(id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS pinned_conversations (
@@ -470,6 +481,13 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id VARCHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_message_request BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS allow_message_requests BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE profiles ADD COLUMN IF NOT EXISTS tag_server_id VARCHAR(36) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS banner_gradient VARCHAR(64) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS description TEXT NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS traits TEXT NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_name VARCHAR(4) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_badge VARCHAR(16) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_color VARCHAR(16) NULL;
 CREATE INDEX IF NOT EXISTS idx_conversations_server ON conversations (server_id, kind, position);
 
 -- Thread linkage on the parent message: thread_conversation_id points at the
@@ -484,6 +502,12 @@ CREATE TABLE IF NOT EXISTS servers (
   name VARCHAR(100) NOT NULL,
   icon_url TEXT NULL,
   banner_url TEXT NULL,
+  banner_gradient VARCHAR(64) NULL,
+  description TEXT NULL,
+  traits TEXT NULL,
+  tag_name VARCHAR(4) NULL,
+  tag_badge VARCHAR(16) NULL,
+  tag_color VARCHAR(16) NULL,
   owner_id VARCHAR(36) NULL,
   created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),

@@ -126,7 +126,7 @@ export async function queryDataUncached(userId, payload) {
       global_messages: ['sender_id', 'reply_to_id', 'created_at'],
       announcement_messages: ['sender_id', 'reply_to_id', 'created_at'],
       message_reactions: ['message_id', 'user_id'],
-      blocked_users: ['blocker_id', 'blocked_id'], pinned_conversations: ['user_id', 'conversation_id'],
+      blocked_users: ['blocker_id', 'blocked_id'], ignored_users: ['ignorer_id', 'ignored_id'], pinned_conversations: ['user_id', 'conversation_id'],
       polls: ['created_by', 'conversation_id'], poll_options: ['poll_id'],
       poll_votes: ['poll_id', 'option_id', 'user_id'], notification_preferences: ['user_id'],
       notification_digest_state: ['user_id', 'channel_key'], native_push_tokens: ['user_id'],

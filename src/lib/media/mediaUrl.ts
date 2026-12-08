@@ -98,7 +98,7 @@ export function decodeSticker(item: string): StickerMeta | null {
   }
 }
 
-function parseStorageUrl(url: string): { bucket: string; path: string } | null {
+export function parseStorageUrl(url: string): { bucket: string; path: string } | null {
   try {
     const u = new URL(url);
     const m = u.pathname.match(
@@ -114,7 +114,7 @@ function parseStorageUrl(url: string): { bucket: string; path: string } | null {
   }
 }
 
-function parseBucketStorageUrl(url: string): { bucket: string; path: string } | null {
+export function parseBucketStorageUrl(url: string): { bucket: string; path: string } | null {
   try {
     const u = new URL(url);
     const m = u.pathname.match(/^\/b\/(chat-images|chat-videos|chat-voice)\/(.+)$/);
@@ -135,6 +135,7 @@ export async function signChatUrl(
   if (!parsed) return url;
   const cached = signedUrlCache.get(url);
   if (cached && cached.expiresAt > Date.now()) return cached.url;
+  if (signRecentlyFailed(url)) return url;
   const inFlight = signingRequests.get(url);
   if (inFlight) return inFlight;
 
@@ -153,6 +154,7 @@ export async function signChatUrl(
       } catch { void 0; }
       if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 800));
     }
+    markSignFailed(url);
     return url;
   })();
   signingRequests.set(url, request);
@@ -161,6 +163,20 @@ export async function signChatUrl(
   } finally {
     if (signingRequests.get(url) === request) signingRequests.delete(url);
   }
+}
+
+// URLs whose signing just failed (e.g. no access to the origin conversation)
+// — skip the network for a minute instead of retry-spamming chat-read.
+const failedSignUntil = new Map<string, number>();
+
+function markSignFailed(url: string) {
+  if (failedSignUntil.size >= 500) failedSignUntil.delete(failedSignUntil.keys().next().value!);
+  failedSignUntil.set(url, Date.now() + 60_000);
+}
+
+function signRecentlyFailed(url: string): boolean {
+  const until = failedSignUntil.get(url);
+  return Boolean(until && until > Date.now());
 }
 
 function storeSignedUrl(url: string, signedUrl: string, expiresIn: number) {
@@ -242,7 +258,7 @@ export async function prefetchChatUrls(urls: string[]) {
     .filter((entry): entry is { url: string; parsed: { bucket: string; path: string } } => Boolean(entry.parsed))
     .filter(({ url }) => {
       const cached = signedUrlCache.get(url);
-      return !cached || cached.expiresAt <= Date.now();
+      return (!cached || cached.expiresAt <= Date.now()) && !signRecentlyFailed(url);
     });
   if (!pending.length) return;
   for (let i = 0; i < pending.length; i += 50) {
@@ -254,10 +270,14 @@ export async function prefetchChatUrls(urls: string[]) {
         body: JSON.stringify({ items: chunk.map(({ parsed }) => parsed) }),
       });
       const result = await response.json() as { urls?: Record<string, string>; expiresIn?: number };
-      if (!response.ok || !result.urls) continue;
+      if (!response.ok || !result.urls) {
+        for (const { url } of chunk) markSignFailed(url);
+        continue;
+      }
       for (const { url, parsed } of chunk) {
         const signed = result.urls[`${parsed.bucket}/${parsed.path}`];
         if (signed) storeSignedUrl(url, signed, result.expiresIn ?? DEFAULT_EXPIRES_IN_SECONDS);
+        else markSignFailed(url);
       }
     } catch { void 0; }
   }

@@ -242,6 +242,7 @@ export async function canInsert(table, row, userId, access) {
   }
   if (table === 'notification_preferences' || table === 'notification_digest_state' || table === 'native_push_tokens' || table === 'pinned_conversations') return row.user_id === userId;
   if (table === 'blocked_users') return row.blocker_id === userId && row.blocked_id !== userId;
+  if (table === 'ignored_users') return row.ignorer_id === userId && row.ignored_id !== userId;
   if (table === 'friend_requests') {
     if (row.sender_id !== userId || row.receiver_id === userId || row.status !== 'pending') return false;
     if (row.source != null && !FRIEND_REQUEST_SOURCES.has(row.source)) return false;

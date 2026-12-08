@@ -16,7 +16,7 @@ export async function policy(table, userId, operation) {
   const admin = await isAdmin(userId);
   const owner = {
     profiles: ['id'], user_roles: ['user_id'], friend_requests: ['sender_id', 'receiver_id'],
-    blocked_users: ['blocker_id'], pinned_conversations: ['user_id'],
+    blocked_users: ['blocker_id'], ignored_users: ['ignorer_id'], pinned_conversations: ['user_id'],
     notification_preferences: ['user_id'], notification_digest_state: ['user_id'],
     native_push_tokens: ['user_id'],
   };

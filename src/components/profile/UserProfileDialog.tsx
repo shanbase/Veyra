@@ -15,7 +15,7 @@ import { CustomStatusBubble } from "@/components/chat/CustomStatusBubble";
 import { stripBioHeadings } from "@/lib/chat/bio";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { Loader2, MessageSquare, UserPlus, UserCheck, UserX, Clock, Check, Ban, ShieldOff, Link2, Music } from "lucide-react";
+import { Loader2, MessageSquare, UserPlus, UserCheck, UserX, Clock, Check, Ban, ShieldOff, Link2, Music, Bell, BellOff } from "lucide-react";
 import {
   parseLanguages,
   parseProfileLayout,
@@ -29,6 +29,7 @@ import { ProfileSongDisc } from "@/components/profile/ProfileSongDisc";
 import { ProfileDialogSkeleton } from "@/components/Skeletons";
 import { resolveProfileBadges } from "@/lib/chat/badges";
 import { BadgeBar } from "@/components/profile/BadgeBar";
+import { ServerTagPill } from "@/components/chat/ServerTagPill";
 
 interface UserProfileDialogProps {
   userId: string | null;
@@ -48,6 +49,7 @@ interface ProfileData {
   status: string | null;
   allow_friend_requests: boolean | null;
   allow_message_requests: boolean | null;
+  tag_server_id: string | null;
   custom_status_text: string | null;
   custom_status_emoji: string | null;
   custom_status_expires_at: string | null;
@@ -175,6 +177,51 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
   const [messagePending, setMessagePending] = useState(false);
   const [blockedByMe, setBlockedByMe] = useState(false);
   const [blockPending, setBlockPending] = useState(false);
+  const [ignoredRowId, setIgnoredRowId] = useState<string | null>(null);
+  const [ignorePending, setIgnorePending] = useState(false);
+  const [serverTagInfo, setServerTagInfo] = useState<{ name: string; badge: string | null; color: string | null } | null>(null);
+
+  useEffect(() => {
+    const tagServerId = profile?.tag_server_id;
+    if (!tagServerId) {
+      setServerTagInfo(null);
+      return;
+    }
+    let cancelled = false;
+    void (supabase as any)
+      .from("servers")
+      .select("tag_name, tag_badge, tag_color")
+      .eq("id", tagServerId)
+      .maybeSingle()
+      .then(({ data }: any) => {
+        if (!cancelled && data?.tag_name) {
+          setServerTagInfo({ name: data.tag_name, badge: data.tag_badge ?? null, color: data.tag_color ?? null });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.tag_server_id]);
+
+  useEffect(() => {
+    if (!userId || !user || userId === user.id) {
+      setIgnoredRowId(null);
+      return;
+    }
+    let cancelled = false;
+    supabase
+      .from("ignored_users")
+      .select("id")
+      .eq("ignorer_id", user.id)
+      .eq("ignored_id", userId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) setIgnoredRowId(data?.id ?? null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [userId, user]);
 
   useEffect(() => {
     if (!userId || !user || userId === user.id) {
@@ -209,7 +256,7 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
     supabase
       .from("profiles")
       .select(
-        "id, username, display_name, avatar_url, banner_url, banner_gradient, created_at, bio, pronouns, status, allow_friend_requests, allow_message_requests, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout, banner_media_kind, badges",
+        "id, username, display_name, avatar_url, banner_url, banner_gradient, created_at, bio, pronouns, status, allow_friend_requests, allow_message_requests, tag_server_id, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout, banner_media_kind, badges",
       )
       .eq("id", userId)
       .maybeSingle()
@@ -517,6 +564,32 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
     }
   };
 
+  const toggleIgnore = async () => {
+    if (!user || !userId || ignorePending) return;
+    setIgnorePending(true);
+    try {
+      if (ignoredRowId) {
+        const { error } = await supabase.from("ignored_users").delete().eq("id", ignoredRowId);
+        if (error) throw error;
+        setIgnoredRowId(null);
+        toast.success("User unignored");
+      } else {
+        const { data, error } = await supabase
+          .from("ignored_users")
+          .insert({ ignorer_id: user.id, ignored_id: userId })
+          .select("id")
+          .single();
+        if (error) throw error;
+        setIgnoredRowId(data.id);
+        toast.success("User ignored — you won't get notifications from them");
+      }
+    } catch (error: any) {
+      toast.error(error.message || "Failed to update ignore");
+    } finally {
+      setIgnorePending(false);
+    }
+  };
+
   const block = async () => {
     if (!user || !userId || blockPending) return;
     setBlockPending(true);
@@ -821,6 +894,11 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
                 @{profile.username}
               </p>
             )}
+            {serverTagInfo && (
+              <div className="pt-1">
+                <ServerTagPill badge={serverTagInfo.badge} name={serverTagInfo.name} color={serverTagInfo.color} />
+              </div>
+            )}
             {profile?.pronouns && (
               <p
                 className="text-xs text-muted-foreground"
@@ -874,6 +952,21 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
                   >
                     {blockPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ban className="h-4 w-4" />}
                     Block User
+                  </button>
+                  <button
+                    onClick={toggleIgnore}
+                    disabled={ignorePending}
+                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium border border-border bg-transparent transition-all hover:bg-muted active:brightness-95 disabled:opacity-70 disabled:cursor-wait"
+                    style={{ color: "inherit" }}
+                  >
+                    {ignorePending ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : ignoredRowId ? (
+                      <Bell className="h-4 w-4" />
+                    ) : (
+                      <BellOff className="h-4 w-4" />
+                    )}
+                    {ignoredRowId ? "Unignore User" : "Ignore User"}
                   </button>
                 </>
               )}

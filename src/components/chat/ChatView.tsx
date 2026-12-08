@@ -81,6 +81,7 @@ import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
 import { createThread } from "@/lib/chat/servers";
 import { getCachedBundle, loadServerBundle, subscribeServer } from "@/lib/chat/serverCache";
 import { buildServerMemberRoleInfo, type ServerMemberRoleInfo } from "@/lib/chat/serverRoleInfo";
+import { ServerTagPill } from "@/components/chat/ServerTagPill";
 
 const EXPIRED_ATTACHMENT_IMG = "/expired-attachment.png";
 
@@ -303,6 +304,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [convMessageRequest, setConvMessageRequest] = useState<{ pending: boolean; createdBy: string | null }>({
     pending: false,
     createdBy: null,
+  });
+  const [currentServerTag, setCurrentServerTag] = useState<{ name: string | null; badge: string | null; color: string | null }>({
+    name: null,
+    badge: null,
+    color: null,
   });
   const isMessageRequest = isDM && !isGroupConv && convMessageRequest.pending;
   const requestAwaitingMe =
@@ -1104,6 +1110,22 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
     if (serverIdForEmoji) {
       void useExpressions.getState().loadServerExpressions(serverIdForEmoji);
+      void (supabase as any)
+        .from("servers")
+        .select("tag_name, tag_badge, tag_color")
+        .eq("id", serverIdForEmoji)
+        .maybeSingle()
+        .then(({ data }) => {
+          if (isCurrent()) {
+            setCurrentServerTag({
+              name: (data as any)?.tag_name ?? null,
+              badge: (data as any)?.tag_badge ?? null,
+              color: (data as any)?.tag_color ?? null,
+            });
+          }
+        });
+    } else if (isCurrent()) {
+      setCurrentServerTag({ name: null, badge: null, color: null });
     }
 
     if (isGroup) {
@@ -2504,6 +2526,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                               )}
                               <span className="truncate">{senderRoleInfo.roleName}</span>
                             </span>
+                          )}
+                          {senderRoleInfo?.tagServerId && senderRoleInfo.tagServerId === activeServerId && currentServerTag.name && (
+                            <ServerTagPill badge={currentServerTag.badge} name={currentServerTag.name} color={currentServerTag.color} />
                           )}
                           <span className="text-xs text-muted-foreground">
                             {formatMessageDate(message.created_at)}

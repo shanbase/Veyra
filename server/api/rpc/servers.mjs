@@ -58,15 +58,85 @@ function audit(userId, serverId, action, targetType = null, targetId = null, det
   ).catch(() => {});
 }
 
-export async function createServer(userId, name, iconUrl = null) {
+// Starter layouts for the Create Server template picker. Unknown keys fall
+// back to blank; every template's first channel becomes the landing channel.
+const SERVER_TEMPLATES = {
+  blank: {
+    categories: [
+      { name: 'Text Channels', channels: [['general', 'General discussion']] },
+    ],
+  },
+  gaming: {
+    categories: [
+      {
+        name: '🎮 Gaming',
+        channels: [
+          ['general', 'General discussion'],
+          ['lfg', 'Looking for group'],
+          ['clips', 'Share your best clips'],
+        ],
+      },
+      {
+        name: '🔊 Hangout',
+        channels: [['voice-chat', 'Drop in and talk']],
+      },
+    ],
+  },
+  friends: {
+    categories: [
+      {
+        name: '💬 Hangout',
+        channels: [
+          ['general', 'General discussion'],
+          ['memes', 'Only the finest memes'],
+          ['media', 'Photos and videos'],
+        ],
+      },
+      {
+        name: '🔊 Voice Channels',
+        channels: [['Hangout', 'Drop in and talk']],
+      },
+    ],
+  },
+  study: {
+    categories: [
+      {
+        name: '📚 Study Group',
+        channels: [
+          ['general', 'General discussion'],
+          ['resources', 'Links, notes and materials'],
+          ['questions', 'Ask away'],
+        ],
+      },
+      {
+        name: '🔊 Voice Channels',
+        channels: [['Study Room', 'Quiet focus room']],
+      },
+    ],
+  },
+  school: {
+    categories: [
+      {
+        name: '🏫 School Club',
+        channels: [
+          ['announcements', 'Club announcements'],
+          ['general', 'General discussion'],
+          ['homework', 'Homework help'],
+        ],
+      },
+    ],
+  },
+};
+
+export async function createServer(userId, name, iconUrl = null, templateKey = null) {
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new Error('Server name is required.');
   if (cleanName.length > 100) throw new Error('Server name is too long.');
 
   const connection = await pool.getConnection();
   const serverId = newId();
-  const channelId = newId();
-  const categoryId = newId();
+  const template = SERVER_TEMPLATES[templateKey] || SERVER_TEMPLATES.blank;
+  let channelId = null;
   try {
     await connection.beginTransaction();
     await connection.execute(
@@ -82,16 +152,27 @@ export async function createServer(userId, name, iconUrl = null) {
        VALUES (?, ?, '@everyone', ?, 0, TRUE)`,
       [newId(), serverId, String(DEFAULT_EVERYONE_PERMISSIONS)],
     );
-    await connection.execute(
-      'INSERT INTO server_categories (id, server_id, name, position) VALUES (?, ?, ?, 0)',
-      [categoryId, serverId, 'Text Channels'],
-    );
-    await connection.execute(
-      `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic)
-       VALUES (?, FALSE, 'general', ?, ?, ?, 'channel', 0, 'General discussion')`,
-      [channelId, userId, serverId, categoryId],
-    );
-    await addChannelMember(channelId, userId, 'owner', connection);
+    let categoryPosition = 0;
+    for (const category of template.categories) {
+      const categoryId = newId();
+      await connection.execute(
+        'INSERT INTO server_categories (id, server_id, name, position) VALUES (?, ?, ?, ?)',
+        [categoryId, serverId, category.name, categoryPosition],
+      );
+      let channelPosition = 0;
+      for (const [channelName, topic] of category.channels) {
+        const newChannelId = newId();
+        if (!channelId) channelId = newChannelId;
+        await connection.execute(
+          `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic)
+           VALUES (?, FALSE, ?, ?, ?, ?, 'channel', ?, ?)`,
+          [newChannelId, channelName, userId, serverId, categoryId, channelPosition, topic || ''],
+        );
+        await addChannelMember(newChannelId, userId, 'owner', connection);
+        channelPosition += 1;
+      }
+      categoryPosition += 1;
+    }
     await connection.commit();
     audit(userId, serverId, 'server.create', 'server', serverId, { name: cleanName });
     return {
@@ -102,6 +183,12 @@ export async function createServer(userId, name, iconUrl = null) {
         name: cleanName,
         icon_url: iconUrl,
         banner_url: null,
+        banner_gradient: null,
+        description: null,
+        traits: null,
+        tag_name: null,
+        tag_badge: null,
+        tag_color: null,
         owner_id: userId,
         created_at: new Date().toISOString(),
         joined_at: new Date().toISOString(),
@@ -119,8 +206,9 @@ export async function createServer(userId, name, iconUrl = null) {
 
 export async function listMyServers(userId) {
   const [rows] = await readPool().execute(
-    `SELECT s.id, s.name, s.icon_url, s.banner_url, s.owner_id, s.created_at,
-       sm.joined_at, sm.nickname,
+    `SELECT s.id, s.name, s.icon_url, s.banner_url, s.banner_gradient, s.description, s.traits,
+      s.tag_name, s.tag_badge, s.tag_color, s.owner_id, s.created_at,
+      sm.joined_at, sm.nickname,
        COALESCE(mc.member_count, 0) AS member_count
      FROM servers s
      JOIN server_members sm ON sm.server_id = s.id AND sm.user_id = ?
@@ -137,7 +225,7 @@ export async function getServer(userId, serverId) {
   const [servers, members, roles, myRoles, memberRoles, isOwner] = await Promise.all([
     readPool().execute('SELECT * FROM servers WHERE id = ?', [serverId]).then(([r]) => r),
     readPool().execute(
-      `SELECT sm.user_id, sm.nickname, sm.joined_at, p.username, p.display_name, p.avatar_url
+      `SELECT sm.user_id, sm.nickname, sm.joined_at, p.username, p.display_name, p.avatar_url, p.tag_server_id
        FROM server_members sm JOIN profiles p ON p.id = sm.user_id
        WHERE sm.server_id = ? ORDER BY sm.joined_at ASC`,
       [serverId],
@@ -191,6 +279,35 @@ export async function updateServer(userId, serverId, fields) {
   }
   if (fields.icon_url !== undefined) { sets.push('icon_url = ?'); args.push(fields.icon_url); }
   if (fields.banner_url !== undefined) { sets.push('banner_url = ?'); args.push(fields.banner_url); }
+  if (fields.banner_gradient !== undefined) {
+    const value = fields.banner_gradient ? String(fields.banner_gradient) : null;
+    if (value && !/^#[0-9a-fA-F]{6}$/.test(value)) throw new Error('Invalid banner color.');
+    sets.push('banner_gradient = ?'); args.push(value);
+  }
+  if (fields.description !== undefined) {
+    const value = fields.description ? String(fields.description).slice(0, 50) : null;
+    sets.push('description = ?'); args.push(value);
+  }
+  if (fields.traits !== undefined) {
+    let value = null;
+    if (Array.isArray(fields.traits)) {
+      const clean = fields.traits.map((t) => String(t).trim().slice(0, 32)).filter(Boolean).slice(0, 5);
+      value = clean.length ? JSON.stringify(clean) : null;
+    }
+    sets.push('traits = ?'); args.push(value);
+  }
+  if (fields.tag_name !== undefined) {
+    const raw = fields.tag_name ? String(fields.tag_name).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4) : '';
+    sets.push('tag_name = ?'); args.push(raw || null);
+  }
+  if (fields.tag_badge !== undefined) {
+    sets.push('tag_badge = ?'); args.push(fields.tag_badge ? String(fields.tag_badge).slice(0, 16) : null);
+  }
+  if (fields.tag_color !== undefined) {
+    const value = fields.tag_color ? String(fields.tag_color) : null;
+    if (value && !/^#[0-9a-fA-F]{6}$/.test(value)) throw new Error('Invalid tag color.');
+    sets.push('tag_color = ?'); args.push(value);
+  }
   if (!sets.length) return null;
   sets.push('updated_at = CURRENT_TIMESTAMP(3)');
   args.push(serverId);

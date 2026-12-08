@@ -120,6 +120,27 @@ export type Database = {
         }
         Relationships: []
       }
+      ignored_users: {
+        Row: {
+          created_at: string
+          id: string
+          ignored_id: string
+          ignorer_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          ignored_id: string
+          ignorer_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          ignored_id?: string
+          ignorer_id?: string
+        }
+        Relationships: []
+      }
       conversation_members: {
         Row: {
           conversation_id: string
@@ -694,6 +715,7 @@ export type Database = {
         Row: {
           allow_friend_requests: boolean
           allow_message_requests: boolean
+          tag_server_id: string | null
           announcements_last_read_at: string
           avatar_url: string | null
           badges: Json | null
@@ -725,6 +747,7 @@ export type Database = {
         Insert: {
           allow_friend_requests?: boolean
           allow_message_requests?: boolean
+          tag_server_id?: string | null
           announcements_last_read_at?: string
           avatar_url?: string | null
           badges?: Json | null
@@ -756,6 +779,7 @@ export type Database = {
         Update: {
           allow_friend_requests?: boolean
           allow_message_requests?: boolean
+          tag_server_id?: string | null
           announcements_last_read_at?: string
           avatar_url?: string | null
           badges?: Json | null

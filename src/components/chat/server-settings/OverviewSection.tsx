@@ -2,16 +2,44 @@ import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/hooks/use-toast";
 import { Loader2, ImagePlus, Trash2, CalendarDays } from "lucide-react";
 import {
-  updateServer, type ServerDetail,
+  updateServer, bannerGradientCss, type ServerDetail,
 } from "@/lib/chat/servers";
 import { useAuth } from "@/hooks/useAuth";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
+import { ServerTagPill } from "@/components/chat/ServerTagPill";
 import { cn } from "@/lib/utils";
+
+const BANNER_COLORS = [
+  "#E8E3D8",
+  "#FF2E93",
+  "#FF3B30",
+  "#FF7A1A",
+  "#FFD60A",
+  "#A55EEA",
+  "#00B0F0",
+  "#2EE6C8",
+  "#7AC70C",
+  "#3A3A3A",
+];
+
+const TAG_BADGES = ["🍂", "⚔️", "💗", "🔥", "💧", "💀", "🌙", "⚡", "🍄", "⭐", "💎", "🎀"];
+
+const TAG_COLORS = [
+  "#FF5C8A",
+  "#FF9F43",
+  "#FFD60A",
+  "#7AC70C",
+  "#2EE6C8",
+  "#00B0F0",
+  "#A55EEA",
+  "#FF3B30",
+];
 
 function SignedFillImage({ src, alt, className }: { src: string; alt: string; className?: string }) {
   const signed = useSignedChatUrl(src);
@@ -50,13 +78,29 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
   const [iconPreview, setIconPreview] = useState<string | null>(server.icon_url);
   const [bannerUrl, setBannerUrl] = useState<string | null>(server.banner_url);
   const [bannerPreview, setBannerPreview] = useState<string | null>(server.banner_url);
+  const [bannerGradient, setBannerGradient] = useState<string | null>(server.banner_gradient ?? null);
+  const [description, setDescription] = useState(server.description ?? "");
+  const [traits, setTraits] = useState<string[]>(() => {
+    const initial = server.traits ?? [];
+    return [...initial, "", "", "", "", ""].slice(0, 5);
+  });
+  const [tagName, setTagName] = useState(server.tag_name ?? "");
+  const [tagBadge, setTagBadge] = useState<string | null>(server.tag_badge ?? null);
+  const [tagColor, setTagColor] = useState<string | null>(server.tag_color ?? null);
   const [saving, setSaving] = useState(false);
   const bannerInputRef = useRef<HTMLInputElement>(null);
 
+  const cleanTraits = traits.map((t) => t.trim()).filter(Boolean);
   const dirty =
     name.trim() !== server.name ||
     iconUrl !== server.icon_url ||
-    bannerUrl !== server.banner_url;
+    bannerUrl !== server.banner_url ||
+    bannerGradient !== (server.banner_gradient ?? null) ||
+    description.trim() !== (server.description ?? "") ||
+    JSON.stringify(cleanTraits) !== JSON.stringify(server.traits ?? []) ||
+    (tagName.toUpperCase() || "") !== (server.tag_name ?? "") ||
+    tagBadge !== (server.tag_badge ?? null) ||
+    tagColor !== (server.tag_color ?? null);
 
   const uploadFor = async (file: File, folder: string) => {
     const compressed = await compressImageForUpload(file);
@@ -81,9 +125,18 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
     setBannerPreview(URL.createObjectURL(file));
     try {
       setBannerUrl(await uploadFor(file, "server-banners"));
+      setBannerGradient(null);
     } catch (error: any) {
       toast({ title: "Banner upload failed", description: error.message, variant: "destructive" });
       setBannerPreview(server.banner_url);
+    }
+  };
+
+  const pickBannerColor = (hex: string | null) => {
+    setBannerGradient(hex);
+    if (hex) {
+      setBannerUrl(null);
+      setBannerPreview(null);
     }
   };
 
@@ -96,6 +149,12 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
         name: clean,
         icon_url: iconUrl !== server.icon_url ? iconUrl : undefined,
         banner_url: bannerUrl !== server.banner_url ? bannerUrl : undefined,
+        banner_gradient: bannerGradient,
+        description: description.trim() || null,
+        traits: cleanTraits.length ? cleanTraits : null,
+        tag_name: tagName.trim() ? tagName.trim().toUpperCase() : null,
+        tag_badge: tagBadge,
+        tag_color: tagColor,
       });
       toast({ title: "Server updated" });
       onChanged();
@@ -106,111 +165,325 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
     }
   };
 
+  const estLabel = server.created_at
+    ? new Date(server.created_at).toLocaleDateString(undefined, { month: "short", year: "numeric" })
+    : null;
+
+  const bannerStyle = bannerPreview
+    ? undefined
+    : bannerGradient
+      ? { background: bannerGradientCss(bannerGradient) }
+      : undefined;
+
   return (
     <div className="space-y-6">
       <div>
-        <h2 className="text-lg font-semibold">Server Overview</h2>
+        <h2 className="text-lg font-semibold">Server Profile</h2>
         <p className="text-sm text-muted-foreground mt-0.5">
-          {canEdit ? "Customize your server's name, icon and banner." : "This server's public profile."}
+          {canEdit
+            ? "Customize how your server appears in invite links and to members."
+            : "This server's public profile."}
         </p>
       </div>
 
-      <div className="relative h-36 rounded-xl overflow-hidden border border-border bg-sidebar-accent">
-        {bannerPreview ? (
-          <SignedFillImage src={bannerPreview} alt="Server banner" className="h-full w-full object-cover" />
-        ) : (
-          <div className="h-full w-full bg-gradient-to-r from-primary/20 via-primary/10 to-transparent" />
-        )}
-        {canEdit && (
-          <button
-            type="button"
-            onClick={() => bannerInputRef.current?.click()}
-            className="absolute bottom-3 right-3 rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/80 transition-colors"
-          >
-            {bannerUrl ? "Change Banner" : "Upload Banner"}
-          </button>
-        )}
-        <input
-          ref={bannerInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => void handleBannerPick(e.target.files?.[0])}
-        />
-      </div>
+      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_300px]">
+        <div className="space-y-6 min-w-0">
+          <div className="relative h-36 rounded-xl overflow-hidden border border-border bg-sidebar-accent" style={bannerStyle}>
+            {bannerPreview ? (
+              <SignedFillImage src={bannerPreview} alt="Server banner" className="h-full w-full object-cover" />
+            ) : !bannerGradient ? (
+              <div className="h-full w-full bg-gradient-to-r from-primary/20 via-primary/10 to-transparent" />
+            ) : null}
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => bannerInputRef.current?.click()}
+                className="absolute bottom-3 right-3 rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-white hover:bg-black/80 transition-colors"
+              >
+                {bannerUrl ? "Change Banner" : "Upload Banner"}
+              </button>
+            )}
+            <input
+              ref={bannerInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handleBannerPick(e.target.files?.[0])}
+            />
+          </div>
 
-      <div className="flex items-end gap-4">
-        <div className="space-y-1.5 flex-1">
-          <Label htmlFor="server-name">Server Name</Label>
-          <Input
-            id="server-name"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            maxLength={100}
-            disabled={!canEdit}
-          />
-        </div>
-        {canEdit && (
-          <div className="space-y-1.5">
-            <Label>Server Icon</Label>
-            <div className="flex items-center gap-2">
-              <label className="relative h-14 w-14 rounded-2xl bg-sidebar-accent overflow-hidden border border-border flex items-center justify-center cursor-pointer hover:border-primary/50 transition-colors">
-                {iconPreview ? (
-                  <SignedFillImage src={iconPreview} alt="Server icon" className="h-full w-full object-cover" />
-                ) : (
-                  <ImagePlus className="h-5 w-5 text-muted-foreground" />
-                )}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  onChange={(e) => void handleIconPick(e.target.files?.[0])}
-                />
-              </label>
-              {iconUrl && (
+          {canEdit && (
+            <div className="space-y-1.5">
+              <Label>Banner color</Label>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  onClick={() => pickBannerColor(null)}
+                  className={cn(
+                    "h-10 w-14 rounded-lg border border-border bg-muted/40 text-xs text-muted-foreground transition-all hover:border-primary/50",
+                    !bannerGradient && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                  )}
+                >
+                  None
+                </button>
+                {BANNER_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    aria-label={`Banner color ${hex}`}
+                    onClick={() => pickBannerColor(hex)}
+                    className={cn(
+                      "h-10 w-14 rounded-lg transition-all hover:scale-[1.03]",
+                      bannerGradient === hex && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                    )}
+                    style={{ background: bannerGradientCss(hex) }}
+                  />
+                ))}
+              </div>
+              {bannerUrl && (
                 <Button
                   variant="ghost"
                   size="sm"
-                  className="text-destructive h-14"
-                  onClick={() => { setIconUrl(null); setIconPreview(null); }}
+                  className="text-destructive -ml-2 px-1"
+                  onClick={() => { setBannerUrl(null); setBannerPreview(null); }}
                 >
-                  <Trash2 className="h-4 w-4" />
+                  <Trash2 className="h-4 w-4 mr-1" /> Remove banner image
                 </Button>
               )}
             </div>
+          )}
+
+          <div className="flex items-end gap-4">
+            <div className="space-y-1.5 flex-1">
+              <Label htmlFor="server-name">Server Name</Label>
+              <Input
+                id="server-name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                maxLength={100}
+                disabled={!canEdit}
+              />
+            </div>
+            {canEdit && (
+              <div className="space-y-1.5">
+                <Label>Server Icon</Label>
+                <div className="flex items-center gap-2">
+                  <label className="relative h-14 w-14 rounded-2xl bg-sidebar-accent overflow-hidden border border-border flex items-center justify-center cursor-pointer hover:border-primary/50 transition-colors">
+                    {iconPreview ? (
+                      <SignedFillImage src={iconPreview} alt="Server icon" className="h-full w-full object-cover" />
+                    ) : (
+                      <ImagePlus className="h-5 w-5 text-muted-foreground" />
+                    )}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={(e) => void handleIconPick(e.target.files?.[0])}
+                    />
+                  </label>
+                  {iconUrl && (
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      className="text-destructive h-14"
+                      onClick={() => { setIconUrl(null); setIconPreview(null); }}
+                    >
+                      <Trash2 className="h-4 w-4" />
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
 
-      {bannerUrl && canEdit && (
-        <Button
-          variant="ghost"
-          size="sm"
-          className="text-destructive -mt-3"
-          onClick={() => { setBannerUrl(null); setBannerPreview(null); }}
-        >
-          <Trash2 className="h-4 w-4 mr-1" /> Remove banner
-        </Button>
-      )}
+          <div className="space-y-1.5">
+            <Label htmlFor="server-description">Description</Label>
+            <Textarea
+              id="server-description"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              maxLength={50}
+              rows={2}
+              disabled={!canEdit}
+              placeholder="Tell the world a bit about this server."
+            />
+            <p className="text-right text-xs text-muted-foreground">{description.length}/50</p>
+          </div>
 
-      <div className="rounded-lg border border-border p-3 flex items-center gap-3">
-        <CalendarDays className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-        <div className="text-sm">
-          <p className="text-muted-foreground">Server created</p>
-          <p className="font-medium">
-            {server.created_at ? new Date(server.created_at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : "—"}
-          </p>
+          <div className="space-y-1.5">
+            <Label>Traits</Label>
+            <p className="text-xs text-muted-foreground">
+              Add up to 5 traits to show off your server&apos;s interests and personality.
+            </p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              {traits.map((trait, idx) => (
+                <Input
+                  key={idx}
+                  value={trait}
+                  maxLength={32}
+                  disabled={!canEdit}
+                  placeholder={`Trait ${idx + 1}`}
+                  className="h-9 w-40"
+                  onChange={(e) =>
+                    setTraits((prev) => prev.map((t, i) => (i === idx ? e.target.value : t)))
+                  }
+                />
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-3 border-t border-border pt-5">
+            <div>
+              <h3 className="font-semibold">Server Tag</h3>
+              <p className="mt-0.5 text-sm text-muted-foreground">
+                A tag your members can display next to their name — free for every server.
+                Members pick which server&apos;s tag to show from their settings.
+              </p>
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="server-tag-name">Name (up to 4 characters)</Label>
+              <Input
+                id="server-tag-name"
+                value={tagName}
+                disabled={!canEdit}
+                maxLength={4}
+                placeholder="WUMP"
+                className="h-10 w-32 uppercase tracking-widest"
+                onChange={(e) =>
+                  setTagName(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4))
+                }
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Badge</Label>
+              <div className="flex flex-wrap gap-1.5">
+                {TAG_BADGES.map((badge) => (
+                  <button
+                    key={badge}
+                    type="button"
+                    disabled={!canEdit}
+                    onClick={() => setTagBadge((prev) => (prev === badge ? null : badge))}
+                    className={cn(
+                      "flex h-10 w-10 items-center justify-center rounded-lg bg-muted/50 text-xl transition-all hover:bg-muted",
+                      tagBadge === badge && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                    )}
+                    aria-label={`Badge ${badge}`}
+                  >
+                    {badge}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Color</Label>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  onClick={() => setTagColor(null)}
+                  className={cn(
+                    "flex h-9 w-10 items-center justify-center rounded-lg border border-border bg-muted/40 text-[11px] text-muted-foreground",
+                    !tagColor && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                  )}
+                >
+                  None
+                </button>
+                {TAG_COLORS.map((hex) => (
+                  <button
+                    key={hex}
+                    type="button"
+                    disabled={!canEdit}
+                    aria-label={`Tag color ${hex}`}
+                    onClick={() => setTagColor(hex)}
+                    className={cn(
+                      "flex h-9 w-10 items-center justify-center rounded-lg text-base transition-all hover:scale-105",
+                      tagColor === hex && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                    )}
+                    style={{ color: hex, backgroundColor: `color-mix(in srgb, ${hex} 18%, transparent)` }}
+                  >
+                    {tagBadge || "⚔️"}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {tagName && canEdit && (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="text-destructive -ml-2 px-1"
+                onClick={() => { setTagName(""); setTagBadge(null); setTagColor(null); }}
+              >
+                <Trash2 className="h-4 w-4 mr-1" /> Remove server tag
+              </Button>
+            )}
+          </div>
+
+          <div className="rounded-lg border border-border p-3 flex items-center gap-3">
+            <CalendarDays className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+            <div className="text-sm">
+              <p className="text-muted-foreground">Server created</p>
+              <p className="font-medium">
+                {server.created_at ? new Date(server.created_at).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : "—"}
+              </p>
+            </div>
+          </div>
+
+          {canEdit && (
+            <div className="flex justify-end">
+              <Button onClick={handleSave} disabled={saving || !dirty || !name.trim()}>
+                {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
+                Save Changes
+              </Button>
+            </div>
+          )}
+        </div>
+
+        <div className="hidden lg:block">
+          <div className="sticky top-4 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+            <div className="h-24 w-full bg-sidebar-accent" style={bannerStyle}>
+              {bannerPreview && (
+                <SignedFillImage src={bannerPreview} alt="" className="h-full w-full object-cover" />
+              )}
+            </div>
+            <div className="px-4 pb-4">
+              <div className="relative -mt-8 mb-2 h-16 w-16 overflow-hidden rounded-2xl border-4 border-card bg-sidebar-accent">
+                {iconPreview ? (
+                  <SignedFillImage src={iconPreview} alt="" className="h-full w-full object-cover" />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center text-lg font-bold text-muted-foreground">
+                    {(name.trim() || server.name || "?")[0]?.toUpperCase()}
+                  </div>
+                )}
+              </div>
+              <p className="flex items-center gap-2 truncate font-semibold">
+                {name.trim() || server.name}
+                {tagName && <ServerTagPill badge={tagBadge} name={tagName.toUpperCase()} color={tagColor} />}
+              </p>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                <span className="mr-1 inline-block h-2 w-2 rounded-full bg-green-500 align-middle" />
+                {detail.members.length} Members
+                {estLabel && <span> · Est. {estLabel}</span>}
+              </p>
+              {description.trim() && (
+                <p className="mt-2 text-sm text-foreground/90">{description.trim()}</p>
+              )}
+              {cleanTraits.length > 0 && (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {cleanTraits.map((trait) => (
+                    <span
+                      key={trait}
+                      className="rounded-full bg-muted px-2.5 py-1 text-xs font-medium"
+                    >
+                      {trait}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       </div>
-
-      {canEdit && (
-        <div className="flex justify-end">
-          <Button onClick={handleSave} disabled={saving || !dirty || !name.trim()}>
-            {saving && <Loader2 className="h-4 w-4 mr-2 animate-spin" />}
-            Save Changes
-          </Button>
-        </div>
-      )}
     </div>
   );
 }

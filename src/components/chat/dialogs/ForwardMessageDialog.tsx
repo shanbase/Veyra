@@ -13,6 +13,12 @@ import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Loader2, Users, User } from "lucide-react";
 import type { ActionMenuMessage } from "../messages/MessageActionMenu";
+import {
+  signChatUrl, encodeMusic, decodeMusic, encodeFile, decodeFile,
+  parseStorageUrl, parseBucketStorageUrl,
+} from "@/lib/media/mediaUrl";
+import { uploadChatMedia, type ChatUploadBucket } from "@/lib/media/uploadChatMedia";
+import { parseAudioBody, buildAudioBody } from "@/lib/media/voiceMessage";
 
 interface ForwardTarget {
   id: string;
@@ -25,6 +31,97 @@ interface ForwardMessageDialogProps {
   message: (ActionMenuMessage & { image_url?: string | null }) | null;
   excludeConversationId?: string | null;
   onClose: () => void;
+}
+
+function isStorageRef(url: string): boolean {
+  return Boolean(parseStorageUrl(url) || parseBucketStorageUrl(url));
+}
+
+function extFor(url: string, contentType: string, bucket: ChatUploadBucket): string {
+  try {
+    const ext = new URL(url).pathname.split(".").pop()?.toLowerCase();
+    if (ext && /^[a-z0-9]{2,5}$/.test(ext)) return ext;
+  } catch { void 0; }
+  const byType: Record<string, string> = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/gif": "gif",
+    "image/webp": "webp",
+    "image/avif": "avif",
+    "video/mp4": "mp4",
+    "video/webm": "webm",
+    "audio/ogg": "ogg",
+    "audio/mpeg": "mp3",
+    "audio/webm": "webm",
+    "audio/mp4": "m4a",
+  };
+  return byType[contentType.split(";")[0].trim()] || (bucket === "chat-videos" ? "mp4" : bucket === "chat-voice" ? "ogg" : "bin");
+}
+
+async function rehostStorageUrl(rawUrl: string, userId: string, scope: string, bucket: ChatUploadBucket): Promise<string | null> {
+  const signed = await signChatUrl(rawUrl).catch(() => "");
+  const response = await fetch(signed || rawUrl);
+  if (!response.ok) return null;
+  const blob = await response.blob();
+  if (!blob.size || blob.size > 25 * 1024 * 1024) return null;
+  const ext = extFor(rawUrl, blob.type, bucket);
+  const file = new File([blob], `forward-${Date.now()}.${ext}`, { type: blob.type || undefined });
+  const path = `${userId}/${scope}/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+  return uploadChatMedia(bucket, path, file);
+}
+
+async function rehostOneRef(item: string, userId: string, scope: string): Promise<string> {
+  if (item.startsWith("expired:") || item.startsWith("sticker:")) return item;
+  if (item.startsWith("audio:")) {
+    const parsed = parseAudioBody(item.slice(6));
+    if (!isStorageRef(parsed.url)) return item;
+    const url = await rehostStorageUrl(parsed.url, userId, scope, "chat-voice");
+    return url ? `audio:${buildAudioBody(url, parsed.duration, parsed.peaks)}` : item;
+  }
+  if (item.startsWith("video:")) {
+    const raw = item.slice(6);
+    if (!isStorageRef(raw)) return item;
+    const url = await rehostStorageUrl(raw, userId, scope, "chat-videos");
+    return url ? `video:${url}` : item;
+  }
+  if (item.startsWith("music:")) {
+    const meta = decodeMusic(item);
+    if (!meta || !isStorageRef(meta.url)) return item;
+    const url = await rehostStorageUrl(meta.url, userId, scope, "chat-images");
+    return url ? encodeMusic({ ...meta, url }) : item;
+  }
+  if (item.startsWith("file:")) {
+    const meta = decodeFile(item);
+    if (!meta || !isStorageRef(meta.url)) return item;
+    const url = await rehostStorageUrl(meta.url, userId, scope, "chat-images");
+    return url ? encodeFile({ ...meta, url }) : item;
+  }
+  if (!isStorageRef(item)) return item;
+  const url = await rehostStorageUrl(item, userId, scope, "chat-images");
+  return url || item;
+}
+
+// Forwarded storage media is copied into the target conversation's scope —
+// verbatim refs point at the origin conversation, which recipients usually
+// aren't members of, so their signed URLs 403 forever.
+async function rehostForwardMedia(imageUrl: string | null, userId: string, scope: string): Promise<string | null> {
+  if (!imageUrl) return imageUrl;
+  let items: string[];
+  try {
+    const parsed = JSON.parse(imageUrl);
+    items = Array.isArray(parsed) ? parsed : [imageUrl];
+  } catch {
+    items = [imageUrl];
+  }
+  const out: string[] = [];
+  for (const item of items) {
+    try {
+      out.push(await rehostOneRef(item, userId, scope));
+    } catch {
+      out.push(item);
+    }
+  }
+  return JSON.stringify(out);
 }
 
 export function ForwardMessageDialog({
@@ -87,6 +184,7 @@ export function ForwardMessageDialog({
         .maybeSingle();
       if (raw?.image_url) imageUrl = raw.image_url;
     } catch { void 0; }
+    imageUrl = await rehostForwardMedia(imageUrl, user.id, target.id).catch(() => imageUrl);
     const { error } = await supabase.from("messages").insert({
       id: crypto.randomUUID(),
       sender_id: user.id,

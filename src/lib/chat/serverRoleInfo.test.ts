@@ -28,7 +28,7 @@ describe("buildServerMemberRoleInfo", () => {
         { user_id: "u1", nickname: "Ace", joined_at: "", username: "ace", display_name: "Ace D", avatar_url: null, role_ids: ["everyone", "mod", "vip"] },
       ],
     }));
-    expect(info.u1).toEqual({ color: "#5865f2", roleName: "VIP", nickname: "Ace", isOwner: false });
+    expect(info.u1).toEqual({ color: "#5865f2", roleName: "VIP", nickname: "Ace", isOwner: false, tagServerId: null });
   });
 
   it("marks the owner and leaves colorless members plain", () => {
@@ -39,8 +39,8 @@ describe("buildServerMemberRoleInfo", () => {
         { user_id: "u2", nickname: null, joined_at: "", username: "plain", display_name: null, avatar_url: null },
       ],
     }));
-    expect(info.owner).toEqual({ color: null, roleName: null, nickname: null, isOwner: true });
-    expect(info.u2).toEqual({ color: null, roleName: null, nickname: null, isOwner: false });
+    expect(info.owner).toEqual({ color: null, roleName: null, nickname: null, isOwner: true, tagServerId: null });
+    expect(info.u2).toEqual({ color: null, roleName: null, nickname: null, isOwner: false, tagServerId: null });
   });
 
   it("returns an empty map for missing detail", () => {

@@ -165,6 +165,20 @@ export async function notifyNewMessage(table, row) {
       : await pool.execute('SELECT id AS user_id FROM profiles WHERE id <> ?', [row.sender_id]);
   const ids = [...new Set(recipients.map((r) => r.user_id))];
   if (!ids.length) return;
+  // People who blocked or ignored the sender never get notified about them.
+  try {
+    const [mutedRows] = await pool.execute(
+      'SELECT blocker_id AS user_id FROM blocked_users WHERE blocked_id = ? UNION SELECT ignorer_id AS user_id FROM ignored_users WHERE ignored_id = ?',
+      [row.sender_id, row.sender_id],
+    );
+    if (mutedRows.length) {
+      const muted = new Set(mutedRows.map((r) => r.user_id));
+      const filtered = ids.filter((id) => !muted.has(id));
+      ids.length = 0;
+      ids.push(...filtered);
+      if (!ids.length) return;
+    }
+  } catch { void 0; }
   const placeholders = ids.map(() => '?').join(',');
   const [prefs] = await pool.execute(`SELECT * FROM notification_preferences WHERE user_id IN (${placeholders})`, ids);
   const [profiles] = await pool.execute(`SELECT id, username FROM profiles WHERE id IN (${placeholders})`, ids);
