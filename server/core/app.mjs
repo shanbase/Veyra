@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
 import { queryData } from '../api/data.mjs';
 import { callRpc } from '../api/rpc.mjs';
-import { sendTestNotification, deliverPushNotification } from '../services/notifications.mjs';
+import { sendTestNotification, deliverFcmJob } from '../services/notifications.mjs';
 import { purgeExpiredAttachments, cleanupExpiredAuthArtifacts } from '../maintenance/maintenance.mjs';
 import { authenticateRequest, registerAuthRoutes } from '../api/auth.mjs';
 import { requestSessionToken, hashToken } from '../api/auth/shared.mjs';
@@ -706,9 +706,14 @@ export function createApp() {
   });
   app.post('/api/queues/deliver', async (req, res) => {
     if (!req.queueWorkerAuthorized) return res.status(403).json({ error: 'Queue worker authorization required.' });
-    const { server, topic, title, message } = req.body || {};
+    const { tokens, title, message, data } = req.body || {};
     try {
-      const ok = await deliverPushNotification({ server, topic, title, message });
+      const ok = await deliverFcmJob({
+        tokens: Array.isArray(tokens) ? tokens.filter((t) => typeof t === 'string' && t).slice(0, 20) : [],
+        title: String(title || 'Veyra'),
+        message: String(message || ''),
+        data: data && typeof data === 'object' ? data : {},
+      });
       res.json({ ok });
     } catch (error) {
       res.status(500).json({ ok: false, error: error.message || 'Notification delivery failed.' });

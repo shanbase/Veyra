@@ -15,7 +15,7 @@ Desktop and Android installers are built and released through GitHub Actions. Se
 - **Message content encryption:** sensitive message text (`messages`, `global_messages`, `announcement_messages` content and poll questions) is encrypted with AES-256-GCM on the server before reaching the database. This is encryption at rest, not end-to-end encryption — the API decrypts for authorized reads and moderation. See [docs/message-encryption.md](docs/message-encryption.md).
 - **Optional Altare Queues:** background jobs such as notification delivery can be published to an external queue, fully disabled by default with inline fallback. See [docs/queues.md](docs/queues.md).
 
-For the full inventory of hosted services (Altare databases, Redis, bucket storage, Supabase Realtime, Sequenzy, Google OAuth, ntfy, FCM, hCaptcha, GIPHY), see [docs/services.md](docs/services.md).
+For the full inventory of hosted services (Altare databases, Redis, bucket storage, Supabase Realtime, Sequenzy, Google OAuth, FCM, hCaptcha, GIPHY), see [docs/services.md](docs/services.md).
 
 PostgreSQL, Google OAuth, and Sequenzy credentials stay on the server. The browser uses Supabase for Storage, presence, and receiving scoped change notices.
 
@@ -31,7 +31,7 @@ PostgreSQL, Google OAuth, and Sequenzy credentials stay on the server. The brows
 - QR friend codes: share a scannable code from Settings or redeem one at `/add-friend` — codes can be rotated, revoked, and optionally auto-accept new friends.
 - Presence modes (online / idle / do-not-disturb) that also gate push notifications.
 - Admin tools for member management, analytics, roles, moderation, and logs. Roles (`user`/`admin`/`super_admin`) live in `user_roles` and are enforced server-side; see [docs/admin.md](docs/admin.md) for the permission model and how to grant the first admin.
-- ntfy and Firebase Cloud Messaging push notifications, per-chat muting, and native OS notifications on the Windows desktop app.
+- Firebase Cloud Messaging push notifications, per-chat muting, and native OS notifications on the Windows desktop app.
 
 ## Setup
 
@@ -160,13 +160,12 @@ When retention is enabled, the cleanup marks chat attachments older than the con
 
 ### Push notifications
 
-Three delivery paths share the same per-user preferences (`*_mode` off/immediate/digest):
+Two delivery paths share the same per-user preferences (`*_mode` off/every/mentions/digest):
 
-- **ntfy** — users set a topic in Settings → Notifications; the server publishes to the configured `NTFY_SERVER_URL`.
 - **FCM (Android/iOS)** — the app registers its device token into `native_push_tokens` automatically on native builds. To enable server-side delivery, set `FCM_SERVICE_ACCOUNT_JSON` to the Firebase service-account JSON. For Android builds, store the Firebase `google-services.json` contents in the `GOOGLE_SERVICES_JSON` GitHub secret (CI writes it to `android/app/` and `scripts/configure-android-fcm.mjs` applies the Gradle plugin); locally, drop the file into `android/app/` and run the same script. The `POST_NOTIFICATIONS` permission is injected by `scripts/configure-android-permissions.mjs`. Dead tokens are disabled automatically on `UNREGISTERED` errors.
 - **Desktop** — the Electron shell shows native OS notifications for incoming messages while the window is unfocused or minimized; muted chats are filtered before they reach the OS. No extra app is required.
 
-Users without a `notification_preferences` row get schema defaults: DMs and announcements notify immediately, Global Chat stays off. A direct `@mention` or `@everyone` overrides the channel mode so mentions always push. Per-conversation muting (`conversation_members.muted` for DMs/groups, `profiles.global_muted` for Global Chat) silences all push paths while messages stay visible in-app. Without a cron secret, a signed-in `super_admin` can call the endpoint. ntfy server URL and notification preferences are stored in the database; the server restricts outbound ntfy hosts to the configured supported servers.
+Users without a `notification_preferences` row get schema defaults: DMs and announcements notify immediately, Global Chat stays off. A direct `@mention` or `@everyone` overrides the channel mode so mentions always push. Per-conversation muting (`conversation_members.muted` for DMs/groups, `profiles.global_muted` for Global Chat) silences all push paths while messages stay visible in-app. Without a cron secret, a signed-in `super_admin` can call the endpoint. Notification preferences are stored in the database; the legacy `ntfy_*` columns are dormant.
 
 ## Scripts
 

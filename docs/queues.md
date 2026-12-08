@@ -64,7 +64,7 @@ retried by the queue.
 
 ## Currently queued work
 
-- `notifications.deliver` — push notification delivery `{ server, topic, title, message }` with a unique `veyra-notify-<uuid>` idempotency key. When queues are disabled this falls back to the direct ntfy publish, preserving existing behavior. The worker forwards the payload verbatim to `/api/queues/deliver`.
+- `notifications.deliver` — push notification delivery `{ tokens, title, message, data }` with a unique `veyra-notify-<uuid>` idempotency key. When queues are disabled this falls back to sending directly via FCM, preserving existing behavior. The worker forwards the payload verbatim to `/api/queues/deliver`.
 
 ## Worker contract
 

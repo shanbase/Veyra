@@ -20,8 +20,6 @@ interface NotifPrefsState {
   global_mode: NotifMode;
   announcement_mode: NotifMode;
   digest_cooldown_minutes: number;
-  ntfy_server: string;
-  ntfy_topic: string;
 }
 
 const DEFAULTS: NotifPrefsState = {
@@ -29,8 +27,6 @@ const DEFAULTS: NotifPrefsState = {
   global_mode: "off",
   announcement_mode: "every",
   digest_cooldown_minutes: 15,
-  ntfy_server: "https://ntfy.sh",
-  ntfy_topic: "",
 };
 
 const MODE_OPTIONS: Array<{ value: NotifMode; label: string }> = [
@@ -70,8 +66,6 @@ export function NotificationsSettings() {
           global_mode: normalizeMode((data as any).global_mode),
           announcement_mode: normalizeMode((data as any).announcement_mode),
           digest_cooldown_minutes: Number((data as any).digest_cooldown_minutes || 15),
-          ntfy_server: (data as any).ntfy_server || DEFAULTS.ntfy_server,
-          ntfy_topic: (data as any).ntfy_topic || "",
         };
         setPrefs(loaded);
         setSaved(loaded);
@@ -101,8 +95,6 @@ export function NotificationsSettings() {
       global_mode: prefs.global_mode,
       announcement_mode: prefs.announcement_mode,
       digest_cooldown_minutes: Math.max(1, Math.min(1440, Math.round(prefs.digest_cooldown_minutes) || 15)),
-      ntfy_server: prefs.ntfy_server.trim() || DEFAULTS.ntfy_server,
-      ntfy_topic: prefs.ntfy_topic.trim() || null,
     };
     const { error } = await supabase
       .from("notification_preferences")
@@ -213,42 +205,18 @@ export function NotificationsSettings() {
 
           <div className="space-y-3 rounded-lg border border-border p-4">
             <div>
-              <p className="text-sm font-medium">Phone push (ntfy)</p>
+              <p className="text-sm font-medium">Phone push (Firebase)</p>
               <p className="mt-0.5 text-xs text-muted-foreground">
-                Subscribe to your topic in the ntfy app (or any ntfy client) to get push
-                notifications on your phone. Leave the topic empty to disable phone push.
+                Push goes to every device where you&apos;re signed in — the Android app receives
+                Firebase notifications; the desktop app shows system notifications while unfocused.
+                Open the Android app once and allow notifications to register the device.
               </p>
-            </div>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <Label htmlFor="ntfy-server">ntfy server</Label>
-                <Input
-                  id="ntfy-server"
-                  value={prefs.ntfy_server}
-                  onChange={(e) => setPrefs((prev) => ({ ...prev, ntfy_server: e.target.value }))}
-                  placeholder="https://ntfy.sh"
-                  className="font-mono text-sm"
-                />
-              </div>
-              <div className="space-y-1.5">
-                <Label htmlFor="ntfy-topic">Topic</Label>
-                <Input
-                  id="ntfy-topic"
-                  value={prefs.ntfy_topic}
-                  onChange={(e) => setPrefs((prev) => ({ ...prev, ntfy_topic: e.target.value }))}
-                  placeholder="veyra-yourname-xxxx"
-                  className="font-mono text-sm"
-                />
-              </div>
             </div>
             <div className="flex items-center gap-2">
               <Button type="button" variant="secondary" size="sm" onClick={() => void handleTest()} disabled={testing}>
                 {testing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-                Send test notification
+                Send test to my devices
               </Button>
-              <span className="text-xs text-muted-foreground">
-                Save first, then send yourself a test.
-              </span>
             </div>
           </div>
 

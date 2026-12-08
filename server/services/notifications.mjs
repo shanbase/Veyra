@@ -1,40 +1,26 @@
 import { randomUUID, createSign } from 'node:crypto';
 import { pool } from '../core/db.mjs';
 import { enqueueJob } from './queues.mjs';
-import { decryptField } from './encryption.mjs';
 
-const DEFAULT_SERVER = process.env.NTFY_SERVER_URL || 'https://ntfy.chat-amani.xyz';
-const ALLOWED_HOSTS = ['ntfy.sh', 'ntfy.chat-amani.xyz'];
 const templates = {
   dm: { title: 'New message from {user}', body: '{message}' },
   global: { title: '{user} in Global Chat', body: '{message}' },
   announcement: { title: 'Announcement from {user}', body: '{message}' },
 };
 
-function safeServer(value) {
-  try {
-    const url = new URL((value || DEFAULT_SERVER).replace(/\/+$/, ''));
-    return ['https:', 'http:'].includes(url.protocol) && ALLOWED_HOSTS.some((host) => url.hostname === host || url.hostname.endsWith(`.${host}`));
-  } catch { return false; }
-}
-
 function render(template, vars) {
   return String(template || '').replace(/\{(\w+)\}/g, (_match, key) => vars[key] ?? '');
 }
 
-async function publish(server, topic, title, message) {
-  if (!safeServer(server) || !topic?.trim()) return false;
-  try {
-    const response = await fetch(server.replace(/\/+$/, ''), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ topic: topic.trim(), title, message }),
-    });
-    return response.ok;
-  } catch { return false; }
-}
-
-export async function deliverPushNotification({ server, topic, title, message }) {
-  return publish(server, topic, title, message);
+// Queue-worker entry point (POST /api/queues/deliver): fan a stored job out
+// to FCM for every device token in the payload.
+export async function deliverFcmJob({ tokens, title, message, data }) {
+  if (!Array.isArray(tokens) || !tokens.length) return false;
+  let sent = false;
+  for (const token of tokens) {
+    if (await sendFcmNotification(token, title, message, data || {})) sent = true;
+  }
+  return sent;
 }
 
 const b64url = (value) => Buffer.from(value).toString('base64url');
@@ -117,16 +103,20 @@ async function sendFcmNotification(token, title, body, data = {}, android = {}) 
 }
 
 export async function sendTestNotification(userId) {
-  const [rows] = await pool.execute('SELECT ntfy_server, ntfy_topic FROM notification_preferences WHERE user_id = ? LIMIT 1', [userId]);
-  const topic = decryptField(String(rows[0]?.ntfy_topic || '')).trim();
-  if (!topic) return { ok: false, error: 'Set a topic first' };
-  const ok = await publish(rows[0].ntfy_server, topic, 'Test notification', 'If you can see this, ntfy is set up correctly!');
-  return { ok, error: ok ? null : 'The ntfy server is currently unavailable.' };
+  const [rows] = await pool.execute('SELECT token FROM native_push_tokens WHERE user_id = ? AND enabled = TRUE', [userId]);
+  if (!rows.length) {
+    return { ok: false, error: 'No registered devices yet — open the Android app and allow notifications first.' };
+  }
+  let sent = false;
+  for (const row of rows) {
+    if (await sendFcmNotification(row.token, 'Test notification', 'If you can see this, push notifications are set up correctly!', { channel: 'test' })) {
+      sent = true;
+    }
+  }
+  return { ok: sent, error: sent ? null : 'Push delivery failed — check your device connection and try again.' };
 }
 
 const DEFAULT_PREF = {
-  ntfy_server: DEFAULT_SERVER,
-  ntfy_topic: null,
   dm_mode: 'every',
   dm_custom_enabled: false,
   dm_title_template: templates.dm.title,
@@ -201,7 +191,6 @@ export async function notifyNewMessage(table, row) {
     conversation_id: row.conversation_id || '',
     sender_id: row.sender_id,
   };
-  const sent = new Set();
   const channelKey = channel === 'dm' ? `dm:${row.conversation_id}` : channel;
   const mentionAllText = channel !== 'dm' && /(^|\s)@everyone(?=$|[^A-Za-z0-9_])/i.test(content);
   let mentionAll = false;
@@ -248,20 +237,12 @@ export async function notifyNewMessage(table, row) {
       title = render(titleTemplate, { user: sender, message: content || '(no text)' });
       message = render(bodyTemplate, { user: sender, message: content || '(no text)' });
     }
-    for (const token of tokensByUser.get(userId) || []) {
-      void sendFcmNotification(token, title, message, fcmData);
-    }
-    const topic = decryptField(String(pref.ntfy_topic || '')).trim();
-    if (!topic) continue;
-    const server = pref.ntfy_server || DEFAULT_SERVER;
-    const dedupeKey = `${server.replace(/\/+$/, '')}|${topic}`;
-    if (sent.has(dedupeKey)) continue;
-    const job = { server, topic, title, message };
-    const { delivered, result } = await enqueueJob('notifications.deliver', job, {
+    const tokens = tokensByUser.get(userId) || [];
+    if (!tokens.length) continue;
+    const job = { tokens, title, message, data: fcmData };
+    await enqueueJob('notifications.deliver', job, {
       idempotencyKey: `veyra-notify-${randomUUID()}`,
-      fallback: () => deliverPushNotification(job),
+      fallback: () => deliverFcmJob(job),
     });
-    const accepted = delivered === 'queued' || (delivered !== 'unavailable' && Boolean(result));
-    if (accepted) sent.add(dedupeKey);
   }
 }

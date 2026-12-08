@@ -583,7 +583,7 @@ export default function Settings() {
     { section: "username", anchor: "settings-username", label: "Username", keywords: "username name change handle" },
     { section: "about", anchor: "settings-about", label: "Bio & pronouns", keywords: "bio about pronouns about me description" },
     { section: "appearance", anchor: "settings-appearance", label: "Appearance", keywords: "theme appearance dark light color font mode" },
-    { section: "notifications", anchor: "settings-notifications", label: "Notifications", keywords: "notifications ntfy push alerts digest mentions desktop mobile ping" },
+    { section: "notifications", anchor: "settings-notifications", label: "Notifications", keywords: "notifications push alerts digest mentions desktop mobile ping firebase" },
     { section: "privacy", anchor: "settings-password", label: "Password", keywords: "password change security login credential" },
     { section: "privacy", anchor: "settings-requests", label: "Friend & message requests", keywords: "friend requests message requests privacy allow who can contact" },
     { section: "privacy", anchor: "settings-blocked", label: "Blocked & ignored users", keywords: "block ignored unblock unignore banned mute people" },

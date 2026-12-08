@@ -13,7 +13,7 @@ Everything Veyra depends on, what each service is used for, and where it runs.
 | **Redis / Valkey** | Read cache, request coalescing, shared rate limits, EZMSG write-behind queue (`REDIS_EZMSG=true`), realtime outbox, maintenance flag. | Optional/best-effort — the database stays authoritative; `docs/redis.md`. |
 | **Bucket API** (`shanbase/postgresql` — embedded Postgres + object API) | Avatars, banners, chat images/videos/voice/files when `BUCKET_API_URL`+`BUCKET_TOKEN` are set. Object bytes on disk, Postgres index. | Buckets: `avatars`, `banners`, `chat-images`, `chat-videos`, `chat-voice`. See [storage.md](storage.md). |
 | **Altare Queues** | Optional background jobs (notification delivery) via `ALTARE_QUEUE_URL`/`ALTARE_QUEUE_TOKEN`. | Disabled-by-default fallback runs inline; `docs/queues.md`. |
-| **ntfy** | Self-hosted push notifications for web/desktop users (`NTFY_SERVER_URL`). | Per-user topics, per-chat muting respected. |
+| **Firebase (FCM)** | Native Android push notifications (`FCM_SERVICE_ACCOUNT_JSON`). | Device tokens in `native_push_tokens`; per-user modes and digest respected. |
 
 ## External services
 
@@ -36,7 +36,7 @@ Everything Veyra depends on, what each service is used for, and where it runs.
 
 - **Message send:** client → `/api/data` insert → database write (+ EZMSG queue when enabled) → scoped Supabase Realtime broadcast → recipients. Media bytes go browser → object storage (bucket API or Supabase presigned PUT) in parallel.
 - **Media read:** stored canonical URL → `/api/storage/chat-read` verifies conversation membership → presigned GET (bucket API HMAC URL or Supabase signed URL). Avatars/banners are public URLs on both providers.
-- **Push:** message insert → notification fan-out → ntfy topic / FCM token / desktop OS notification, filtered by per-user `*_mode` preferences and per-chat muting.
+- **Push:** message insert → notification fan-out → FCM token / desktop OS notification, filtered by per-user `*_mode` preferences and per-chat muting.
 
 ## Secrets rule
 
