@@ -1,10 +1,11 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
 } from "@/components/ui/dialog";
 import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { signChatUrl } from "@/lib/media/mediaUrl";
 
 interface MediaLightboxesProps {
   lightboxImages: string[];
@@ -13,6 +14,73 @@ interface MediaLightboxesProps {
   onCloseImages: () => void;
   videoLightboxUrl: string | null;
   onCloseVideo: () => void;
+}
+
+// Sizes the video element from its real dimensions once metadata arrives.
+// Relying on intrinsic sizing alone leaves a small/black default box in
+// some browsers until (or unless) the metadata resize paints.
+function VideoLightboxPlayer({ url }: { url: string }) {
+  const [src, setSrc] = useState<string | null>(null);
+  const [box, setBox] = useState<{ width: number; height: number } | null>(null);
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSrc(null);
+    setBox(null);
+    setFailed(false);
+    signChatUrl(url)
+      .then((signed) => {
+        if (!cancelled) setSrc(signed || url);
+      })
+      .catch(() => {
+        if (!cancelled) setSrc(url);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [url]);
+
+  const handleMetadata = (event: React.SyntheticEvent<HTMLVideoElement>) => {
+    const video = event.currentTarget;
+    if (!video.videoWidth || !video.videoHeight) return;
+    const maxW = window.innerWidth * 0.95;
+    const maxH = window.innerHeight * 0.85;
+    const scale = Math.min(maxW / video.videoWidth, maxH / video.videoHeight);
+    setBox({
+      width: Math.round(video.videoWidth * scale),
+      height: Math.round(video.videoHeight * scale),
+    });
+  };
+
+  if (failed) {
+    return (
+      <div className="flex h-[50vh] w-full items-center justify-center text-sm text-white/70">
+        Video unavailable
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex h-[85vh] w-full items-center justify-center">
+      {src && (
+        <video
+          key={src}
+          src={src}
+          controls
+          autoPlay
+          playsInline
+          preload="auto"
+          onLoadedMetadata={handleMetadata}
+          onError={() => setFailed(true)}
+          style={box ?? undefined}
+          className={`max-h-full max-w-full rounded-lg bg-black object-contain transition-opacity duration-200 ${
+            box ? "opacity-100" : "opacity-0"
+          }`}
+        />
+      )}
+    </div>
+  );
 }
 
 export function MediaLightboxes({
@@ -28,7 +96,7 @@ export function MediaLightboxes({
   return (
     <>
       <Dialog open={lightboxImages.length > 0} onOpenChange={onCloseImages}>
-        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none">
+        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none [&>button.absolute]:hidden">
           <div className="relative flex items-center justify-center min-h-[50vh]">
             <Button
               size="icon"
@@ -97,8 +165,8 @@ export function MediaLightboxes({
       </Dialog>
 
       <Dialog open={!!videoLightboxUrl} onOpenChange={onCloseVideo}>
-        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none">
-          <div className="relative flex items-center justify-center min-h-[50vh]">
+        <DialogContent className="max-w-[95vw] max-h-[95vh] p-0 bg-black/95 border-none [&>button.absolute]:hidden">
+          <div className="relative">
             <Button
               size="icon"
               variant="ghost"
@@ -107,14 +175,7 @@ export function MediaLightboxes({
             >
               <X className="h-6 w-6" />
             </Button>
-            {videoLightboxUrl && (
-              <video
-                src={videoLightboxUrl}
-                controls
-                autoPlay
-                className="max-w-full max-h-[85vh] rounded-lg"
-              />
-            )}
+            {videoLightboxUrl && <VideoLightboxPlayer url={videoLightboxUrl} />}
           </div>
         </DialogContent>
       </Dialog>

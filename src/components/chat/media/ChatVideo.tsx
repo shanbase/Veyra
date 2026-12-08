@@ -13,10 +13,19 @@ const MAX_RETRIES = 6;
 const RETRY_BASE_MS = 500;
 const RETRY_MAX_MS = 10_000;
 
+function formatDuration(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = Math.floor(totalSeconds % 60);
+  return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+}
+
 export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [ratio, setRatio] = useState<number | null>(null);
+  const [duration, setDuration] = useState<number | null>(null);
+  const nudgedRef = useRef(false);
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -24,6 +33,9 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
     setCurrentSrc(src);
     setLoaded(false);
     setFailed(false);
+    setRatio(null);
+    setDuration(null);
+    nudgedRef.current = false;
     retriesRef.current = 0;
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -60,7 +72,16 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
     <div
       data-save-media="video"
       data-media-url={currentSrc}
-      className="relative h-40 w-full max-w-md cursor-pointer overflow-hidden rounded-lg bg-muted/40"
+      className={cn(
+        "relative w-full max-w-md cursor-pointer overflow-hidden rounded-lg bg-muted/40",
+        !ratio && "h-40",
+        className,
+      )}
+      style={
+        ratio
+          ? { aspectRatio: `${ratio}`, maxWidth: `min(100%, ${Math.round(320 * ratio)}px)` }
+          : undefined
+      }
       onClick={onClick}
     >
       {!loaded && (
@@ -75,15 +96,41 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
         muted
         playsInline
         preload="metadata"
-        onLoadedData={() => setLoaded(true)}
+        onLoadedMetadata={(event) => {
+          const video = event.currentTarget;
+          if (video.videoWidth && video.videoHeight) {
+            setRatio(video.videoWidth / video.videoHeight);
+          }
+          if (Number.isFinite(video.duration)) {
+            setDuration(video.duration);
+          }
+        }}
+        onLoadedData={(event) => {
+          setLoaded(true);
+          // Nudge past the first frame so browsers that don't paint a poster
+          // frame for metadata-preloaded videos show the opening image.
+          if (!nudgedRef.current) {
+            nudgedRef.current = true;
+            try {
+              event.currentTarget.currentTime = 0.1;
+            } catch { void 0; }
+          }
+        }}
         onError={handleError}
       />
       {loaded && (
-        <div className="absolute inset-0 flex items-center justify-center bg-black/30 transition-colors hover:bg-black/20">
-          <div className="rounded-full bg-white/90 p-3">
-            <Play className="h-6 w-6 fill-black text-black" />
+        <>
+          <div className="absolute inset-0 flex items-center justify-center bg-black/25 transition-colors hover:bg-black/15">
+            <div className="rounded-full bg-white/90 p-3">
+              <Play className="h-6 w-6 fill-black text-black" />
+            </div>
           </div>
-        </div>
+          {duration !== null && (
+            <span className="absolute bottom-2 right-2 rounded bg-black/60 px-1.5 py-0.5 text-xs tabular-nums text-white">
+              {formatDuration(duration)}
+            </span>
+          )}
+        </>
       )}
     </div>
   );

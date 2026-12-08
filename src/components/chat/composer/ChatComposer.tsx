@@ -232,7 +232,7 @@ export function ChatComposer({
                 <div key={index} className="relative flex-shrink-0">
                   {preview.type === "video" ? (
                     <div className="relative w-20 h-20 bg-muted rounded-lg overflow-hidden">
-                      <video src={preview.url} className="w-full h-full object-cover" muted />
+                      <video src={preview.url} className="w-full h-full object-cover" muted playsInline preload="metadata" />
                       <div className="absolute inset-0 flex items-center justify-center bg-black/30">
                         <Play className="h-5 w-5 text-white" />
                       </div>

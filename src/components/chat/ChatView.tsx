@@ -2416,22 +2416,13 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                               !url.startsWith('expired:')
                             );
 
-                            const getImageGridClass = (count: number) => {
-                              if (count === 1) return '';
-                              if (count === 2) return 'grid grid-cols-2 gap-1';
-                              if (count === 3) return 'grid grid-cols-2 gap-1';
-                              return 'grid grid-cols-2 gap-1';
-                            };
-
-                            const getImageSizeClass = (count: number, idx: number, isMobileView: boolean) => {
-                              if (count === 1) return 'max-w-full max-h-64 rounded-lg';
-                              if (count === 2) return `w-full ${isMobileView ? 'h-28' : 'h-32'} object-cover rounded-lg`;
-                              if (count === 3 && idx === 0) return `w-full ${isMobileView ? 'h-36' : 'h-40'} object-cover rounded-lg col-span-2`;
-                              if (count === 3) return `w-full ${isMobileView ? 'h-24' : 'h-28'} object-cover rounded-lg`;
-                              if (count === 4) return `w-full ${isMobileView ? 'h-24' : 'h-28'} object-cover rounded-lg`;
-                              if (count > 4 && idx < 3) return `w-full ${isMobileView ? 'h-24' : 'h-28'} object-cover rounded-lg`;
-                              if (count > 4 && idx === 3) return `w-full ${isMobileView ? 'h-24' : 'h-28'} object-cover rounded-lg`;
-                              return `w-full ${isMobileView ? 'h-24' : 'h-28'} object-cover rounded-lg`;
+                            // Fixed-height grid cells; the image fills its cell
+                            // (see the tile render below). Sizing images
+                            // directly left shrink-wrapped gaps between tiles.
+                            const getTileHeightClass = (count: number, idx: number) => {
+                              if (count === 3 && idx === 0) return 'h-36 sm:h-44';
+                              if (count === 2) return 'h-28 sm:h-36';
+                              return 'h-24 sm:h-28';
                             };
 
                             const displayImages = images.length > 4 ? images.slice(0, 4) : images;
@@ -2463,20 +2454,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   );
                                 })}
 
-                                {images.length > 0 && (
-                                  <div className={`${getImageGridClass(images.length)} max-w-full overflow-hidden`}>
+                                {images.length === 1 ? (
+                                  <ChatImage
+                                    src={images[0]}
+                                    alt="Shared image 1"
+                                    placeholderClassName="h-48 w-full max-w-md"
+                                    className="max-w-full max-h-64 rounded-lg cursor-pointer hover:opacity-90 transition-opacity"
+                                    onClick={() => {
+                                      setLightboxImages(images);
+                                      setLightboxIndex(0);
+                                    }}
+                                  />
+                                ) : images.length > 1 ? (
+                                  <div className="grid grid-cols-2 gap-1 w-full">
                                     {displayImages.map((url, idx) => (
                                       <div
                                         key={idx}
-                                        className={`relative ${images.length === 3 && idx === 0 ? 'col-span-2' : ''}`}
+                                        className={`relative overflow-hidden rounded-lg [&>span]:block [&>span]:h-full ${images.length === 3 && idx === 0 ? 'col-span-2' : ''} ${getTileHeightClass(images.length, idx)}`}
                                       >
                                         <ChatImage
                                           src={url}
                                           alt={`Shared image ${idx + 1}`}
-                                          placeholderClassName={images.length === 1
-                                            ? "h-48 w-full max-w-md"
-                                            : getImageSizeClass(images.length, idx, isMobile)}
-                                          className={`cursor-pointer hover:opacity-90 transition-opacity ${getImageSizeClass(images.length, idx, isMobile)}`}
+                                          placeholderClassName="h-full w-full"
+                                          className="h-full w-full object-cover cursor-pointer hover:opacity-90 transition-opacity"
                                           onClick={() => {
                                             setLightboxImages(images);
                                             setLightboxIndex(idx);
@@ -2484,7 +2484,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                         />
                                         {images.length > 4 && idx === 3 && remainingCount > 0 && (
                                           <div
-                                            className="absolute inset-0 bg-black/60 rounded-lg flex items-center justify-center cursor-pointer"
+                                            className="absolute inset-0 bg-black/60 flex items-center justify-center cursor-pointer"
                                             onClick={() => {
                                               setLightboxImages(images);
                                               setLightboxIndex(3);
@@ -2496,7 +2496,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                       </div>
                                     ))}
                                   </div>
-                                )}
+                                ) : null}
 
                                 {musicItems.map((item, idx) => {
                                   const meta = decodeMusic(item);
