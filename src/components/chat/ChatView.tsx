@@ -63,7 +63,7 @@ import { SmilePlus } from "lucide-react";
 import { messageMentionsMe } from "@/lib/chat/mentions";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import type { MentionCandidate } from "@/components/chat/composer/MentionAutocomplete";
-import { downloadGif, type GifItem } from "@/lib/media/giphy";
+import type { GifItem } from "@/lib/media/giphy";
 import { PollCard, PollResultCard } from "@/components/chat/PollCard";
 import { GroupSettingsDialog } from "@/components/chat/dialogs/GroupSettingsDialog";
 import { handleMessageRealtimePayload, handleReactionRealtimePayload } from "./messages/messageRealtime";
@@ -1329,6 +1329,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       try {
         const folder = isDM ? conversationIdProp : channel;
         const urls: string[] = await Promise.all(previewsToSend.map(async (preview) => {
+          // Remote GIFs are stored by URL — no download/upload round trip.
+          if (preview.type === "image" && preview.remoteUrl) return preview.remoteUrl;
           const sourceFile = preview.pendingFile ? await preview.pendingFile : preview.file;
           if (!sourceFile) throw new Error("Attachment failed to load.");
           const fileToUpload =
@@ -1446,11 +1448,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const handleGifSelect = (gif: GifItem) => {
     setGifPickerOpen(false);
     if (!conversationId || !user || !canPost) return;
-    const pendingFile = downloadGif(gif);
-    void pendingFile.catch(() => {});
+    // Send the Giphy URL itself as the message media. Viewers' browsers load
+    // it straight from Giphy's CDN — no download-to-device or re-upload to
+    // our storage, so GIFs send (and appear for everyone) near-instantly.
     const gifPreview: MediaPreview = {
-      pendingFile,
       url: gif.sendUrl,
+      remoteUrl: gif.sendUrl,
       type: "image",
     };
     void dispatchMessage(
@@ -1621,19 +1624,76 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     cancelEditing();
   };
 
-  const deleteMessage = async () => {
-    if (!deleteMessageId) return;
+  const hoveredMessageIdRef = useRef<string | null>(null);
 
-    const { error } = await (supabase as any).from(messagesTable).delete().eq("id", deleteMessageId);
+  const deleteMessageById = async (messageId: string) => {
+    const removedIndex = messages.findIndex((m) => m.id === messageId);
+    if (removedIndex === -1) return;
+    const removed = messages[removedIndex];
+    // Optimistic removal; reinserted at its original spot if the server rejects.
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+    if (editingMessageId === messageId) cancelEditing();
+    if (replyingTo?.id === messageId) setReplyingTo(null);
+    if (hoveredMessageIdRef.current === messageId) hoveredMessageIdRef.current = null;
 
+    const { error } = await (supabase as any).from(messagesTable).delete().eq("id", messageId);
     if (error) {
       console.error("Error deleting message:", error);
+      setMessages((prev) =>
+        prev.some((m) => m.id === messageId)
+          ? prev
+          : [...prev.slice(0, removedIndex), removed, ...prev.slice(removedIndex)],
+      );
       toast({ title: "Error deleting message", variant: "destructive" });
-    } else {
-      setMessages((prev) => prev.filter((m) => m.id !== deleteMessageId));
     }
-    setDeleteMessageId(null);
   };
+
+  const deleteMessage = async () => {
+    if (!deleteMessageId) return;
+    const messageId = deleteMessageId;
+    setDeleteMessageId(null);
+    await deleteMessageById(messageId);
+  };
+
+  // Shift+Backspace while hovering your own message deletes it instantly,
+  // no confirmation. Refs (not state) so hovering never re-renders the list;
+  // the listener is registered once and reads the latest values via liveRef.
+  const liveRef = useRef({ messages, user, editingMessageId });
+  useEffect(() => {
+    liveRef.current = { messages, user, editingMessageId };
+  });
+  const deleteByIdRef = useRef(deleteMessageById);
+  useEffect(() => {
+    deleteByIdRef.current = deleteMessageById;
+  });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (
+        event.key !== "Backspace" ||
+        !event.shiftKey ||
+        event.altKey ||
+        event.ctrlKey ||
+        event.metaKey ||
+        event.repeat
+      ) {
+        return;
+      }
+      const hoveredId = hoveredMessageIdRef.current;
+      if (!hoveredId) return;
+      const {
+        messages: currentMessages,
+        user: currentUser,
+        editingMessageId: currentEditingId,
+      } = liveRef.current;
+      if (!currentUser || currentEditingId) return;
+      const target = currentMessages.find((m) => m.id === hoveredId);
+      if (!target || target.sender_id !== currentUser.id || target._status === "sending") return;
+      event.preventDefault();
+      void deleteByIdRef.current(target.id);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
 
   const toggleReaction = async (messageId: string, emoji: string) => {
     if (!user) return;
@@ -2110,6 +2170,18 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                   ref={(el) => {
                     if (el) messageRefs.current.set(message.id, el);
                   }}
+                  onMouseEnter={
+                    isOwn ? () => { hoveredMessageIdRef.current = message.id; } : undefined
+                  }
+                  onMouseLeave={
+                    isOwn
+                      ? () => {
+                          if (hoveredMessageIdRef.current === message.id) {
+                            hoveredMessageIdRef.current = null;
+                          }
+                        }
+                      : undefined
+                  }
                   className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-500 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start min-w-0 ${
                     messageMentionsMe(message.content, myUsername) && message.sender_id !== user?.id
                       ? "ring-1 ring-destructive/40 bg-destructive/[0.04]"
