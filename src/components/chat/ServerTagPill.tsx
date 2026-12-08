@@ -1,3 +1,5 @@
+import { ServerTagIcon, isKnownTagIcon } from "@/components/chat/ServerTagIcon";
+
 interface ServerTagPillProps {
   badge?: string | null;
   name?: string | null;
@@ -23,7 +25,12 @@ export function ServerTagPill({ badge, name, color, className }: ServerTagPillPr
           : undefined
       }
     >
-      {badge && <span className="flex-shrink-0 leading-none">{badge}</span>}
+      {badge &&
+        (isKnownTagIcon(badge) ? (
+          <ServerTagIcon icon={badge} className="h-3.5 w-3.5 flex-shrink-0" />
+        ) : (
+          <span className="flex-shrink-0 leading-none">{badge}</span>
+        ))}
       <span className="truncate tracking-wide">{name}</span>
     </span>
   );

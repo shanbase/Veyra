@@ -15,6 +15,7 @@ import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { signChatUrl } from "@/lib/media/mediaUrl";
 import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
+import { ServerTagIcon, SERVER_TAG_ICON_KEYS, isKnownTagIcon } from "@/components/chat/ServerTagIcon";
 import { cn } from "@/lib/utils";
 
 const BANNER_COLORS = [
@@ -29,8 +30,6 @@ const BANNER_COLORS = [
   "#7AC70C",
   "#3A3A3A",
 ];
-
-const TAG_BADGES = ["🍂", "⚔️", "💗", "🔥", "💧", "💀", "🌙", "⚡", "🍄", "⭐", "💎", "🎀"];
 
 const TAG_COLORS = [
   "#FF5C8A",
@@ -397,19 +396,20 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
             <div className="space-y-1.5">
               <Label>Badge</Label>
               <div className="flex flex-wrap gap-1.5">
-                {TAG_BADGES.map((badge) => (
+                {SERVER_TAG_ICON_KEYS.map((iconKey) => (
                   <button
-                    key={badge}
+                    key={iconKey}
                     type="button"
                     disabled={!canEdit}
-                    onClick={() => setTagBadge((prev) => (prev === badge ? null : badge))}
+                    onClick={() => setTagBadge((prev) => (prev === iconKey ? null : iconKey))}
                     className={cn(
-                      "flex h-10 w-10 items-center justify-center rounded-lg bg-muted/50 text-xl transition-all hover:bg-muted",
-                      tagBadge === badge && "ring-2 ring-primary ring-offset-2 ring-offset-background",
+                      "flex h-10 w-10 items-center justify-center rounded-lg bg-muted/50 transition-all hover:bg-muted",
+                      tagBadge === iconKey && "ring-2 ring-primary ring-offset-2 ring-offset-background",
                     )}
-                    aria-label={`Badge ${badge}`}
+                    aria-label={`Badge ${iconKey}`}
+                    title={iconKey}
                   >
-                    {badge}
+                    <ServerTagIcon icon={iconKey} className="h-5 w-5" />
                   </button>
                 ))}
               </div>
@@ -441,7 +441,11 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
                     )}
                     style={{ color: hex, backgroundColor: `color-mix(in srgb, ${hex} 18%, transparent)` }}
                   >
-                    {tagBadge || "⚔️"}
+                    {tagBadge && isKnownTagIcon(tagBadge) ? (
+                      <ServerTagIcon icon={tagBadge} className="h-4 w-4" />
+                    ) : (
+                      <ServerTagIcon icon="sparkle" className="h-4 w-4" />
+                    )}
                   </button>
                 ))}
               </div>
