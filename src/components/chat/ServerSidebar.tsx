@@ -23,7 +23,7 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent,
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { Loader2, MoreHorizontal } from "lucide-react";
+import { Loader2, MoreHorizontal, GripVertical } from "lucide-react";
 import { ServerVerifiedBadge } from "@/components/chat/ServerVerifiedBadge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -99,6 +99,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const channels = useMemo(() => bundle?.channels ?? [], [bundle]);
   const threads = useMemo(() => bundle?.threads ?? [], [bundle]);
   const [draggedChannelId, setDraggedChannelId] = useState<string | null>(null);
+  const [draggedCategoryId, setDraggedCategoryId] = useState<string | null>(null);
   const [dragLayout, setDragLayout] = useState<LayoutGroup[] | null>(null);
   const dragLayoutRef = useRef<LayoutGroup[] | null>(null);
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>(() => {
@@ -205,6 +206,16 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
       return o ? { ...c, category_id: o.category_id, position: o.position } : c;
     });
   }, [channels, dragLayout]);
+
+  const displayCategories = useMemo(() => {
+    const sorted = [...categories].sort((a, b) => a.position - b.position);
+    if (!dragLayout) return sorted;
+    const order = new Map<string, number>();
+    dragLayout.forEach((g, i) => {
+      if (g.categoryId) order.set(g.categoryId, i);
+    });
+    return sorted.sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999));
+  }, [categories, dragLayout]);
 
   const setLayoutBoth = (groups: LayoutGroup[] | null) => {
     dragLayoutRef.current = groups;
@@ -343,6 +354,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     if (!groups) return;
     setLayoutBoth(null);
     setDraggedChannelId(null);
+    setDraggedCategoryId(null);
     try {
       await reorderServerLayout(serverId, {
         categories: groups
@@ -352,10 +364,11 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
       });
       await refresh();
     } catch (error: any) {
-      toast({ title: "Couldn't save channel order", description: error.message, variant: "destructive" });
+      toast({ title: "Couldn't save layout order", description: error.message, variant: "destructive" });
     } finally {
       setLayoutBoth(null);
       setDraggedChannelId(null);
+      setDraggedCategoryId(null);
     }
   };
 
@@ -377,6 +390,33 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     const target = groups.find((g) => g.categoryId === categoryId);
     const targetIndex = target ? target.channelIds.length : 0;
     const next = moveChannelInGroups(groups, draggedChannelId, categoryId, targetIndex);
+    setLayoutBoth(next);
+  };
+
+  const moveCategoryInGroups = (groups: LayoutGroup[], categoryId: string, targetIndex: number): LayoutGroup[] => {
+    const catGroups = groups
+      .filter((g) => g.categoryId !== null)
+      .map((g) => ({ ...g, channelIds: [...g.channelIds] }));
+    const nullGroup = groups.find((g) => g.categoryId === null) || null;
+    const fromIndex = catGroups.findIndex((g) => g.categoryId === categoryId);
+    if (fromIndex < 0) return groups;
+    const [moved] = catGroups.splice(fromIndex, 1);
+    let insertAt = targetIndex;
+    if (fromIndex < insertAt) insertAt -= 1;
+    insertAt = Math.max(0, Math.min(insertAt, catGroups.length));
+    catGroups.splice(insertAt, 0, moved);
+    return nullGroup ? [...catGroups, nullGroup] : catGroups;
+  };
+
+  const handleCategoryHeaderDragOver = (e: React.DragEvent, categoryId: string) => {
+    if (!draggedCategoryId || draggedCategoryId === categoryId) return;
+    e.preventDefault();
+    const rect = e.currentTarget.getBoundingClientRect();
+    const after = e.clientY > rect.top + rect.height / 2;
+    const groups = dragLayoutRef.current || buildGroups(displayChannels);
+    const catIds = groups.filter((g) => g.categoryId).map((g) => g.categoryId as string);
+    const targetIndex = catIds.indexOf(categoryId) + (after ? 1 : 0);
+    const next = moveCategoryInGroups(groups, draggedCategoryId, targetIndex);
     setLayoutBoth(next);
   };
 
@@ -689,7 +729,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
             </div>
           )}
 
-          {categories.map((cat) => {
+          {displayCategories.map((cat) => {
             const isCollapsed = !!collapsed[cat.id];
             const catChannels = byCategory.get(cat.id) || [];
             return (
@@ -701,7 +741,35 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
               >
                 <ContextMenu>
                   <ContextMenuTrigger asChild>
-                <div className="group flex items-center px-2 py-1">
+                <div
+                  draggable={canManageChannels}
+                  onDragStart={(e) => {
+                    setDraggedCategoryId(cat.id);
+                    dragLayoutRef.current = buildGroups(displayChannels);
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData("text/plain", cat.id);
+                  }}
+                  onDragOver={(e) => handleCategoryHeaderDragOver(e, cat.id)}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    void persistDragLayout(dragLayoutRef.current);
+                  }}
+                  onDragEnd={() => {
+                    if (dragLayoutRef.current) void persistDragLayout(dragLayoutRef.current);
+                    else {
+                      setDraggedCategoryId(null);
+                      setDraggedChannelId(null);
+                    }
+                  }}
+                  className={cn(
+                    "group flex items-center px-2 py-1",
+                    canManageChannels && "cursor-grab active:cursor-grabbing",
+                    draggedCategoryId === cat.id && "opacity-50",
+                  )}
+                >
+                  {canManageChannels && (
+                    <GripVertical className="mr-0.5 h-3.5 w-3.5 flex-shrink-0 text-muted-foreground opacity-0 group-hover:opacity-60 [@media(hover:none)]:opacity-40" />
+                  )}
                   <button
                     type="button"
                     className="flex items-center gap-1 flex-1 min-w-0 text-left"
