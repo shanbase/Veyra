@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Veyra">
+  <rect width="512" height="512" rx="120" fill="#000000"/>
+  <path fill="#ffffff" d="M60 77 H174 L256 272 L338 77 H452 L256 435 Z"/>
+  <rect y="242" width="512" height="46" fill="#000000"/>
+</svg>

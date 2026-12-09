@@ -6,6 +6,7 @@ import {
   BugHunterIcon,
   TopContributorIcon,
   VerifiedCreatorIcon,
+  DeveloperIcon,
 } from "@/components/profile/BadgeIcons";
 
 export type BadgeIcon = ComponentType<SVGProps<SVGSVGElement>>;
@@ -19,6 +20,12 @@ export interface BadgeDef {
 }
 
 export const BADGES: BadgeDef[] = [
+  {
+    id: "developer",
+    icon: DeveloperIcon,
+    description: "Develops the App",
+    className: "text-foreground",
+  },
   {
     id: "founding_member",
     icon: FoundingMemberIcon,

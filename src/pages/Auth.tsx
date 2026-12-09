@@ -30,6 +30,7 @@ export default function Auth() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [captchaToken, setCaptchaToken] = useState<string | null>(null);
+  const [agreedTerms, setAgreedTerms] = useState(false);
   const [resendingConfirm, setResendingConfirm] = useState(false);
   const captchaRef = useRef<HCaptcha>(null);
   const navigate = useNavigate();
@@ -111,6 +112,16 @@ export default function Auth() {
       } finally {
         setLoading(false);
       }
+      return;
+    }
+
+    if (isSignup && !agreedTerms) {
+      toast({
+        title: "Terms not accepted",
+        description: "Please accept the Terms of Service and Privacy Policy to create an account.",
+        variant: "destructive",
+      });
+      resetCaptcha();
       return;
     }
 
@@ -363,6 +374,27 @@ export default function Auth() {
                 </div>
               </div>
             )}
+            {isSignup && (
+              <div className="flex items-start gap-2.5">
+                <input
+                  id="agreeTerms"
+                  type="checkbox"
+                  checked={agreedTerms}
+                  onChange={(e) => setAgreedTerms(e.target.checked)}
+                  className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-white"
+                />
+                <label htmlFor="agreeTerms" className="cursor-pointer text-xs leading-5 text-muted-foreground">
+                  I agree to the{" "}
+                  <a href="/terms" target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4">
+                    Terms of Service
+                  </a>{" "}
+                  and{" "}
+                  <a href="/privacy" target="_blank" rel="noreferrer" className="text-foreground underline underline-offset-4">
+                    Privacy Policy
+                  </a>
+                </label>
+              </div>
+            )}
             <p className="text-xs text-muted-foreground text-center">
               Can't see the email? Check your spam or junk folder.
             </p>
@@ -380,7 +412,7 @@ export default function Auth() {
             <Button
               type="submit"
               className="w-full"
-              disabled={loading || (isForgot && resetCooldown.remaining > 0) || !captchaToken}
+              disabled={loading || (isForgot && resetCooldown.remaining > 0) || (isSignup && !agreedTerms) || !captchaToken}
             >
               {loading
                 ? "Loading..."
@@ -456,6 +488,11 @@ export default function Auth() {
                   : "Already have an account? Sign in"}
               </button>
             )}
+            <p className="pt-1 text-xs text-muted-foreground">
+              <a href="/terms" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">Terms of Service</a>
+              <span className="mx-2">·</span>
+              <a href="/privacy" target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-foreground">Privacy Policy</a>
+            </p>
           </div>
         </CardContent>
       </Card>

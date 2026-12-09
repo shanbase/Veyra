@@ -1,25 +1,20 @@
-import { useEffect } from "react";
-import { Navigate, useLocation, useNavigate } from "react-router-dom";
+import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "@/hooks/useAuth";
 import { BootScreen } from "@/components/BootScreen";
+import Landing from "@/pages/Landing";
 
 export default function Index() {
   const { user, loading } = useAuth();
-  const navigate = useNavigate();
   const location = useLocation();
-
-  useEffect(() => {
-    if (!loading && !user) {
-      navigate("/auth");
-    }
-  }, [user, loading, navigate]);
 
   if (loading) {
     return <BootScreen />;
   }
 
+  // Signed-out visitors get the public landing page; signed-in users go
+  // straight into the chat shell.
   if (!user) {
-    return null;
+    return <Landing />;
   }
 
   // "/" is just an alias for the chat shell — redirecting (instead of

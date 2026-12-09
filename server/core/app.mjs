@@ -240,6 +240,94 @@ export function createApp() {
       res.status(503).json({ error: 'release_unavailable' });
     }
   });
+  // Signed URL for publicly-displayed profile media (avatars/banners/server
+  // icons) without requiring a session. Bucket objects need presigning;
+  // Supabase chat-images need a signed URL; public buckets pass through.
+  async function resolvePublicMediaUrl(storedUrl) {
+    if (!storedUrl || typeof storedUrl !== 'string') return null;
+    try {
+      if (bucketStorageEnabled()) {
+        const m = storedUrl.match(/\/b\/([^/]+)\/(.+?)(?:\?.*)?$/);
+        if (m) return bucketPresignDownload(m[1], decodeURIComponent(m[2]));
+        return storedUrl;
+      }
+      const m = storedUrl.match(/\/storage\/v1\/object\/(?:public|sign)\/([^/]+)\/(.+?)(?:\?.*)?$/);
+      if (m && m[1] === 'chat-images') {
+        const { data } = await getSupabaseAdmin().storage.from('chat-images').createSignedUrl(decodeURIComponent(m[2]), 3600);
+        if (data?.signedUrl) return data.signedUrl;
+      }
+      return storedUrl;
+    } catch {
+      return storedUrl;
+    }
+  }
+  // Public, read-only profile snapshot for the landing-page preview.
+  // Whitelisted display fields only — never auth, session, or preference data.
+  app.get('/api/public-profile', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`public-profile:${req.ip}`, 60, 60_000);
+      if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests.' });
+      const username = String(req.query.username || '').trim().toLowerCase().slice(0, 32);
+      if (!/^[a-z0-9_]+$/.test(username)) return res.status(400).json({ error: 'Invalid username.' });
+      // Only explicitly designated preview profiles are public (default: the
+      // developer's own). Everyone else 404s exactly like a missing profile,
+      // so this cannot be used to enumerate or scrape other users unauthenticated.
+      const publicUsernames = (process.env.PUBLIC_PROFILE_USERNAMES || 'shanbase')
+        .split(',')
+        .map((u) => u.trim().toLowerCase())
+        .filter(Boolean);
+      if (!publicUsernames.includes(username)) return res.status(404).json({ error: 'Profile not found.' });
+      const [rows] = await pool.execute(
+        "SELECT id, username, display_name, avatar_url, banner_url, banner_gradient, banner_media_kind, bio, pronouns, status_mode, custom_status_text, custom_status_emoji, custom_status_expires_at, badges, interests, languages_spoken, profile_song, profile_layout, tag_server_id, created_at FROM profiles WHERE LOWER(username) = ? AND (status IS NULL OR status = 'active') LIMIT 1",
+        [username],
+      );
+      const profile = rows[0];
+      if (!profile) return res.status(404).json({ error: 'Profile not found.' });
+      const [linkRows] = await pool.execute(
+        'SELECT id, label, url FROM profile_links WHERE user_id = ? ORDER BY position ASC, created_at ASC',
+        [profile.id],
+      );
+      let tag = null;
+      if (profile.tag_server_id) {
+        const [tagRows] = await pool.execute(
+          'SELECT name, icon_url, tag_color FROM servers WHERE id = ? LIMIT 1',
+          [profile.tag_server_id],
+        );
+        if (tagRows[0]) {
+          tag = {
+            name: tagRows[0].name,
+            icon_url: await resolvePublicMediaUrl(tagRows[0].icon_url),
+            color: tagRows[0].tag_color || null,
+          };
+        }
+      }
+      res.set('Cache-Control', 'public, max-age=60');
+      res.json({
+        username: profile.username,
+        display_name: profile.display_name,
+        avatar_url: await resolvePublicMediaUrl(profile.avatar_url),
+        banner_url: await resolvePublicMediaUrl(profile.banner_url),
+        banner_media_kind: profile.banner_media_kind || 'image',
+        banner_gradient: profile.banner_gradient,
+        bio: profile.bio,
+        pronouns: profile.pronouns,
+        status_mode: profile.status_mode,
+        custom_status_text: profile.custom_status_text,
+        custom_status_emoji: profile.custom_status_emoji,
+        custom_status_expires_at: profile.custom_status_expires_at,
+        badges: profile.badges,
+        interests: profile.interests,
+        languages_spoken: profile.languages_spoken,
+        profile_song: profile.profile_song,
+        profile_layout: profile.profile_layout,
+        links: linkRows,
+        tag,
+        created_at: profile.created_at,
+      });
+    } catch {
+      res.status(500).json({ error: 'Could not load profile.' });
+    }
+  });
   app.use('/api', async (req, res, next) => {
     if (req.path === '/health') return next();
     if (req.path === '/maintenance/purge-expired-attachments' && process.env.PURGE_CRON_SECRET && req.get('x-cron-secret') === process.env.PURGE_CRON_SECRET) {

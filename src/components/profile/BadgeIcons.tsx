@@ -96,6 +96,18 @@ export function TopContributorIcon(props: SVGProps<SVGSVGElement>) {
   );
 }
 
+export function DeveloperIcon(props: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" {...props}>
+      {/* Veyra logo mark — stencil V on a black squircle (explicit fills so
+          the tile reads on any profile surface, unlike currentColor badges) */}
+      <rect x="0.6" y="0.6" width="22.8" height="22.8" rx="5.4" fill="#000000" stroke="rgba(255,255,255,0.28)" strokeWidth="0.8" />
+      <path d="M2.8 3.6H8.2L12 12.8l3.8-9.2h5.4L12 20.4Z" fill="#ffffff" />
+      <rect x="0.6" y="11.2" width="22.8" height="2.3" fill="#000000" />
+    </svg>
+  );
+}
+
 export function VerifiedCreatorIcon(props: SVGProps<SVGSVGElement>) {
   return (
     <svg viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" {...props}>

@@ -24,6 +24,8 @@ const ChatLayout = lazy(() => import("./components/chat/ChatLayout"));
 const ServerSettings = lazy(() => import("./pages/ServerSettings"));
 const InvitePage = lazy(() => import("./pages/Invite"));
 const DiscoverPage = lazy(() => import("./pages/Discover"));
+const Terms = lazy(() => import("./pages/Terms"));
+const Privacy = lazy(() => import("./pages/Privacy"));
 
 const queryClient = new QueryClient();
 
@@ -115,6 +117,8 @@ const App = () => (
               <Route path="/s/:serverId/settings" element={<ServerSettings />} />
               <Route path="/invite/:code" element={<InvitePage />} />
               <Route path="/discover" element={<DiscoverPage />} />
+              <Route path="/terms" element={<Terms />} />
+              <Route path="/privacy" element={<Privacy />} />
               <Route path="/settings" element={<Settings />} />
               <Route path="/add-friend" element={<AddFriend />} />
               <Route path="/admin" element={<AdminDashboard />} />
