@@ -19,6 +19,7 @@ import android.telecom.DisconnectCause;
 import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
+import android.telecom.VideoProfile;
 import org.json.JSONObject;
 import java.util.Arrays;
 
@@ -58,7 +59,7 @@ public class VeyraConnectionService extends ConnectionService {
                 .setAddress(Uri.fromParts(PhoneAccount.SCHEME_TEL, "veyra", null))
                 .setSupportedUriSchemes(Arrays.asList(PhoneAccount.SCHEME_TEL))
                 .setCapabilities(PhoneAccount.CAPABILITY_SELF_MANAGED
-                    | PhoneAccount.CAPABILITY_SUPPORTS_VIDEOCALLING)
+                    | PhoneAccount.CAPABILITY_VIDEO_CALLING)
                 .setIcon(Icon.createWithResource(context, android.R.drawable.sym_call_incoming))
                 .build();
             tm.registerPhoneAccount(account);
@@ -126,7 +127,7 @@ public class VeyraConnectionService extends ConnectionService {
         if (conn == null || conn.getState() != Connection.STATE_RINGING) return false;
         try {
             conn.onAnswer(conn.call.optBoolean("video", false)
-                ? Connection.VIDEO_STATE_BIDIRECTIONAL : Connection.VIDEO_STATE_AUDIO_ONLY);
+                ? VideoProfile.STATE_BIDIRECTIONAL : VideoProfile.STATE_AUDIO_ONLY);
             return true;
         } catch (Exception ignored) {
             return false;
@@ -209,10 +210,9 @@ public class VeyraConnectionService extends ConnectionService {
             } catch (Exception ignored) {}
             try {
                 setConnectionCapabilities(Connection.CAPABILITY_MUTE
-                    | Connection.CAPABILITY_HOLD
-                    | Connection.CAPABILITY_SUPPORTS_VIDEOCALLING);
+                    | Connection.CAPABILITY_HOLD);
                 setVideoState(call.optBoolean("video", false)
-                    ? Connection.VIDEO_STATE_BIDIRECTIONAL : Connection.VIDEO_STATE_AUDIO_ONLY);
+                    ? VideoProfile.STATE_BIDIRECTIONAL : VideoProfile.STATE_AUDIO_ONLY);
             } catch (Exception ignored) {}
             setInitializing();
             setInitialized();
