@@ -3,6 +3,7 @@ import {
   Room,
   RoomEvent,
   Track,
+  ConnectionState,
   type Participant,
   type Track as TrackType,
 } from "livekit-client";
@@ -23,6 +24,8 @@ export type CallStatus = "connecting" | "connected" | "error";
 interface UseCallRoomOptions {
   tokenRequest: { conversation_id?: string; channel_id?: string };
   startWithVideo: boolean;
+  /** True only for the caller starting a DM/group call (triggers FCM ring). */
+  initiator?: boolean;
   onRemoteJoined?: () => void;
 }
 
@@ -39,7 +42,42 @@ function buildTiles(room: Room): CallTileParticipant[] {
   }));
 }
 
-export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: UseCallRoomOptions) {
+function isCancelledPublication(err: unknown): boolean {
+  return err instanceof Error && err.message.includes("Cancelled publication");
+}
+
+function friendlyError(err: unknown, kind: "camera" | "microphone" | "screen"): string {
+  const name = (err as { name?: string } | null)?.name;
+  if (name === "NotAllowedError" || name === "SecurityError") {
+    if (kind === "camera") return "Camera permission denied — allow camera access in your browser/app settings.";
+    if (kind === "microphone") return "Microphone permission denied — allow microphone access in your browser/app settings.";
+    return "Screen share permission denied.";
+  }
+  if (name === "NotFoundError" || name === "OverconstrainedError") {
+    return kind === "camera" ? "No camera found on this device." : "No microphone found on this device.";
+  }
+  if (kind === "camera") return "Couldn't turn your camera on. It may be in use by another app.";
+  if (kind === "microphone") return "Couldn't toggle your microphone.";
+  return "Couldn't toggle screen share.";
+}
+
+// Mobile uplinks struggle with 720p: 640×360@15 looks fine in a tile and
+// keeps phones cool. Desktops get the SDK default (720p).
+function cameraOptions(): Record<string, unknown> {
+  const coarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
+  return {
+    video: {
+      facingMode: "user",
+      ...(coarse ? { resolution: { width: 640, height: 360, frameRate: 15 } } : {}),
+    },
+  } as Record<string, unknown>;
+}
+
+const MIC_OPTIONS = {
+  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+} as Record<string, unknown>;
+
+export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, onRemoteJoined }: UseCallRoomOptions) {
   const [status, setStatus] = useState<CallStatus>("connecting");
   const [error, setError] = useState<string | null>(null);
   const [participants, setParticipants] = useState<CallTileParticipant[]>([]);
@@ -47,6 +85,8 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
   const [micOn, setMicOn] = useState(true);
   const [camOn, setCamOn] = useState(startWithVideo);
   const [sharing, setSharing] = useState(false);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
 
   const roomRef = useRef<Room | null>(null);
   const joinedOnceRef = useRef(false);
@@ -54,6 +94,20 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
   const onRemoteJoinedRef = useRef(onRemoteJoined);
   onRemoteJoinedRef.current = onRemoteJoined;
   const startWithVideoRef = useRef(startWithVideo);
+  const initiatorRef = useRef(initiator);
+  // Serializes every mic/camera/screen publish. Toggling faster than a
+  // publish settles makes livekit-client cancel the pending publication,
+  // which surfaces as unhandled "Cancelled publication" rejections — the
+  // chain guarantees one device op at a time and every rejection is caught.
+  const opChainRef = useRef<Promise<void>>(Promise.resolve());
+  const enqueue = useCallback((op: () => Promise<void>): Promise<void> => {
+    const run = opChainRef.current.then(op, op);
+    opChainRef.current = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run.catch(() => undefined);
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,15 +143,30 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
     room.on(RoomEvent.ActiveSpeakersChanged, (speakers) => {
       setSpeakingIds(new Set(speakers.map((s) => s.identity)));
     });
+    room.on(RoomEvent.ConnectionStateChanged, (state) => {
+      if (cancelled || intentionalLeaveRef.current) return;
+      if (state === ConnectionState.Reconnecting || state === ConnectionState.Disconnected) {
+        setReconnecting(true);
+      } else if (state === ConnectionState.Connected) {
+        setReconnecting(false);
+        sync();
+      }
+    });
+    room.on(RoomEvent.SignalConnected, sync);
     room.on(RoomEvent.Disconnected, () => {
       if (cancelled || intentionalLeaveRef.current) return;
+      setReconnecting(false);
       setError("You were disconnected from the call.");
       setStatus("error");
     });
 
     (async () => {
       try {
-        const { token, url, turn } = await fetchCallToken({ ...tokenRequest, video: startWithVideoRef.current });
+        const { token, url, turn } = await fetchCallToken({
+          ...tokenRequest,
+          video: startWithVideoRef.current,
+          initiator: initiatorRef.current,
+        });
         if (cancelled) return;
         await room.connect(url, token, {
           autoSubscribe: true,
@@ -105,14 +174,21 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
           ...(turn ? { rtcConfig: { iceServers: [turn] } } : {}),
         });
         if (cancelled) return;
-        await room.localParticipant.setMicrophoneEnabled(true).catch(() => undefined);
-        if (startWithVideoRef.current) {
+        await enqueue(async () => {
           try {
-            await room.localParticipant.setCameraEnabled(true);
+            await room.localParticipant.setMicrophoneEnabled(true, MIC_OPTIONS as never);
           } catch {
-            setCamOn(false);
+            setMicOn(false);
           }
-        }
+          if (startWithVideoRef.current) {
+            try {
+              await room.localParticipant.setCameraEnabled(true, cameraOptions() as never);
+            } catch (e) {
+              setCamOn(false);
+              if (!isCancelledPublication(e)) setPublishNotice(friendlyError(e, "camera"));
+            }
+          }
+        });
         if (cancelled) return;
         setStatus("connected");
         sync();
@@ -130,7 +206,11 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
     return () => {
       cancelled = true;
       intentionalLeaveRef.current = true;
-      void room.disconnect().catch(() => undefined);
+      // Let any in-flight publish settle before disconnecting so unmounting
+      // mid-toggle can't cancel a publication.
+      void opChainRef.current
+        .catch(() => undefined)
+        .then(() => room.disconnect().catch(() => undefined));
       roomRef.current = null;
     };
     // Reconnect only when the target room actually changes (tokenRequest is
@@ -143,35 +223,70 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
     if (!room) return;
     const next = !micOn;
     setMicOn(next);
-    void room.localParticipant.setMicrophoneEnabled(next).catch(() => setMicOn(!next));
-  }, [micOn]);
+    void enqueue(async () => {
+      try {
+        await room.localParticipant.setMicrophoneEnabled(next, MIC_OPTIONS as never);
+        setPublishNotice(null);
+      } catch (e) {
+        if (isCancelledPublication(e)) return;
+        setMicOn(!next);
+        setPublishNotice(friendlyError(e, "microphone"));
+      }
+    });
+  }, [micOn, enqueue]);
 
   const toggleCam = useCallback(() => {
     const room = roomRef.current;
     if (!room) return;
     const next = !camOn;
     setCamOn(next);
-    void room.localParticipant.setCameraEnabled(next).catch(() => setCamOn(!next));
-  }, [camOn]);
+    void enqueue(async () => {
+      try {
+        if (next) {
+          await room.localParticipant.setCameraEnabled(true, cameraOptions() as never);
+        } else {
+          await room.localParticipant.setCameraEnabled(false);
+        }
+        setPublishNotice(null);
+      } catch (e) {
+        if (isCancelledPublication(e)) return;
+        setCamOn(!next);
+        setPublishNotice(friendlyError(e, "camera"));
+      }
+    });
+  }, [camOn, enqueue]);
 
   const toggleScreen = useCallback(() => {
     const room = roomRef.current;
     if (!room) return;
     const next = !sharing;
     setSharing(next);
-    void room.localParticipant.setScreenShareEnabled(next).catch(() => setSharing(!next));
-  }, [sharing]);
+    void enqueue(async () => {
+      try {
+        await room.localParticipant.setScreenShareEnabled(next);
+        setPublishNotice(null);
+      } catch (e) {
+        if (isCancelledPublication(e)) return;
+        setSharing(!next);
+        setPublishNotice(friendlyError(e, "screen"));
+      }
+    });
+  }, [sharing, enqueue]);
 
   const leave = useCallback(() => {
     intentionalLeaveRef.current = true;
-    void roomRef.current?.disconnect().catch(() => undefined);
-  }, []);
+    void enqueue(async () => {
+      await roomRef.current?.disconnect().catch(() => undefined);
+    });
+  }, [enqueue]);
 
   const hasRemote = participants.some((p) => !p.isLocal);
 
   return {
     status,
     error,
+    reconnecting,
+    publishNotice,
     participants,
     speakingIds,
     micOn,

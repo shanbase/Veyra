@@ -8,6 +8,11 @@ const manifestPath = 'android/app/src/main/AndroidManifest.xml';
 const REQUIRED_PERMISSIONS = [
   'android.permission.RECORD_AUDIO',
   'android.permission.MODIFY_AUDIO_SETTINGS',
+  // Video calls use getUserMedia({video:true}) in the WebView — without CAMERA
+  // declared, Capacitor's permission bridge can never grant video capture.
+  'android.permission.CAMERA',
+  // Bluetooth headset routing for WebRTC audio on Android 12+.
+  'android.permission.BLUETOOTH_CONNECT',
   // Required on Android 13+ for FCM push notifications.
   'android.permission.POST_NOTIFICATIONS',
   // Lets the in-app updater hand the downloaded APK to the system installer.

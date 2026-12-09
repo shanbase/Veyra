@@ -10,6 +10,8 @@ export interface CallTokenRequest {
   conversation_id?: string;
   channel_id?: string;
   video: boolean;
+  /** True only for the caller starting a DM/group call — triggers an FCM ring to the other members. */
+  initiator?: boolean;
 }
 
 /**
@@ -26,6 +28,7 @@ export async function fetchCallToken(req: CallTokenRequest): Promise<CallTokenRe
       conversation_id: req.conversation_id,
       channel_id: req.channel_id,
       video: req.video,
+      initiator: !!req.initiator,
     }),
   });
   if (!res.ok) {

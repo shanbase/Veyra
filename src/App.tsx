@@ -11,6 +11,7 @@ import { BootGate, BootScreen } from "@/components/BootScreen";
 import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 import { useGlobalPresence } from "@/hooks/usePresence";
+import { CallProvider } from "@/components/chat/calls/CallProvider";
 
 const Index = lazy(() => import("./pages/Index"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -98,6 +99,7 @@ const App = () => (
         <Toaster />
         <Sonner />
         <BrowserRouter>
+          <CallProvider>
           <BootGate>
           <MaintenanceGate>
           <GlobalPresenceAnchor />
@@ -128,6 +130,7 @@ const App = () => (
           </CrashRecoveryBoundary>
           </MaintenanceGate>
           </BootGate>
+          </CallProvider>
         </BrowserRouter>
       </TooltipProvider>
     </ThemeProvider>

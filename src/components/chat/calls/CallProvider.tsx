@@ -1,0 +1,551 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import {
+  Loader2,
+  Maximize2,
+  Mic,
+  MicOff,
+  Phone,
+  PhoneOff,
+  Video,
+  VideoOff,
+} from "lucide-react";
+import { supabase } from "@/integrations/supabase/client";
+import { useAuth } from "@/hooks/useAuth";
+import { useToast } from "@/hooks/use-toast";
+import { startRingtone, startRingback } from "@/lib/media/callTones";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { cn } from "@/lib/utils";
+import type { CallSignal } from "@/hooks/usePresence";
+import { AttachedTrack, CallView, formatDuration } from "./CallView";
+import { useCallRoom } from "./useCallRoom";
+
+export interface ActiveCall {
+  key: string;
+  video: boolean;
+  conversationId?: string;
+  channelId?: string;
+  title: string;
+  initiator: boolean;
+}
+
+export interface IncomingCallState {
+  conversationId: string;
+  video: boolean;
+  name?: string;
+  callerId?: string;
+}
+
+interface CallContextValue {
+  activeCall: ActiveCall | null;
+  incomingCall: IncomingCallState | null;
+  minimized: boolean;
+  setMinimized: (m: boolean) => void;
+  startConversationCall: (args: { conversationId: string; video: boolean; title: string }) => void;
+  joinVoice: (channelId: string, title: string) => void;
+  endCall: () => void;
+  acceptIncoming: () => void;
+  declineIncoming: () => void;
+  handleSignal: (conversationId: string, signal: CallSignal) => void;
+}
+
+const CallContext = createContext<CallContextValue | null>(null);
+
+export function useCall(): CallContextValue {
+  const ctx = useContext(CallContext);
+  if (!ctx) throw new Error("useCall must be used within CallProvider");
+  return ctx;
+}
+
+type Room = ReturnType<typeof useCallRoom>;
+
+function MinimizedCallCard({
+  room,
+  title,
+  onExpand,
+  onEnd,
+}: {
+  room: Room;
+  title: string;
+  onExpand: () => void;
+  onEnd: () => void;
+}) {
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!room.hasRemote) return;
+    const t = window.setInterval(() => setElapsed((s) => s + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [room.hasRemote]);
+
+  const remote = room.participants.find((p) => !p.isLocal);
+  const focal = remote || room.participants.find((p) => p.isLocal);
+  const speaking = focal ? room.speakingIds.has(focal.identity) : false;
+
+  const smallBtn = "flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-all active:scale-95";
+
+  return (
+    <div className="fixed bottom-[4.75rem] right-3 z-[65] w-[18.5rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/95 text-white shadow-2xl backdrop-blur sm:bottom-4 sm:right-4">
+      <button type="button" onClick={onExpand} className="relative block h-36 w-full bg-zinc-900" aria-label="Open call">
+        {room.status === "error" ? (
+          <span className="flex h-full items-center justify-center px-4 text-center text-xs text-red-300">
+            {room.error || "Call failed"}
+          </span>
+        ) : focal?.cameraTrack ? (
+          <AttachedTrack track={focal.cameraTrack} kind="video" mirror={focal.isLocal} />
+        ) : (
+          <span className="flex h-full items-center justify-center">
+            <span
+              className={cn(
+                "flex h-16 w-16 items-center justify-center rounded-full bg-primary/30 text-2xl font-bold transition-shadow",
+                speaking && "ring-[3px] ring-emerald-400",
+              )}
+            >
+              {(focal?.name || title)?.[0]?.toUpperCase() || "?"}
+            </span>
+          </span>
+        )}
+        {room.reconnecting && room.status !== "error" && (
+          <span className="absolute right-2 top-2 flex items-center gap-1 rounded-full bg-amber-500/90 px-2 py-0.5 text-[10px] font-semibold text-amber-950">
+            <Loader2 className="h-3 w-3 animate-spin" /> Reconnecting
+          </span>
+        )}
+      </button>
+      {/* Remote audio must stay attached while minimized (esp. group calls). */}
+      {room.participants
+        .filter((p) => p.audioTrack)
+        .map((p) => (
+          <AttachedTrack key={p.identity} track={p.audioTrack} kind="audio" />
+        ))}
+      <div className="flex items-center gap-1.5 px-3 py-2">
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-sm font-semibold">{title}</p>
+          <p className="flex items-center gap-1.5 text-[11px] text-white/60">
+            {room.status === "connecting" && (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" /> Connecting…
+              </>
+            )}
+            {room.status === "connected" && !room.hasRemote && "Waiting for others…"}
+            {room.status === "connected" && room.hasRemote && (
+              <>
+                <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {formatDuration(elapsed)}
+              </>
+            )}
+            {room.status === "error" && "Call failed"}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={room.toggleMic}
+          aria-label={room.micOn ? "Mute microphone" : "Unmute microphone"}
+          className={cn(smallBtn, room.micOn ? "bg-white/15 hover:bg-white/25" : "bg-red-500 hover:bg-red-600")}
+        >
+          {room.micOn ? <Mic className="h-4 w-4" /> : <MicOff className="h-4 w-4" />}
+        </button>
+        <button
+          type="button"
+          onClick={room.toggleCam}
+          aria-label={room.camOn ? "Turn camera off" : "Turn camera on"}
+          className={cn(smallBtn, room.camOn ? "bg-white/15 hover:bg-white/25" : "bg-zinc-700 text-white/70")}
+        >
+          {room.camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
+        </button>
+        <button
+          type="button"
+          onClick={onExpand}
+          aria-label="Expand call"
+          className={cn(smallBtn, "bg-white/15 hover:bg-white/25")}
+        >
+          <Maximize2 className="h-4 w-4" />
+        </button>
+        <button
+          type="button"
+          onClick={onEnd}
+          aria-label="End call"
+          className={cn(smallBtn, "w-11 bg-red-500 hover:bg-red-600")}
+        >
+          <PhoneOff className="h-4 w-4" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function IncomingCallScreen({
+  incoming,
+  onAccept,
+  onDecline,
+}: {
+  incoming: IncomingCallState;
+  onAccept: () => void;
+  onDecline: () => void;
+}) {
+  const [profile, setProfile] = useState<{
+    display_name?: string | null;
+    username?: string | null;
+    avatar_url?: string | null;
+  } | null>(null);
+
+  useEffect(() => {
+    try {
+      navigator.vibrate?.([250, 120, 250]);
+    } catch {
+      /* unsupported */
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!incoming.callerId) return;
+    let cancelled = false;
+    supabase
+      .from("profiles")
+      .select("display_name, username, avatar_url")
+      .eq("id", incoming.callerId)
+      .maybeSingle()
+      .then(({ data }) => {
+        if (!cancelled) setProfile(data as typeof profile);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [incoming.callerId]);
+
+  const displayName = profile?.display_name || incoming.name || profile?.username || "Someone";
+  const initial = (displayName?.[0] || "?").toUpperCase();
+
+  return (
+    <div className="fixed inset-0 z-[80] flex flex-col bg-zinc-950 text-white">
+      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_at_top,rgba(88,101,242,0.35),transparent_60%)]" />
+      {profile?.avatar_url && (
+        <img
+          src={profile.avatar_url}
+          alt=""
+          className="pointer-events-none absolute inset-0 h-full w-full scale-110 object-cover opacity-20 blur-2xl"
+        />
+      )}
+      <div className="relative flex flex-col items-center pt-[16vh]">
+        <div className="relative h-36 w-36">
+          <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/30 [animation-duration:1.6s]" />
+          <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/20 [animation-delay:0.5s] [animation-duration:1.6s]" />
+          <Avatar className="relative h-full w-full ring-4 ring-white/20">
+            <AvatarImage src={profile?.avatar_url || undefined} />
+            <AvatarFallback className="bg-primary/30 text-5xl font-bold text-white">{initial}</AvatarFallback>
+          </Avatar>
+        </div>
+        <p className="mt-6 max-w-[85vw] truncate text-3xl font-bold">{displayName}</p>
+        <p className="mt-1.5 flex items-center gap-2 text-sm text-white/60">
+          {incoming.video ? <Video className="h-4 w-4" /> : <Phone className="h-4 w-4" />}
+          Incoming {incoming.video ? "video" : "voice"} call…
+        </p>
+      </div>
+      <div className="flex-1" />
+      <div className="relative flex items-start justify-center gap-16 px-6 pb-[max(2.5rem,env(safe-area-inset-bottom))]">
+        <div className="flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={onDecline}
+            aria-label="Decline call"
+            className="flex h-16 w-16 items-center justify-center rounded-full bg-red-500 shadow-lg transition-all hover:bg-red-400 active:scale-95"
+          >
+            <Phone className="h-7 w-7 rotate-[135deg]" />
+          </button>
+          <span className="text-xs font-medium text-white/70">Decline</span>
+        </div>
+        <div className="flex flex-col items-center gap-2">
+          <button
+            type="button"
+            onClick={onAccept}
+            aria-label="Answer call"
+            className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-emerald-500 shadow-lg transition-all [animation-duration:1.6s] hover:bg-emerald-400 active:scale-95"
+          >
+            {incoming.video ? <Video className="h-7 w-7" /> : <Phone className="h-7 w-7" />}
+          </button>
+          <span className="text-xs font-medium text-white/70">Answer</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ActiveCallSession({
+  call,
+  minimized,
+  onMinimize,
+  onExpand,
+  onEnd,
+  onRemoteJoined,
+  onRetry,
+}: {
+  call: ActiveCall;
+  minimized: boolean;
+  onMinimize: () => void;
+  onExpand: () => void;
+  onEnd: () => void;
+  onRemoteJoined: () => void;
+  onRetry: () => void;
+}) {
+  const room = useCallRoom({
+    tokenRequest: call.channelId ? { channel_id: call.channelId } : { conversation_id: call.conversationId },
+    startWithVideo: call.video,
+    initiator: call.initiator,
+    onRemoteJoined,
+  });
+
+  const handleEnd = useCallback(() => {
+    room.leave();
+    onEnd();
+  }, [room.leave, onEnd]);
+
+  if (minimized) {
+    return <MinimizedCallCard room={room} title={call.title} onExpand={onExpand} onEnd={handleEnd} />;
+  }
+
+  return (
+    <CallView
+      status={room.status}
+      error={room.error}
+      reconnecting={room.reconnecting}
+      publishNotice={room.publishNotice}
+      participants={room.participants}
+      speakingIds={room.speakingIds}
+      micOn={room.micOn}
+      camOn={room.camOn}
+      sharing={room.sharing}
+      hasRemote={room.hasRemote}
+      toggleMic={room.toggleMic}
+      toggleCam={room.toggleCam}
+      toggleScreen={room.toggleScreen}
+      title={call.title}
+      waitingLabel={call.channelId ? "Waiting for others to join…" : undefined}
+      onEnd={handleEnd}
+      onMinimize={onMinimize}
+      onRetry={onRetry}
+    />
+  );
+}
+
+export function CallProvider({ children }: { children: ReactNode }) {
+  const { user } = useAuth();
+  const { toast } = useToast();
+  const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
+  const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
+  const [minimized, setMinimized] = useState(false);
+  const [sessionNonce, setSessionNonce] = useState(0);
+
+  const activeCallRef = useRef(activeCall);
+  activeCallRef.current = activeCall;
+  const incomingRef = useRef(incomingCall);
+  incomingRef.current = incomingCall;
+
+  const ringtoneStopRef = useRef<(() => void) | null>(null);
+  const ringbackStopRef = useRef<(() => void) | null>(null);
+  const incomingTimerRef = useRef<number | null>(null);
+
+  const stopTones = useCallback(() => {
+    ringtoneStopRef.current?.();
+    ringtoneStopRef.current = null;
+    if (incomingTimerRef.current) {
+      window.clearTimeout(incomingTimerRef.current);
+      incomingTimerRef.current = null;
+    }
+  }, []);
+
+  const stopRingback = useCallback(() => {
+    ringbackStopRef.current?.();
+    ringbackStopRef.current = null;
+  }, []);
+
+  const raiseIncoming = useCallback(
+    (inc: IncomingCallState) => {
+      if (activeCallRef.current) return;
+      if (incomingRef.current?.conversationId === inc.conversationId) return;
+      stopTones();
+      setIncomingCall(inc);
+      ringtoneStopRef.current = startRingtone();
+      incomingTimerRef.current = window.setTimeout(() => {
+        stopTones();
+        setIncomingCall(null);
+      }, 30_000);
+      try {
+        navigator.vibrate?.([250, 120, 250]);
+      } catch {
+        /* unsupported */
+      }
+    },
+    [stopTones],
+  );
+
+  const sendSignalDirect = useCallback(
+    async (conversationId: string, kind: "declined") => {
+      const uid = (user as { id?: string } | null)?.id;
+      if (!uid) return;
+      const ch = supabase.channel(`presence:${conversationId}`);
+      try {
+        await new Promise<void>((resolve) => {
+          const t = window.setTimeout(resolve, 1800);
+          ch.subscribe((status) => {
+            if (status === "SUBSCRIBED") {
+              window.clearTimeout(t);
+              resolve();
+            }
+          });
+        });
+        await Promise.resolve(
+          ch.send({
+            type: "broadcast",
+            event: "veyra-call",
+            payload: {
+              kind,
+              user_id: uid,
+              name:
+                (user as { display_name?: string; username?: string } | null)?.display_name ||
+                (user as { display_name?: string; username?: string } | null)?.username,
+            },
+          }),
+        ).catch(() => undefined);
+      } catch {
+        /* best effort */
+      }
+      await supabase.removeChannel(ch).catch(() => undefined);
+    },
+    [user],
+  );
+
+  const handleSignal = useCallback(
+    (conversationId: string, signal: CallSignal) => {
+      if (signal.kind === "incoming") {
+        raiseIncoming({
+          conversationId,
+          video: !!signal.video,
+          name: signal.name,
+          callerId: signal.user_id,
+        });
+      } else {
+        stopTones();
+        stopRingback();
+        setIncomingCall((cur) => (cur?.conversationId === conversationId ? null : cur));
+        if (activeCallRef.current?.conversationId === conversationId) {
+          setActiveCall(null);
+          toast({ title: "Call declined" });
+        }
+      }
+    },
+    [raiseIncoming, stopTones, stopRingback, toast],
+  );
+
+  // FCM push taps (app closed/backgrounded): "veyra:incoming-call-push" is
+  // dispatched by pushNotifications.ts when the user taps a call push.
+  useEffect(() => {
+    const onPush = (e: Event) => {
+      const detail = (e as CustomEvent<Record<string, unknown>>).detail;
+      const conversationId = String(detail?.conversationId || "");
+      if (!conversationId) return;
+      raiseIncoming({
+        conversationId,
+        video: detail.video === true,
+        name: typeof detail.callerName === "string" && detail.callerName ? detail.callerName : undefined,
+      });
+    };
+    window.addEventListener("veyra:incoming-call-push", onPush);
+    return () => window.removeEventListener("veyra:incoming-call-push", onPush);
+  }, [raiseIncoming]);
+
+  const startConversationCall = useCallback(
+    ({ conversationId, video, title }: { conversationId: string; video: boolean; title: string }) => {
+      if (activeCallRef.current) return;
+      stopTones();
+      setIncomingCall(null);
+      setActiveCall({ key: `conv:${conversationId}`, video, conversationId, initiator: true, title });
+      setMinimized(false);
+      ringbackStopRef.current = startRingback();
+    },
+    [stopTones],
+  );
+
+  const joinVoice = useCallback(
+    (channelId: string, title: string) => {
+      if (activeCallRef.current?.channelId === channelId) {
+        setMinimized(false);
+        return;
+      }
+      stopTones();
+      stopRingback();
+      setIncomingCall(null);
+      setActiveCall({ key: `voice:${channelId}`, video: false, channelId, initiator: false, title });
+      setMinimized(false);
+    },
+    [stopTones, stopRingback],
+  );
+
+  const endCall = useCallback(() => {
+    stopTones();
+    stopRingback();
+    setIncomingCall(null);
+    setActiveCall(null);
+  }, [stopTones, stopRingback]);
+
+  const acceptIncoming = useCallback(() => {
+    const inc = incomingRef.current;
+    if (!inc) return;
+    stopTones();
+    setIncomingCall(null);
+    setActiveCall({
+      key: `conv:${inc.conversationId}`,
+      video: inc.video,
+      conversationId: inc.conversationId,
+      initiator: false,
+      title: inc.name || "Someone",
+    });
+    setMinimized(false);
+  }, [stopTones]);
+
+  const declineIncoming = useCallback(() => {
+    const inc = incomingRef.current;
+    stopTones();
+    setIncomingCall(null);
+    if (inc) void sendSignalDirect(inc.conversationId, "declined");
+  }, [stopTones, sendSignalDirect]);
+
+  const value: CallContextValue = {
+    activeCall,
+    incomingCall,
+    minimized,
+    setMinimized,
+    startConversationCall,
+    joinVoice,
+    endCall,
+    acceptIncoming,
+    declineIncoming,
+    handleSignal,
+  };
+
+  return (
+    <CallContext.Provider value={value}>
+      {children}
+      {activeCall && (
+        <ActiveCallSession
+          key={`${activeCall.key}:${sessionNonce}`}
+          call={activeCall}
+          minimized={minimized}
+          onMinimize={() => setMinimized(true)}
+          onExpand={() => setMinimized(false)}
+          onEnd={endCall}
+          onRemoteJoined={stopRingback}
+          onRetry={() => setSessionNonce((n) => n + 1)}
+        />
+      )}
+      {incomingCall && !activeCall && (
+        <IncomingCallScreen incoming={incomingCall} onAccept={acceptIncoming} onDecline={declineIncoming} />
+      )}
+    </CallContext.Provider>
+  );
+}

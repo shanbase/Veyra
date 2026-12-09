@@ -72,7 +72,18 @@ export async function registerNativePush(userId: string): Promise<void> {
       const data = (action.notification?.data || {}) as Record<string, string | undefined>;
       const type = data.type || "";
       let url = "/chat";
-      if (type === "friend_request" || type === "friend_accepted") url = "/friends";
+      if (type === "incoming_call" && data.conversation_id) {
+        window.dispatchEvent(
+          new CustomEvent("veyra:incoming-call-push", {
+            detail: {
+              conversationId: data.conversation_id,
+              video: data.video === "true",
+              callerName: data.caller_name || "",
+            },
+          }),
+        );
+        url = `/chat?c=${data.conversation_id}`;
+      } else if (type === "friend_request" || type === "friend_accepted") url = "/friends";
       else if (type === "message_request" || type === "message_request_accepted") url = data.conversation_id ? `/chat?c=${data.conversation_id}` : "/message-requests";
       else if (type === "announcement") url = data.server_id && data.channel_id ? `/s/${data.server_id}?ch=${data.channel_id}` : "/announcements";
       else if (data.server_id && data.channel_id) url = `/s/${data.server_id}?ch=${data.channel_id}`;

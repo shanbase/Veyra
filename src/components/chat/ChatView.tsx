@@ -7,8 +7,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
 import { hasPerm, permBits, PERMISSIONS } from "@/lib/chat/permissions";
 import { usePresence, type CallSignal } from "@/hooks/usePresence";
-import { CallView } from "./calls/CallView";
-import { startRingtone, startRingback } from "@/lib/media/callTones";
+import { useCall } from "./calls/CallProvider";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -312,46 +311,19 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
   }, [user?.id]);
 
-  // Voice/video calls (Phase 1: 1:1 DMs over LiveKit).
-  const [activeCall, setActiveCall] = useState<{ key: string; video: boolean; conversationId?: string; channelId?: string } | null>(null);
-  const [incomingCall, setIncomingCall] = useState<{ conversationId: string; video: boolean; name?: string } | null>(null);
+  // Voice/video calls: state lives in CallProvider (app-level) so the call
+  // survives navigation — this view only signals + starts/joins.
+  const { activeCall, setMinimized, startConversationCall, joinVoice, handleSignal } = useCall();
   const activeCallRef = useRef(activeCall);
-  const ringtoneStopRef = useRef<(() => void) | null>(null);
-  const ringbackStopRef = useRef<(() => void) | null>(null);
-  const incomingTimerRef = useRef<number | null>(null);
   useEffect(() => {
     activeCallRef.current = activeCall;
   }, [activeCall]);
-  const stopCallTones = useCallback(() => {
-    ringtoneStopRef.current?.();
-    ringbackStopRef.current?.();
-    ringtoneStopRef.current = null;
-    ringbackStopRef.current = null;
-    if (incomingTimerRef.current) {
-      window.clearTimeout(incomingTimerRef.current);
-      incomingTimerRef.current = null;
-    }
-  }, []);
   const handleCallSignal = useCallback(
     (signal: CallSignal) => {
-      if (signal.kind === "incoming") {
-        if (activeCallRef.current || !conversationIdProp) return;
-        stopCallTones();
-        setIncomingCall({ conversationId: conversationIdProp, video: !!signal.video, name: signal.name });
-        ringtoneStopRef.current = startRingtone();
-        incomingTimerRef.current = window.setTimeout(() => {
-          stopCallTones();
-          setIncomingCall(null);
-        }, 30_000);
-      } else {
-        stopCallTones();
-        setActiveCall(null);
-        toast({ title: "Call declined" });
-      }
+      if (conversationIdProp) handleSignal(conversationIdProp, signal);
     },
-    [conversationIdProp, stopCallTones],
+    [conversationIdProp, handleSignal],
   );
-  useEffect(() => stopCallTones, [stopCallTones]);
 
   const presenceId = isDM ? (conversationIdProp ?? null) : isGlobal ? "global" : null;
   const { typingUsers, setTyping, broadcastCallSignal } = usePresence(presenceId, {
@@ -360,38 +332,29 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
   const startCall = (video: boolean) => {
     if (!conversationIdProp || activeCallRef.current) return;
-    setActiveCall({ key: `conv:${conversationIdProp}`, video, conversationId: conversationIdProp });
     broadcastCallSignal({ kind: "incoming", video });
-    ringbackStopRef.current = startRingback();
-  };
-  const endCall = () => {
-    stopCallTones();
-    setActiveCall(null);
-    setIncomingCall(null);
-  };
-  const acceptIncomingCall = () => {
-    if (!incomingCall) return;
-    stopCallTones();
-    setActiveCall({ key: `conv:${incomingCall.conversationId}`, video: incomingCall.video, conversationId: incomingCall.conversationId });
-    setIncomingCall(null);
-  };
-  const declineIncomingCall = () => {
-    broadcastCallSignal({ kind: "declined" });
-    stopCallTones();
-    setIncomingCall(null);
+    startConversationCall({
+      conversationId: conversationIdProp,
+      video,
+      title: otherUser?.display_name || otherUser?.username || "Someone",
+    });
   };
   const isVoiceChannel = channelInfo?.kind === "voice";
-  const startVoiceCall = (channelId: string) => {
-    // Replaces any current call (old CallView unmounts and disconnects).
-    setActiveCall({ key: `voice:${channelId}`, video: false, channelId });
-  };
   const voiceAutoJoinedRef = useRef<string | null>(null);
   useEffect(() => {
     if (!isActive || !isVoiceChannel || !conversationIdProp) return;
     if (activeCallRef.current || voiceAutoJoinedRef.current === conversationIdProp) return;
     voiceAutoJoinedRef.current = conversationIdProp;
-    startVoiceCall(conversationIdProp);
-  }, [isActive, isVoiceChannel, conversationIdProp]);
+    joinVoice(conversationIdProp, channelInfo?.name || "Voice channel");
+  }, [isActive, isVoiceChannel, conversationIdProp, joinVoice, channelInfo?.name]);
+  // Full call view only while viewing the call's own conversation/channel;
+  // navigating away collapses to the floating minimized call card.
+  useEffect(() => {
+    if (!activeCall || !conversationIdProp) return;
+    const mine =
+      activeCall.conversationId === conversationIdProp || activeCall.channelId === conversationIdProp;
+    if (mine) setMinimized(!isActive);
+  }, [isActive, activeCall, conversationIdProp, setMinimized]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -2383,7 +2346,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onOpenGroupSettings={() => setGroupSettingsOpen(true)}
         onOpenProfile={setProfileUserId}
         onJumpToMessage={scrollToMessage}
-        onStartCall={isDM && !isGroupConv ? startCall : undefined}
+        onStartCall={isDM ? startCall : undefined}
         callActive={!!activeCall}
       />
       <ScrollArea className="flex-1 overscroll-contain relative [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]>div]:!min-w-0 [&>[data-radix-scroll-area-viewport]>div]:!w-full" ref={scrollAreaRef} onScrollCapture={handleScroll}>
@@ -3132,19 +3095,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           </Button>
         )}
       </ScrollArea>
-      {activeCall && (activeCall.conversationId === conversationIdProp || activeCall.channelId === conversationIdProp) && (
-        <CallView
-          tokenRequest={activeCall.channelId ? { channel_id: activeCall.channelId } : { conversation_id: activeCall.conversationId }}
-          startWithVideo={activeCall.video}
-          otherUserName={otherUser?.display_name || otherUser?.username || "Someone"}
-          onEnd={endCall}
-          onRemoteJoined={() => {
-            ringbackStopRef.current?.();
-            ringbackStopRef.current = null;
-          }}
-        />
-      )}
-      {isVoiceChannel && !activeCall && (
+      {isVoiceChannel && activeCall?.channelId !== conversationIdProp && (
         <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/15">
             <Volume2 className="h-8 w-8 text-primary" />
@@ -3153,34 +3104,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           <p className="text-sm text-muted-foreground">
             {(channelInfo?.voice_occupants?.length || 0)} connected
           </p>
-          <Button onClick={() => conversationIdProp && startVoiceCall(conversationIdProp)}>
+          <Button onClick={() => conversationIdProp && joinVoice(conversationIdProp, channelInfo?.name || "Voice channel")}>
             <Phone className="mr-2 h-4 w-4" /> Join voice
           </Button>
-        </div>
-      )}
-      {incomingCall && incomingCall.conversationId === conversationIdProp && !activeCall && (
-        <div className="absolute bottom-24 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-card p-4 shadow-xl">
-          <div className="flex items-center gap-3">
-            <Avatar className="h-11 w-11 flex-shrink-0">
-              <AvatarImage src={otherUser?.avatar_url || undefined} />
-              <AvatarFallback>{otherUser?.username?.[0]?.toUpperCase() || "?"}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0 flex-1">
-              <p className="truncate font-semibold">{incomingCall.name || otherUser?.display_name || otherUser?.username || "Someone"}</p>
-              <p className="animate-pulse text-xs text-muted-foreground">
-                Incoming {incomingCall.video ? "video" : "voice"} call…
-              </p>
-            </div>
-          </div>
-          <div className="mt-4 flex gap-2">
-            <Button variant="destructive" className="flex-1" onClick={declineIncomingCall}>
-              <PhoneOff className="mr-2 h-4 w-4" /> Decline
-            </Button>
-            <Button className="flex-1 bg-emerald-600 text-white hover:bg-emerald-500" onClick={acceptIncomingCall}>
-              {incomingCall.video ? <Video className="mr-2 h-4 w-4" /> : <Phone className="mr-2 h-4 w-4" />}
-              Answer
-            </Button>
-          </div>
         </div>
       )}
 

@@ -488,6 +488,39 @@ export function createApp() {
             credential: process.env.TURN_PASSWORD || '',
           }
         : null;
+      // Caller starting a DM/group call: ring the other members' devices via
+      // FCM so the incoming-call screen appears even with the app closed.
+      // Fire-and-forget: call setup must never fail because push did.
+      if (body.initiator === true && conversationId && (room.startsWith('dm:') || room.startsWith('gc:'))) {
+        try {
+          const [memberRows] = await pool.execute(
+            'SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?',
+            [conversationId, req.user.id],
+          );
+          const otherIds = memberRows.map((r) => r.user_id).filter(Boolean);
+          if (otherIds.length) {
+            const [tokRows] = await pool.execute(
+              `SELECT token FROM native_push_tokens WHERE user_id IN (${otherIds.map(() => '?').join(',')}) AND enabled = TRUE`,
+              otherIds,
+            );
+            const tokens = tokRows.map((r) => r.token).filter(Boolean);
+            if (tokens.length) {
+              const callerName = req.user.display_name || req.user.username || 'Someone';
+              await deliverFcmJob({
+                tokens,
+                title: callerName,
+                message: body.video === true ? 'Incoming video call…' : 'Incoming voice call…',
+                data: {
+                  type: 'incoming_call',
+                  conversation_id: conversationId,
+                  video: body.video === true ? 'true' : 'false',
+                  caller_name: callerName,
+                },
+              });
+            }
+          }
+        } catch { void 0; }
+      }
       res.json({ token: `${unsigned}.${signature}`, url: lkUrl, turn });
     } catch {
       res.status(500).json({ error: 'Could not start the call.' });

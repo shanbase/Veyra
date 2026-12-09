@@ -1,4 +1,4 @@
-const { app, BrowserWindow, shell, ipcMain, safeStorage, Notification } = require('electron');
+const { app, BrowserWindow, shell, ipcMain, safeStorage, Notification, session } = require('electron');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -333,6 +333,22 @@ function createWindow() {
 app.whenReady().then(async () => {
   if (!hasSingleInstanceLock) return;
   if (!app.isDefaultProtocolClient('veyra')) app.setAsDefaultProtocolClient('veyra');
+  // Voice/video calls need camera+mic: Chromium denies media by default in
+  // Electron unless the session grants it. Only grant for our own app origins.
+  const mediaAllowed = (details) => {
+    try {
+      const origin = new URL(details?.requestingUrl || details?.securityOrigin || '').origin;
+      return APP_ORIGINS.has(origin);
+    } catch {
+      return false;
+    }
+  };
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback, details) => {
+    callback(permission === 'media' ? mediaAllowed(details) : false);
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission, _origin, details) => {
+    return permission === 'media' ? mediaAllowed(details) : false;
+  });
   createWindow();
   // No automatic update checks — the user triggers them from Settings. The
   // shell only needs a new binary for native changes anyway.
