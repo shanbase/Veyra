@@ -60,12 +60,17 @@ export function visibleServerChannels(channels: ServerChannel[]): ServerChannel[
 export function pickServerLandingChannel(
   channels: ServerChannel[],
   rememberedChannelId: string | null | undefined,
+  serverRememberedChannelId?: string | null,
 ): ServerChannel | null {
   const visible = visibleServerChannels(channels);
   if (visible.length === 0) return null;
   if (rememberedChannelId) {
     const remembered = visible.find((c) => c.id === rememberedChannelId);
     if (remembered) return remembered;
+  }
+  if (serverRememberedChannelId) {
+    const serverRemembered = visible.find((c) => c.id === serverRememberedChannelId);
+    if (serverRemembered) return serverRemembered;
   }
   const general = visible.find((c) => c.name.trim().toLowerCase() === "general");
   if (general) return general;

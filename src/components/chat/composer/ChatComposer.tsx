@@ -13,7 +13,7 @@ import type { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { AutoResizeTextarea } from "./AutoResizeTextarea";
 import { ComposerEmojiPreview } from "./ComposerEmojiPreview";
 import { VoiceRecordingIndicator } from "./VoiceRecordingIndicator";
-import { MentionAutocomplete, type MentionCandidate } from "./MentionAutocomplete";
+import { MentionAutocomplete, type MentionCandidate, type MentionChannelCandidate, type MentionRoleCandidate } from "./MentionAutocomplete";
 import { EmojiAutocomplete } from "./EmojiAutocomplete";
 import { LazyExpressionPicker } from "./LazyFullEmojiPicker";
 import { GifPicker } from "./GifPicker";
@@ -25,6 +25,7 @@ import type { MediaPreview } from "./attachments";
 
 interface ChatComposerProps {
   canPost: boolean;
+  disabledReason?: string;
   isMobile: boolean;
   isDM: boolean;
   isGroupConv: boolean;
@@ -53,16 +54,20 @@ interface ChatComposerProps {
   onGifSelect: (gif: GifItem) => void;
   onStickerSelect?: (sticker: ServerSticker) => void;
   dmMembers: MentionCandidate[];
+  mentionRoles?: MentionRoleCandidate[];
+  mentionChannels?: MentionChannelCandidate[];
   allowEveryoneMentions: boolean;
   customEmojis?: Record<string, string>;
   onSubmit: (e: React.FormEvent) => void;
 }
 
 const MENTION_RE = /(?:^|[^A-Za-z0-9_])@([A-Za-z0-9_]{0,32})$/;
+const CHANNEL_RE = /(?:^|[^A-Za-z0-9_])#([A-Za-z0-9_-]{0,100})$/;
 const EMOJI_RE = /(?:^|\s):([a-z0-9_]{2,32})$/;
 
 export function ChatComposer({
   canPost,
+  disabledReason,
   isMobile,
   isDM,
   isGroupConv,
@@ -91,11 +96,13 @@ export function ChatComposer({
   onGifSelect,
   onStickerSelect,
   dmMembers,
+  mentionRoles = [],
+  mentionChannels = [],
   allowEveryoneMentions,
   customEmojis,
   onSubmit,
 }: ChatComposerProps) {
-  const [mentionState, setMentionState] = useState<{ start: number; query: string } | null>(null);
+  const [mentionState, setMentionState] = useState<{ start: number; query: string; kind: "mention" | "channel" } | null>(null);
   const [emojiState, setEmojiState] = useState<{ start: number; query: string } | null>(null);
   const [expressionOpen, setExpressionOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -114,9 +121,15 @@ export function ChatComposer({
 
   const detectTriggers = (text: string, caret: number) => {
     const before = text.slice(0, caret);
+    const cm = before.match(CHANNEL_RE);
+    if (cm && mentionChannels.length > 0) {
+      setMentionState({ start: caret - cm[1].length - 1, query: cm[1], kind: "channel" });
+      setEmojiState(null);
+      return;
+    }
     const mm = before.match(MENTION_RE);
     if (mm) {
-      setMentionState({ start: caret - mm[1].length - 1, query: mm[1] });
+      setMentionState({ start: caret - mm[1].length - 1, query: mm[1], kind: "mention" });
       setEmojiState(null);
       return;
     }
@@ -193,7 +206,7 @@ export function ChatComposer({
     <form onSubmit={onSubmit} className="mx-2 mt-2 mb-[max(0.5rem,env(safe-area-inset-bottom))] sm:m-3 sm:mt-0 flex-shrink-0">
       {!canPost ? (
         <div className="text-center text-sm text-muted-foreground py-2">
-          Only admins can post in this channel.
+          {disabledReason || "Only admins can post in this channel."}
         </div>
       ) : null}
       {canPost && replyingTo && (
@@ -372,6 +385,9 @@ export function ChatComposer({
                 query={mentionState.query}
                 scope={mentionScope}
                 dmMembers={dmMembers}
+                mentionRoles={mentionRoles}
+                mentionChannels={mentionChannels}
+                mode={mentionState.kind}
                 allowEveryone={allowEveryoneMentions}
                 anchorEl={textareaRef.current}
                 registerKeyHandler={(h) => {
@@ -384,7 +400,7 @@ export function ChatComposer({
                   const queryLen = mentionState.query.length;
                   const before = value.slice(0, start);
                   const after = value.slice(start + 1 + queryLen);
-                  const insert = `@${mention} `;
+                  const insert = mention.startsWith("<") ? `${mention} ` : `@${mention} `;
                   const next = before + insert + after;
                   onValueChange(next);
                   setMentionState(null);

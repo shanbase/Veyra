@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -8,7 +8,11 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, Plus, Trash2, ShieldCheck, ChevronLeft, GripVertical, ArrowUpDown, Users, Palette, Lock, Search } from "lucide-react";
+import { Loader2, Plus, Trash2, ShieldCheck, ChevronLeft, GripVertical, ArrowUpDown, Users, Palette, Lock, Search, ImagePlus } from "lucide-react";
+import { useAuth } from "@/hooks/useAuth";
+import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
+import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
+import { compressImageForUpload } from "@/lib/media/imageCompress";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
 import {
@@ -90,6 +94,7 @@ interface RoleFormState {
   id: string | null;
   name: string;
   color: string | null;
+  icon_url: string | null;
   permissions: bigint;
   hoist: boolean;
   mentionable: boolean;
@@ -105,6 +110,32 @@ type EditorTab = "display" | "permissions" | "members";
 
 function memberCount(detail: ServerDetail, roleId: string): number {
   return detail.members.filter((m) => (m.role_ids || []).includes(roleId)).length;
+}
+
+function RoleListIcon({ role }: { role: ServerRole }) {
+  const signed = useSignedChatUrl(role.icon_url || null);
+  if (signed) {
+    return <img src={signed} alt="" className="h-4 w-4 flex-shrink-0 rounded-full object-cover border border-black/10" />;
+  }
+  return (
+    <span
+      className="h-4 w-4 rounded-full flex-shrink-0 border border-black/10"
+      style={{ backgroundColor: role.color || "#99aab5" }}
+    />
+  );
+}
+
+function RoleIconPreview({ iconUrl, color }: { iconUrl: string | null; color: string | null }) {
+  const signed = useSignedChatUrl(iconUrl);
+  if (signed) {
+    return <img src={signed} alt="" className="h-11 w-11 flex-shrink-0 rounded-full object-cover border border-border" />;
+  }
+  return (
+    <span
+      className="h-11 w-11 flex-shrink-0 rounded-full border border-border"
+      style={{ backgroundColor: color || "#99aab5" }}
+    />
+  );
 }
 
 function SortableRoleRow({
@@ -157,10 +188,7 @@ function SortableRoleRow({
         onClick={onSelect}
         className="flex flex-1 items-center gap-2.5 py-2 text-left min-w-0"
       >
-        <span
-          className="h-4 w-4 rounded-full flex-shrink-0 border border-black/10"
-          style={{ backgroundColor: role.color || "#99aab5" }}
-        />
+        <RoleListIcon role={role} />
         <span className="flex-1 min-w-0">
           <span className="block text-sm font-medium truncate">{role.name}</span>
           <span className="block text-[11px] text-muted-foreground">
@@ -179,6 +207,9 @@ function SortableRoleRow({
 
 export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps) {
   const isMobile = useIsMobile();
+  const { user } = useAuth();
+  const iconInputRef = useRef<HTMLInputElement>(null);
+  const [iconUploading, setIconUploading] = useState(false);
   const [roles, setRoles] = useState<ServerRole[]>(detail.roles);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [form, setForm] = useState<RoleFormState | null>(null);
@@ -262,7 +293,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
     setSelectedId(role.id);
     setTab("display");
     setForm({
-      id: role.id, name: role.name, color: role.color,
+      id: role.id, name: role.name, color: role.color, icon_url: role.icon_url || null,
       permissions: permBits(role.permissions), hoist: role.hoist, mentionable: role.mentionable,
     });
     setDirty(false);
@@ -273,7 +304,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
     setSelectedId(everyoneRole.id);
     setTab("permissions");
     setForm({
-      id: everyoneRole.id, name: everyoneRole.name, color: everyoneRole.color,
+      id: everyoneRole.id, name: everyoneRole.name, color: everyoneRole.color, icon_url: everyoneRole.icon_url || null,
       permissions: permBits(everyoneRole.permissions), hoist: everyoneRole.hoist, mentionable: everyoneRole.mentionable,
     });
     setDirty(false);
@@ -282,7 +313,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
   const startCreate = () => {
     setSelectedId(null);
     setTab("display");
-    setForm({ id: null, name: "", color: null, permissions: 0n, hoist: false, mentionable: false });
+    setForm({ id: null, name: "", color: null, icon_url: null, permissions: 0n, hoist: false, mentionable: false });
     setDirty(true);
   };
 
@@ -296,6 +327,23 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
   const update = (patch: Partial<RoleFormState>) => {
     setForm((f) => (f ? { ...f, ...patch } : f));
     setDirty(true);
+  };
+
+  const handleIconPick = async (file: File | undefined) => {
+    if (!file || !user?.id) return;
+    setIconUploading(true);
+    try {
+      const compressed = await compressImageForUpload(file);
+      const ext = compressed.name.split(".").pop() || "webp";
+      const fileName = `${user.id}/global/role-icons/${Date.now()}-${Math.random().toString(36).slice(2)}.${ext}`;
+      const url = await uploadChatMedia("chat-images", fileName, compressed);
+      update({ icon_url: url });
+    } catch (error: any) {
+      toast({ title: "Role icon upload failed", description: error.message, variant: "destructive" });
+    } finally {
+      setIconUploading(false);
+      if (iconInputRef.current) iconInputRef.current.value = "";
+    }
   };
 
   const handleDragEnd = async (event: DragEndEvent) => {
@@ -348,6 +396,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
         await updateServerRole(form.id, {
           name,
           color: form.color,
+          icon_url: form.icon_url,
           permissions: form.permissions.toString(),
           hoist: form.hoist,
           mentionable: form.mentionable,
@@ -356,6 +405,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
       } else {
         await createServerRole(detail.server.id, name, {
           color: form.color || undefined,
+          icon_url: form.icon_url || undefined,
           permissions: form.permissions.toString(),
           hoist: form.hoist,
           mentionable: form.mentionable,
@@ -475,6 +525,43 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
                 ))}
               </div>
             </div>
+          </div>
+          <div className="flex items-center gap-4 rounded-lg border border-border p-3">
+            <RoleIconPreview iconUrl={form.icon_url} color={form.color} />
+            <div className="flex-1 min-w-0">
+              <Label className="text-sm font-medium">Role Icon</Label>
+              <p className="text-xs text-muted-foreground">
+                Shown next to this role in the member list and role mentions.
+              </p>
+            </div>
+            <input
+              ref={iconInputRef}
+              type="file"
+              accept="image/*"
+              className="hidden"
+              onChange={(e) => void handleIconPick(e.target.files?.[0])}
+            />
+            {form.icon_url && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={!canManage || iconUploading}
+                onClick={() => update({ icon_url: null })}
+              >
+                <Trash2 className="h-3.5 w-3.5 mr-1" /> Remove
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={!canManage || iconUploading}
+              onClick={() => iconInputRef.current?.click()}
+            >
+              {iconUploading ? <Loader2 className="h-3.5 w-3.5 mr-1 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5 mr-1" />}
+              {form.icon_url ? "Change" : "Upload"}
+            </Button>
           </div>
           <div className="space-y-2.5">
             <label className={cn("flex items-start gap-2.5 text-sm", canManage ? "cursor-pointer" : "opacity-60")}>

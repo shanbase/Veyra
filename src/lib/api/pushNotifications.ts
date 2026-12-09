@@ -68,6 +68,18 @@ export async function registerNativePush(userId: string): Promise<void> {
     await PushNotifications.addListener("registrationError", (error) => {
       console.warn("Push registration failed:", error);
     });
+    await PushNotifications.addListener("pushNotificationActionPerformed", (action) => {
+      const data = (action.notification?.data || {}) as Record<string, string | undefined>;
+      const type = data.type || "";
+      let url = "/chat";
+      if (type === "friend_request" || type === "friend_accepted") url = "/friends";
+      else if (type === "message_request" || type === "message_request_accepted") url = data.conversation_id ? `/chat?c=${data.conversation_id}` : "/message-requests";
+      else if (type === "announcement") url = data.server_id && data.channel_id ? `/s/${data.server_id}?ch=${data.channel_id}` : "/announcements";
+      else if (data.server_id && data.channel_id) url = `/s/${data.server_id}?ch=${data.channel_id}`;
+      else if (data.conversation_id) url = `/chat?c=${data.conversation_id}`;
+      else if (data.channel === "global") url = "/global-chat";
+      window.dispatchEvent(new CustomEvent("veyra:push-open", { detail: { url } }));
+    });
     await PushNotifications.register();
   } catch (error) {
     console.warn("Push notifications unavailable:", error);

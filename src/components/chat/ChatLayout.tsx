@@ -14,6 +14,8 @@ import { useServerBundle } from "@/hooks/useServerBundle";
 import {
   getLastChannelId, pickServerLandingChannel, setLastChannelId, visibleServerChannels,
 } from "@/lib/chat/lastChannel";
+import { setLastChannel } from "@/lib/chat/servers";
+import { getCachedMyServers } from "@/lib/chat/serverCache";
 import { BootScreen } from "@/components/BootScreen";
 import UsernameSetupGate from "@/components/UsernameSetupGate";
 
@@ -95,8 +97,27 @@ export default function ChatLayout() {
   useEffect(() => {
     if (serverId && channelId && user?.id) {
       setLastChannelId(user.id, serverId, channelId);
+      void setLastChannel(serverId, channelId).catch(() => { void 0; });
     }
   }, [serverId, channelId, user?.id]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const id = (e as CustomEvent).detail?.channelId as string | undefined;
+      if (id && serverId) setSearchParams({ ch: id }, { replace: true });
+    };
+    window.addEventListener("veyra:open-channel", handler);
+    return () => window.removeEventListener("veyra:open-channel", handler);
+  }, [serverId, setSearchParams]);
+
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const url = (e as CustomEvent).detail?.url as string | undefined;
+      if (url) navigate(url);
+    };
+    window.addEventListener("veyra:push-open", handler);
+    return () => window.removeEventListener("veyra:push-open", handler);
+  }, [navigate]);
 
   useEffect(() => {
     if (!serverId || !user?.id) return;
@@ -110,6 +131,7 @@ export default function ChatLayout() {
           const target = pickServerLandingChannel(
             serverBundle.channels,
             getLastChannelId(user.id, serverId),
+            getCachedMyServers()?.find((s) => s.id === serverId)?.last_channel_id ?? null,
           );
           if (target && target.id !== channelId) {
             setSearchParams({ ch: target.id }, { replace: true });
@@ -125,6 +147,7 @@ export default function ChatLayout() {
     const target = pickServerLandingChannel(
       serverBundle.channels,
       getLastChannelId(user.id, serverId),
+            getCachedMyServers()?.find((s) => s.id === serverId)?.last_channel_id ?? null,
     );
     if (target) {
       setSearchParams({ ch: target.id }, { replace: true });
@@ -273,7 +296,10 @@ export default function ChatLayout() {
                     className="fixed inset-0 z-40 bg-black/60 animate-in fade-in-0 duration-200"
                     onClick={() => setMobileNavOpen(false)}
                   />
-                  <div className="fixed inset-y-0 left-0 z-50 w-[280px] max-w-[85vw] bg-sidebar border-r border-sidebar-border shadow-xl animate-in slide-in-from-left duration-200 flex flex-col pt-[env(safe-area-inset-top)]">
+                  <div className="fixed inset-y-0 left-0 z-50 w-[312px] max-w-[92vw] bg-sidebar border-r border-sidebar-border shadow-xl animate-in slide-in-from-left duration-200 flex pt-[env(safe-area-inset-top)]">
+                    <div className="w-[72px] flex-shrink-0 overflow-hidden border-r border-sidebar-border">
+                      <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
+                    </div>
                     <ServerSidebar
                       serverId={serverId}
                       selectedChannelId={channelId}

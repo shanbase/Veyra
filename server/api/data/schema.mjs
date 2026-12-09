@@ -5,7 +5,7 @@ export const TABLES = new Set([
   'admin_logs', 'announcement_messages', 'blocked_users', 'ignored_users', 'conversation_members',
   'conversations', 'friend_requests', 'global_messages', 'message_reactions',
   'messages', 'message_reports', 'native_push_tokens', 'notification_digest_state',
-  'notification_preferences', 'pinned_conversations',
+  'notification_preferences', 'pinned_conversations', 'user_notifications',
   'poll_options', 'poll_votes', 'polls', 'profiles', 'user_roles',
   'profile_links', 'profile_friend_codes',
   'servers', 'server_members', 'server_roles', 'server_member_roles',

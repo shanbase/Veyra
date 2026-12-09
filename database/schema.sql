@@ -291,17 +291,19 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
   ntfy_topic VARCHAR(255) NULL,
   dm_mode VARCHAR(16) NOT NULL DEFAULT 'every',
   dm_custom_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-  dm_title_template VARCHAR(255) NOT NULL DEFAULT 'New message from {sender}',
+  dm_title_template VARCHAR(255) NOT NULL DEFAULT 'New message from {user}',
   dm_body_template TEXT NOT NULL DEFAULT '{message}',
   global_mode VARCHAR(16) NOT NULL DEFAULT 'off',
   global_custom_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   global_title_template VARCHAR(255) NOT NULL DEFAULT 'New message in global chat',
-  global_body_template TEXT NOT NULL DEFAULT '{sender}: {message}',
+  global_body_template TEXT NOT NULL DEFAULT '{user}: {message}',
   announcement_mode VARCHAR(16) NOT NULL DEFAULT 'every',
   announcement_custom_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   announcement_title_template VARCHAR(255) NOT NULL DEFAULT 'New announcement',
   announcement_body_template TEXT NOT NULL DEFAULT '{message}',
   digest_cooldown_minutes INT NOT NULL DEFAULT 15,
+  friend_request_notifications BOOLEAN NOT NULL DEFAULT TRUE,
+  message_request_notifications BOOLEAN NOT NULL DEFAULT TRUE,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   CONSTRAINT fk_notification_preferences_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
@@ -313,6 +315,26 @@ CREATE TABLE IF NOT EXISTS notification_digest_state (
   last_notified_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   PRIMARY KEY (user_id, channel_key),
   CONSTRAINT fk_notification_digest_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS user_notifications (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  user_id CHAR(36) NOT NULL,
+  actor_id CHAR(36) NULL,
+  type VARCHAR(32) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  body TEXT NOT NULL,
+  conversation_id CHAR(36) NULL,
+  server_id CHAR(36) NULL,
+  channel_id CHAR(36) NULL,
+  friend_request_id CHAR(36) NULL,
+  message_id CHAR(36) NULL,
+  read_at DATETIME(3) NULL,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_user_notifications_user_created (user_id, created_at),
+  KEY idx_user_notifications_user_unread (user_id, read_at),
+  CONSTRAINT fk_user_notifications_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_user_notifications_actor FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS native_push_tokens (
@@ -348,6 +370,8 @@ CREATE TABLE IF NOT EXISTS dm_pairs (
 ALTER TABLE message_reactions DROP FOREIGN KEY IF EXISTS fk_reactions_message;
 ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS global_muted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS friend_request_notifications BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS message_request_notifications BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE messages ADD KEY IF NOT EXISTS idx_messages_conversation_read (conversation_id, read_at);
 
 -- Backfill dm_pairs for existing 1:1 conversations so ensureDirectMessage can
@@ -455,6 +479,9 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INT NOT NULL DEFAULT
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id CHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_message_request BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS rate_limit_per_user INT NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_announcement BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS allow_message_requests BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS tag_server_id CHAR(36) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS banner_gradient VARCHAR(64) NULL;
@@ -463,9 +490,22 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS traits TEXT NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_name VARCHAR(4) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_badge VARCHAR(16) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_color VARCHAR(16) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS closed_at DATETIME(3) NULL;
 ALTER TABLE messages ADD INDEX IF NOT EXISTS idx_messages_created (created_at);
 ALTER TABLE profiles ADD INDEX IF NOT EXISTS idx_profiles_created (created_at);
+
+CREATE TABLE IF NOT EXISTS user_server_state (
+  user_id CHAR(36) NOT NULL,
+  server_id CHAR(36) NOT NULL,
+  last_channel_id CHAR(36) NULL,
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (user_id, server_id),
+  KEY idx_uss_server (server_id),
+  CONSTRAINT fk_uss_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_uss_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_uss_channel FOREIGN KEY (last_channel_id) REFERENCES conversations(id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 CREATE TABLE IF NOT EXISTS server_bans (
   id CHAR(36) NOT NULL PRIMARY KEY,
@@ -501,12 +541,25 @@ CREATE TABLE IF NOT EXISTS servers (
   tag_name VARCHAR(4) NULL,
   tag_badge VARCHAR(16) NULL,
   tag_color VARCHAR(16) NULL,
+  is_public BOOLEAN NOT NULL DEFAULT FALSE,
+  verification_level SMALLINT NOT NULL DEFAULT 0,
+  default_message_notifications SMALLINT NOT NULL DEFAULT 0,
+  explicit_content_filter SMALLINT NOT NULL DEFAULT 0,
+  age_restricted BOOLEAN NOT NULL DEFAULT FALSE,
+  system_channel_id CHAR(36) NULL,
+  rules_channel_id CHAR(36) NULL,
   owner_id CHAR(36) NULL,
   created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   KEY idx_servers_owner (owner_id),
   CONSTRAINT fk_servers_owner FOREIGN KEY (owner_id) REFERENCES profiles(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS verification_level SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS default_message_notifications SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS explicit_content_filter SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS age_restricted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS system_channel_id CHAR(36) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS rules_channel_id CHAR(36) NULL;
 
 CREATE TABLE IF NOT EXISTS server_members (
   id CHAR(36) NOT NULL PRIMARY KEY,
@@ -519,12 +572,18 @@ CREATE TABLE IF NOT EXISTS server_members (
   CONSTRAINT fk_server_members_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
   CONSTRAINT fk_server_members_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE server_members ADD COLUMN IF NOT EXISTS position INT NOT NULL DEFAULT 0;
+UPDATE server_members sm
+JOIN (SELECT server_id, MAX(position) AS mp FROM server_members GROUP BY server_id) guard ON guard.server_id = sm.server_id AND guard.mp = 0
+JOIN (SELECT id, ROW_NUMBER() OVER (PARTITION BY server_id ORDER BY joined_at ASC, id ASC) AS rn FROM server_members) numbered ON numbered.id = sm.id
+SET sm.position = numbered.rn;
 
 CREATE TABLE IF NOT EXISTS server_roles (
   id CHAR(36) NOT NULL PRIMARY KEY,
   server_id CHAR(36) NOT NULL,
   name VARCHAR(100) NOT NULL,
   color VARCHAR(9) NULL,
+  icon_url TEXT NULL,
   permissions BIGINT NOT NULL DEFAULT 0,
   position INT NOT NULL DEFAULT 0,
   hoist TINYINT(1) NOT NULL DEFAULT 0,
@@ -534,6 +593,7 @@ CREATE TABLE IF NOT EXISTS server_roles (
   KEY idx_server_roles_server (server_id, position),
   CONSTRAINT fk_server_roles_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+ALTER TABLE server_roles ADD COLUMN IF NOT EXISTS icon_url TEXT NULL;
 
 CREATE TABLE IF NOT EXISTS server_member_roles (
   id CHAR(36) NOT NULL PRIMARY KEY,

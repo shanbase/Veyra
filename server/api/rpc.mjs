@@ -3,7 +3,7 @@ import { userDmList, userGroupList, userConversationLists, createGroupChat, rena
 import { ensureDirectMessage, getOrCreateRequestDm, getUserMessageRequests, respondMessageRequest, closeDm } from './rpc/dm.mjs';
 import { getOrCreateFriendCode, rotateFriendCode, setFriendCodeAutoAccept, revokeFriendCode, redeemFriendCode } from './rpc/friend-codes.mjs';
 import { createPoll, finalizePoll } from './rpc/polls.mjs';
-import { markMessage, markConversationRead, markConversationDelivered, markGlobalMentionsRead } from './rpc/receipts.mjs';
+import { markMessage, markConversationRead, markConversationDelivered, markGlobalMentionsRead, markCategoryRead } from './rpc/receipts.mjs';
 import { getUserRoleForAdmin, getAdminAnalyticsCounts, getAdminDailyStats, getAdminTopUsers, adminSetProfileBadges } from './rpc/admin.mjs';
 import {
   createServer, listMyServers, getServer, updateServer, deleteServer,
@@ -16,7 +16,8 @@ import {
   setChannelOverwrite, deleteChannelOverwrite, createThread, listChannelOverwrites,
   listServerEmojis, createServerEmoji, deleteServerEmoji, listServerAuditLog,
   listServerStickers, createServerSticker, deleteServerSticker, listMyExpressions,
-  reorderServerLayout,
+  reorderServerLayout, listPublicServers, joinPublicServer, deleteServerMessage, setServerMessagePinned,
+  reorderMyServers, setLastChannel,
   setCategoryOverwrite, listCategoryOverwrites, deleteCategoryOverwrite,
 } from './rpc/servers.mjs';
 
@@ -46,6 +47,7 @@ export async function callRpc(userId, name, args = {}) {
     case 'mark_message_read': return markMessage(userId, args._message_id, 'read_at');
     case 'mark_message_delivered': return markMessage(userId, args._message_id, 'delivered_at');
     case 'mark_conversation_read': return markConversationRead(userId, args._conversation_id);
+    case 'mark_category_read': return markCategoryRead(userId, args._server_id, args._category_id);
     case 'mark_conversation_delivered': return markConversationDelivered(userId, args._conversation_id);
     case 'mark_global_mentions_read': return markGlobalMentionsRead(userId);
     case 'create_poll': return createPoll(userId, args);
@@ -58,6 +60,8 @@ export async function callRpc(userId, name, args = {}) {
     case 'admin_set_profile_badges': return adminSetProfileBadges(userId, args._target_user_id, args._badges);
     case 'create_server': return createServer(userId, args._name, args._icon_url || null, args._template || null);
     case 'list_my_servers': return listMyServers(userId);
+    case 'reorder_my_servers': return reorderMyServers(userId, args._server_ids);
+    case 'set_last_channel': return setLastChannel(userId, args._server_id, args._channel_id || null);
     case 'get_server': return getServer(userId, args._server_id);
     case 'update_server': return updateServer(userId, args._server_id, args._fields || {});
     case 'delete_server': return deleteServer(userId, args._server_id);
@@ -72,6 +76,8 @@ export async function callRpc(userId, name, args = {}) {
     case 'list_server_invites': return listInvites(userId, args._server_id);
     case 'revoke_server_invite': return revokeInvite(userId, args._invite_id);
     case 'join_server_by_code': return joinServerByCode(userId, args._code, args._channel_id || null);
+    case 'list_public_servers': return listPublicServers(userId);
+    case 'join_public_server': return joinPublicServer(userId, args._server_id);
     case 'leave_server': return leaveServer(userId, args._server_id);
     case 'create_server_role': return createRole(userId, args._server_id, args._name, args._options || {});
     case 'update_server_role': return updateRole(userId, args._role_id, args._fields || {});
@@ -91,7 +97,9 @@ export async function callRpc(userId, name, args = {}) {
     case 'transfer_server_ownership': return transferServerOwnership(userId, args._server_id, args._user_id);
     case 'set_channel_overwrite': return setChannelOverwrite(userId, args._channel_id, args._target || {}, args._allow || 0, args._deny || 0);
     case 'delete_channel_overwrite': return deleteChannelOverwrite(userId, args._overwrite_id);
-    case 'create_thread': return createThread(userId, args._message_id);
+    case 'create_thread': return createThread(userId, args._message_id, args._options || {});
+    case 'delete_server_message': return deleteServerMessage(userId, args._message_id);
+    case 'set_message_pinned': return setServerMessagePinned(userId, args._message_id, args._pinned);
     case 'list_channel_overwrites': return listChannelOverwrites(userId, args._channel_id);
     case 'list_server_emojis': return listServerEmojis(userId, args._server_id);
     case 'create_server_emoji': return createServerEmoji(userId, args._server_id, args._name, args._url);

@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { pool, readPool } from '../../core/db.mjs';
 import { ensureDirectMessage } from '../rpc.mjs';
-import { notifyNewMessage } from '../../services/notifications.mjs';
+import { computeChannelPermissions, hasPerm, isTimedOut, PERMISSIONS } from '../rpc/permissions.mjs';
+import { notifyNewMessage, notifyFriendRequestReceived, notifyFriendRequestAccepted } from '../../services/notifications.mjs';
 import { bumpThreadReplyCount } from '../../services/threads.mjs';
 import { invalidateUserRole } from '../../services/redis.mjs';
 import { encryptRowForTable } from '../../services/encryption.mjs';
@@ -112,6 +113,15 @@ export async function queryDataUncached(userId, payload) {
         }
       }
     }
+    if (table === 'friend_requests') {
+      for (const row of persistedRows) {
+        if ((row.status || 'pending') === 'pending') {
+          void notifyFriendRequestReceived(row).catch((error) => console.error('Friend request notification failed:', error));
+        } else if (row.status === 'accepted') {
+          void notifyFriendRequestAccepted(row.sender_id, row.receiver_id, row.id || null).catch((error) => console.error('Friend acceptance notification failed:', error));
+        }
+      }
+    }
     if (table === 'user_roles') await invalidateUserRole(...rows.map((row) => row.user_id));
     const allQueued = queuedResponses.length > 0 && inserted.length === 0;
     return { data: payload.single ? rows[0] ?? null : rows, count: rows.length, ...(allQueued ? { queued: true } : {}) };
@@ -137,11 +147,29 @@ export async function queryDataUncached(userId, payload) {
       polls: ['created_by', 'conversation_id'], poll_options: ['poll_id'],
       poll_votes: ['poll_id', 'option_id', 'user_id'], notification_preferences: ['user_id'],
       notification_digest_state: ['user_id', 'channel_key'], native_push_tokens: ['user_id'],
+      user_notifications: ['id', 'user_id', 'actor_id', 'type', 'title', 'body', 'conversation_id', 'server_id', 'channel_id', 'friend_request_id', 'message_id', 'created_at'],
       profile_links: ['id', 'user_id', 'created_at'], profile_friend_codes: ['id', 'user_id', 'created_at'],
     };
     for (const column of protectedByTable[table] || []) protectedColumns.add(column);
     if (keys.some((key) => protectedColumns.has(key))) throw new Error('This field cannot be changed.');
     if (MESSAGE_TABLES.has(table) && !messagePayloadAllowed(patch)) throw new Error('Message content is too large.');
+    if (table === 'messages' && ('content' in patch || 'image_url' in patch)) {
+      const [editConvs] = await pool.execute(`SELECT DISTINCT t.conversation_id FROM \`${table}\` t WHERE ${whereSql}`, whereArgs);
+      for (const editConv of editConvs) {
+        const [convRows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [editConv.conversation_id]);
+        const editServerId = convRows[0]?.server_id;
+        if (!editServerId) continue;
+        if (await isTimedOut(userId, editServerId)) throw new Error('You are timed out and cannot edit messages.');
+        const bits = await computeChannelPermissions(userId, editConv.conversation_id);
+        if (!hasPerm(bits, PERMISSIONS.VIEW_CHANNEL) || !hasPerm(bits, PERMISSIONS.SEND_MESSAGES)) throw new Error('Not allowed to edit this message.');
+        if ('image_url' in patch && patch.image_url && !String(patch.image_url).startsWith('expired:') && !hasPerm(bits, PERMISSIONS.ATTACH_FILES)) {
+          throw new Error('Not allowed to edit this message.');
+        }
+        if ('content' in normalizedPatch && typeof normalizedPatch.content === 'string' && /(^|\s)@(everyone|here)(?=$|[^A-Za-z0-9_])/i.test(normalizedPatch.content) && !hasPerm(bits, PERMISSIONS.MENTION_EVERYONE)) {
+          throw new Error('Not allowed to edit this message.');
+        }
+      }
+    }
     if (MESSAGE_TABLES.has(table)) await validateStickerRefs(userId, patch.image_url);
     const [matched] = await pool.execute(`SELECT COUNT(*) AS total FROM \`${table}\` t WHERE ${whereSql}`, whereArgs);
     if (Number(matched[0]?.total || 0) > MAX_WRITE_ROWS) throw new Error('Too many rows match this update.');
@@ -160,7 +188,10 @@ export async function queryDataUncached(userId, payload) {
       const [sessions] = await pool.execute('SELECT token_hash FROM auth_sessions WHERE user_id = ?', [profileId]);
       await invalidateSessionHashes(...sessions.map((row) => row.token_hash));
     }
-    for (const friendship of friendRows) await ensureDirectMessage(friendship.sender_id, friendship.receiver_id);
+    for (const friendship of friendRows) {
+      await ensureDirectMessage(friendship.sender_id, friendship.receiver_id);
+      void notifyFriendRequestAccepted(friendship.sender_id, friendship.receiver_id).catch((error) => console.error('Friend acceptance notification failed:', error));
+    }
     return { data: payload.returning ? await fetchSelection(table, requested, whereSql, whereArgs) : null, count: result.affectedRows };
   }
 

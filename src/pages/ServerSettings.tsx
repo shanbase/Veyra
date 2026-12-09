@@ -89,11 +89,11 @@ export default function ServerSettings() {
   const visibleSections = useMemo(
     () => SECTIONS.filter((s) => {
       switch (s.id) {
-        case "invites": return canInvite || canManageServer;
-        case "roles": return canManageRoles || canManageServer;
+        case "invites": return canInvite;
+        case "roles": return canManageRoles;
         case "emoji": return true; // everyone can view server emoji
         case "audit": return canViewAudit;
-        case "channels": return canManageChannels || canManageServer;
+        case "channels": return canManageChannels;
         case "danger": return true; // everyone can leave; delete is owner-gated inside
         default: return true;
       }
@@ -168,9 +168,9 @@ export default function ServerSettings() {
     const common = { detail, onChanged: () => void refresh() };
     switch (section) {
       case "overview":
-        return <OverviewSection {...common} canManage={canManageServer} />;
+        return <OverviewSection {...common} canManage={canManageServer} channels={channels} />;
       case "invites":
-        return <InvitesSection serverId={serverId} channels={channels} canManage={canInvite || canManageServer} />;
+        return <InvitesSection serverId={serverId} channels={channels} canManage={canInvite} />;
       case "members":
         return (
           <MembersSection
@@ -178,6 +178,7 @@ export default function ServerSettings() {
             canKick={canKick}
             canBan={canBan}
             canTimeout={canTimeout}
+            canManageGuild={canManageServer}
             canManageNicknames={canManageNicknames}
             canManageRoles={canManageRoles}
             isOwner={isOwner}
@@ -186,11 +187,11 @@ export default function ServerSettings() {
           />
         );
       case "roles":
-        return <RolesSection detail={detail} canManage={canManageRoles || canManageServer} onChanged={() => void refresh()} />;
+        return <RolesSection detail={detail} canManage={canManageRoles} onChanged={() => void refresh()} />;
       case "emoji":
-        return <EmojiSection serverId={serverId} canManage={canManageExpressions || canManageServer} />;
+        return <EmojiSection serverId={serverId} canManage={canManageExpressions} />;
       case "stickers":
-        return <StickerSection serverId={serverId} canManage={canManageExpressions || canManageServer} />;
+        return <StickerSection serverId={serverId} canManage={canManageExpressions} />;
       case "audit":
         return <AuditLogSection serverId={serverId} />;
       case "channels":
@@ -199,7 +200,7 @@ export default function ServerSettings() {
             serverId={serverId}
             channels={channels}
             categories={categories}
-            canManage={canManageChannels || canManageServer}
+            canManage={canManageChannels}
             detail={detail}
             onChanged={() => void refresh()}
           />
@@ -211,6 +212,7 @@ export default function ServerSettings() {
             isOwner={isOwner}
             onDeleted={() => navigate("/chat", { replace: true })}
             onLeft={() => navigate("/chat", { replace: true })}
+            onChanged={() => void refresh()}
           />
         );
     }

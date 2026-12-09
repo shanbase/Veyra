@@ -1,6 +1,8 @@
 import { randomUUID, createSign } from 'node:crypto';
 import { pool } from '../core/db.mjs';
 import { enqueueJob } from './queues.mjs';
+import { computeChannelPermissions, hasPerm, PERMISSIONS } from '../api/rpc/permissions.mjs';
+import { publishMariaDbChanges } from '../realtime/realtime.mjs';
 
 const templates = {
   dm: { title: 'New message from {user}', body: '{message}' },
@@ -10,6 +12,133 @@ const templates = {
 
 function render(template, vars) {
   return String(template || '').replace(/\{(\w+)\}/g, (_match, key) => vars[key] ?? '');
+}
+
+function flagOff(value) {
+  return value === false || value === 0 || value === '0';
+}
+
+async function insertNotificationRow({ userId, actorId = null, type, title, body, conversationId = null, serverId = null, channelId = null, friendRequestId = null, messageId = null }) {
+  const id = randomUUID();
+  await pool.execute(
+    'INSERT INTO user_notifications (id, user_id, actor_id, type, title, body, conversation_id, server_id, channel_id, friend_request_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, userId, actorId || null, type, String(title || '').slice(0, 255), String(body || ''), conversationId || null, serverId || null, channelId || null, friendRequestId || null, messageId || null],
+  );
+  void publishMariaDbChanges([{
+    table: 'user_notifications',
+    eventType: 'INSERT',
+    operation: 'insert',
+    keys: { id, user_id: userId },
+    columns: ['id', 'user_id', 'actor_id', 'type', 'title', 'body', 'read_at', 'created_at'],
+  }], actorId || undefined).catch(() => {});
+  return id;
+}
+
+async function actorDisplayName(actorId) {
+  if (!actorId) return 'Someone';
+  try {
+    const [rows] = await pool.execute('SELECT username, display_name FROM profiles WHERE id = ? LIMIT 1', [actorId]);
+    return rows[0]?.display_name || rows[0]?.username || 'Someone';
+  } catch { return 'Someone'; }
+}
+
+async function recipientBlockedOrIgnoredActor(userId, actorId) {
+  if (!actorId) return false;
+  try {
+    const [rows] = await pool.execute(
+      'SELECT 1 FROM blocked_users WHERE blocker_id = ? AND blocked_id = ? UNION SELECT 1 FROM ignored_users WHERE ignorer_id = ? AND ignored_id = ? LIMIT 1',
+      [userId, actorId, userId, actorId],
+    );
+    return rows.length > 0;
+  } catch { return false; }
+}
+
+// File an in-app notification (always, unless blocked/ignored or the social
+// pref is off) and push it to native devices when allowed. Returns the
+// notification id or null when suppressed.
+export async function createUserNotification({ userId, actorId = null, type, title, body, conversationId = null, serverId = null, channelId = null, friendRequestId = null, messageId = null, push = true, bypassDnd = false, data = {} }) {
+  if (!userId || !type || (actorId && actorId === userId)) return null;
+  if (actorId && await recipientBlockedOrIgnoredActor(userId, actorId)) return null;
+  let statusMode = null;
+  try {
+    const [rows] = await pool.execute('SELECT status_mode FROM profiles WHERE id = ? LIMIT 1', [userId]);
+    statusMode = rows[0]?.status_mode || null;
+  } catch { void 0; }
+  try {
+    const [prefs] = await pool.execute('SELECT friend_request_notifications, message_request_notifications FROM notification_preferences WHERE user_id = ? LIMIT 1', [userId]);
+    const pref = prefs[0];
+    if (pref) {
+      if (type.startsWith('friend_') && flagOff(pref.friend_request_notifications)) return null;
+      if (type.startsWith('message_request') && flagOff(pref.message_request_notifications)) return null;
+    }
+  } catch { void 0; }
+  const id = await insertNotificationRow({ userId, actorId, type, title, body, conversationId, serverId, channelId, friendRequestId, messageId });
+  if (!push || (!bypassDnd && statusMode === 'do_not_disturb')) return id;
+  try {
+    const [tokenRows] = await pool.execute('SELECT token FROM native_push_tokens WHERE user_id = ? AND enabled = TRUE', [userId]);
+    const tokens = tokenRows.map((r) => r.token).filter(Boolean);
+    if (tokens.length) {
+      const job = { tokens, title: String(title || '').slice(0, 255), message: String(body || ''), data: { type, notification_id: id, conversation_id: conversationId || '', server_id: serverId || '', channel_id: channelId || '', friend_request_id: friendRequestId || '', sender_id: actorId || '', ...data } };
+      await enqueueJob('notifications.deliver', job, {
+        idempotencyKey: `veyra-notify-${randomUUID()}`,
+        fallback: () => deliverFcmJob(job),
+      });
+    }
+  } catch { void 0; }
+  return id;
+}
+
+export async function notifyFriendRequestReceived(row) {
+  if (!row?.receiver_id || !row?.sender_id) return;
+  if (row.status && row.status !== 'pending') return;
+  const name = await actorDisplayName(row.sender_id);
+  await createUserNotification({
+    userId: row.receiver_id,
+    actorId: row.sender_id,
+    type: 'friend_request',
+    title: 'New friend request',
+    body: `${name} sent you a friend request.`,
+    friendRequestId: row.id || null,
+  });
+}
+
+export async function notifyFriendRequestAccepted(senderId, receiverId, friendRequestId = null) {
+  if (!senderId || !receiverId) return;
+  const name = await actorDisplayName(receiverId);
+  await createUserNotification({
+    userId: senderId,
+    actorId: receiverId,
+    type: 'friend_accepted',
+    title: 'Friend request accepted',
+    body: `${name} accepted your friend request.`,
+    friendRequestId,
+  });
+}
+
+export async function notifyMessageRequestReceived(conversationId, senderId, recipientId) {
+  if (!conversationId || !senderId || !recipientId) return;
+  const name = await actorDisplayName(senderId);
+  await createUserNotification({
+    userId: recipientId,
+    actorId: senderId,
+    type: 'message_request',
+    title: 'New message request',
+    body: `${name} wants to message you.`,
+    conversationId,
+  });
+}
+
+export async function notifyMessageRequestAccepted(conversationId, acceptorId, requesterId) {
+  if (!conversationId || !acceptorId || !requesterId) return;
+  const name = await actorDisplayName(acceptorId);
+  await createUserNotification({
+    userId: requesterId,
+    actorId: acceptorId,
+    type: 'message_request_accepted',
+    title: 'Message request accepted',
+    body: `${name} accepted your message request.`,
+    conversationId,
+  });
 }
 
 // Queue-worker entry point (POST /api/queues/deliver): fan a stored job out
@@ -130,21 +259,35 @@ const DEFAULT_PREF = {
   announcement_title_template: templates.announcement.title,
   announcement_body_template: templates.announcement.body,
   digest_cooldown_minutes: 15,
+  friend_request_notifications: true,
+  message_request_notifications: true,
 };
 
-function mentionsUser(content, username) {
-  if (!content || !username) return false;
-  const escaped = String(username).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(^|\\s)@${escaped}(?=$|[^A-Za-z0-9_])`, 'i').test(content);
+function mentionsUser(content, username, roleIds) {
+  if (!content) return false;
+  if (username) {
+    const escaped = String(username).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (new RegExp(`(^|\\s)@${escaped}(?=$|[^A-Za-z0-9_])`, 'i').test(content)) return true;
+  }
+  if (roleIds && roleIds.size > 0) {
+    for (const m of String(content).matchAll(/<@&([0-9a-fA-F-]{36})>/g)) {
+      if (roleIds.has(m[1])) return true;
+    }
+  }
+  return false;
 }
 
 export async function notifyNewMessage(table, row) {
   const channel = table === 'messages' ? 'dm' : table === 'global_messages' ? 'global' : table === 'announcement_messages' ? 'announcement' : null;
   if (!channel || !row?.sender_id) return;
   let isChannelConv = false;
+  let isServerConv = false;
+  let convServerId = null;
   if (channel === 'dm' && row.conversation_id) {
-    const [kindRows] = await pool.execute("SELECT kind FROM conversations WHERE id = ? LIMIT 1", [row.conversation_id]);
+    const [kindRows] = await pool.execute("SELECT kind, server_id FROM conversations WHERE id = ? LIMIT 1", [row.conversation_id]);
     isChannelConv = kindRows[0]?.kind === 'channel';
+    isServerConv = Boolean(kindRows[0]?.server_id);
+    convServerId = kindRows[0]?.server_id || null;
   }
   const content = typeof row.content === 'string' ? row.content : '';
   const [senderRows] = await pool.execute('SELECT username, display_name FROM profiles WHERE id = ? LIMIT 1', [row.sender_id]);
@@ -192,9 +335,14 @@ export async function notifyNewMessage(table, row) {
     sender_id: row.sender_id,
   };
   const channelKey = channel === 'dm' ? `dm:${row.conversation_id}` : channel;
-  const mentionAllText = channel !== 'dm' && /(^|\s)@everyone(?=$|[^A-Za-z0-9_])/i.test(content);
+  const mentionAllText = /(^|\s)@(everyone|here)(?=$|[^A-Za-z0-9_])/i.test(content);
   let mentionAll = false;
-  if (mentionAllText) {
+  if (mentionAllText && isServerConv && row.conversation_id) {
+    try {
+      const bits = await computeChannelPermissions(row.sender_id, row.conversation_id);
+      mentionAll = hasPerm(bits, PERMISSIONS.MENTION_EVERYONE);
+    } catch { mentionAll = false; }
+  } else if (mentionAllText && channel !== 'dm') {
     const [roleRows] = await pool.execute(
       "SELECT 1 FROM user_roles WHERE user_id = ? AND role IN ('admin','super_admin') LIMIT 1",
       [row.sender_id],
@@ -202,11 +350,34 @@ export async function notifyNewMessage(table, row) {
     mentionAll = roleRows.length > 0;
   }
 
+  const roleIdsByUser = new Map();
+  if (isServerConv && /<@&[0-9a-fA-F-]{36}>/.test(content)) {
+    try {
+      const [roleRowsAll] = await pool.execute(
+        `SELECT user_id, role_id FROM server_member_roles WHERE server_id = ? AND user_id IN (${placeholders})`,
+        [convServerId, ...ids],
+      );
+      for (const r of roleRowsAll) {
+        if (!roleIdsByUser.has(r.user_id)) roleIdsByUser.set(r.user_id, new Set());
+        roleIdsByUser.get(r.user_id).add(r.role_id);
+      }
+    } catch { void 0; }
+  }
+  let serverDefaultNotifications = 0;
+  if (isServerConv && convServerId) {
+    try {
+      const [serverRows] = await pool.execute('SELECT default_message_notifications FROM servers WHERE id = ? LIMIT 1', [convServerId]);
+      serverDefaultNotifications = Number(serverRows[0]?.default_message_notifications || 0);
+    } catch { void 0; }
+  }
+
   for (const userId of ids) {
     const pref = { ...DEFAULT_PREF, ...(prefByUser.get(userId) || {}) };
-    let mode = pref[`${channel}_mode`] || 'off';
+    let mode = prefByUser.has(userId)
+      ? (pref[`${channel}_mode`] || 'off')
+      : (isServerConv && serverDefaultNotifications === 1 ? 'mentions' : 'every');
     if (mode === 'off') continue;
-    const mentioned = (channel !== 'dm' || isChannelConv) && (mentionAll || mentionsUser(content, usernameById.get(userId)));
+    const mentioned = (channel !== 'dm' || isChannelConv || isServerConv) && (mentionAll || mentionsUser(content, usernameById.get(userId), roleIdsByUser.get(userId)));
     if (isChannelConv && !mentioned) continue;
     if (statusModeById.get(userId) === 'do_not_disturb' && !mentioned) continue;
     if (mode === 'mentions' && !mentioned && channel !== 'dm') continue;
@@ -234,12 +405,35 @@ export async function notifyNewMessage(table, row) {
       const custom = !!pref[`${channel}_custom_enabled`];
       const titleTemplate = custom ? pref[`${channel}_title_template`] : templates[channel].title;
       const bodyTemplate = custom ? pref[`${channel}_body_template`] : templates[channel].body;
-      title = render(titleTemplate, { user: sender, message: content || '(no text)' });
-      message = render(bodyTemplate, { user: sender, message: content || '(no text)' });
+      title = render(titleTemplate, { user: sender, sender, username: sender, message: content || '(no text)', content: content || '(no text)' });
+      message = render(bodyTemplate, { user: sender, sender, username: sender, message: content || '(no text)', content: content || '(no text)' });
     }
+    const notifType = mentioned ? 'mention' : channel === 'announcement' ? 'announcement' : 'message';
+    const notificationId = await insertNotificationRow({
+      userId,
+      actorId: row.sender_id,
+      type: notifType,
+      title,
+      body: message,
+      conversationId: channel === 'dm' ? row.conversation_id || null : null,
+      serverId: convServerId,
+      channelId: channel === 'dm' ? row.conversation_id || null : null,
+      messageId: row.id || null,
+    }).catch(() => null);
     const tokens = tokensByUser.get(userId) || [];
     if (!tokens.length) continue;
-    const job = { tokens, title, message, data: fcmData };
+    const job = {
+      tokens,
+      title,
+      message,
+      data: {
+        ...fcmData,
+        type: notifType,
+        notification_id: notificationId || '',
+        server_id: convServerId || '',
+        channel_id: channel === 'dm' ? row.conversation_id || '' : '',
+      },
+    };
     await enqueueJob('notifications.deliver', job, {
       idempotencyKey: `veyra-notify-${randomUUID()}`,
       fallback: () => deliverFcmJob(job),

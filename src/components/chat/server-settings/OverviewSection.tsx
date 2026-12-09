@@ -3,10 +3,14 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Switch } from "@/components/ui/switch";
+import {
+  Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
+} from "@/components/ui/select";
 import { toast } from "@/hooks/use-toast";
 import { Loader2, ImagePlus, Trash2, CalendarDays } from "lucide-react";
 import {
-  updateServer, bannerGradientCss, type ServerDetail,
+  updateServer, bannerGradientCss, type ServerDetail, type ServerChannel,
 } from "@/lib/chat/servers";
 import { useAuth } from "@/hooks/useAuth";
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
@@ -69,9 +73,10 @@ interface OverviewSectionProps {
   detail: ServerDetail;
   onChanged: () => void;
   canManage?: boolean;
+  channels?: ServerChannel[];
 }
 
-export function OverviewSection({ detail, onChanged, canManage }: OverviewSectionProps) {
+export function OverviewSection({ detail, onChanged, canManage, channels = [] }: OverviewSectionProps) {
   const { user } = useAuth();
   const server = detail.server;
   const canEdit = !!canManage;
@@ -89,6 +94,13 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
   const [tagName, setTagName] = useState(server.tag_name ?? "");
   const [tagBadge, setTagBadge] = useState<string | null>(server.tag_badge ?? null);
   const [tagColor, setTagColor] = useState<string | null>(server.tag_color ?? null);
+  const [isPublic, setIsPublic] = useState(!!server.is_public);
+  const [verificationLevel, setVerificationLevel] = useState(String(server.verification_level ?? 0));
+  const [defaultNotifications, setDefaultNotifications] = useState(String(server.default_message_notifications ?? 0));
+  const [explicitFilter, setExplicitFilter] = useState(String(server.explicit_content_filter ?? 0));
+  const [ageRestricted, setAgeRestricted] = useState(!!server.age_restricted);
+  const [systemChannelId, setSystemChannelId] = useState(server.system_channel_id || "");
+  const [rulesChannelId, setRulesChannelId] = useState(server.rules_channel_id || "");
   const [saving, setSaving] = useState(false);
   const [cropBannerFile, setCropBannerFile] = useState<File | null>(null);
   const bannerInputRef = useRef<HTMLInputElement>(null);
@@ -103,7 +115,14 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
     JSON.stringify(cleanTraits) !== JSON.stringify(server.traits ?? []) ||
     (tagName.toUpperCase() || "") !== (server.tag_name ?? "") ||
     tagBadge !== (server.tag_badge ?? null) ||
-    tagColor !== (server.tag_color ?? null);
+    tagColor !== (server.tag_color ?? null) ||
+    isPublic !== !!server.is_public ||
+    Number(verificationLevel) !== Number(server.verification_level ?? 0) ||
+    Number(defaultNotifications) !== Number(server.default_message_notifications ?? 0) ||
+    Number(explicitFilter) !== Number(server.explicit_content_filter ?? 0) ||
+    ageRestricted !== !!server.age_restricted ||
+    systemChannelId !== (server.system_channel_id || "") ||
+    rulesChannelId !== (server.rules_channel_id || "");
 
   const uploadFor = async (file: File, folder: string) => {
     const compressed = await compressImageForUpload(file);
@@ -181,6 +200,13 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
     setTagName(server.tag_name ?? "");
     setTagBadge(server.tag_badge ?? null);
     setTagColor(server.tag_color ?? null);
+    setIsPublic(!!server.is_public);
+    setVerificationLevel(String(server.verification_level ?? 0));
+    setDefaultNotifications(String(server.default_message_notifications ?? 0));
+    setExplicitFilter(String(server.explicit_content_filter ?? 0));
+    setAgeRestricted(!!server.age_restricted);
+    setSystemChannelId(server.system_channel_id || "");
+    setRulesChannelId(server.rules_channel_id || "");
   };
 
   const handleSave = async () => {
@@ -198,6 +224,13 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
         tag_name: tagName.trim() ? tagName.trim().toUpperCase() : null,
         tag_badge: tagBadge,
         tag_color: tagColor,
+        is_public: isPublic !== !!server.is_public ? isPublic : undefined,
+        verification_level: Number(verificationLevel) !== Number(server.verification_level ?? 0) ? Number(verificationLevel) : undefined,
+        default_message_notifications: Number(defaultNotifications) !== Number(server.default_message_notifications ?? 0) ? Number(defaultNotifications) : undefined,
+        explicit_content_filter: Number(explicitFilter) !== Number(server.explicit_content_filter ?? 0) ? Number(explicitFilter) : undefined,
+        age_restricted: ageRestricted !== !!server.age_restricted ? ageRestricted : undefined,
+        system_channel_id: systemChannelId !== (server.system_channel_id || "") ? (systemChannelId || null) : undefined,
+        rules_channel_id: rulesChannelId !== (server.rules_channel_id || "") ? (rulesChannelId || null) : undefined,
       });
       toast({ title: "Server updated" });
       onChanged();
@@ -265,6 +298,112 @@ export function OverviewSection({ detail, onChanged, canManage }: OverviewSectio
               onChange={(e) => void handleBannerPick(e.target.files?.[0])}
             />
           </div>
+
+          {canEdit && (
+            <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+              <div className="space-y-0.5">
+                <Label htmlFor="server-public" className="text-sm font-medium">
+                  Public server
+                </Label>
+                <p className="text-xs text-muted-foreground">
+                  Anyone signed in to Veyra can find this server on the Discover page and join without an invite link. Private channels stay restricted to members with access.
+                </p>
+              </div>
+              <Switch
+                id="server-public"
+                checked={isPublic}
+                onCheckedChange={setIsPublic}
+                disabled={saving}
+              />
+            </div>
+          )}
+
+          {canEdit && (
+            <div className="space-y-4 rounded-lg border border-border p-4">
+              <div>
+                <h3 className="text-sm font-semibold">Safety &amp; Defaults</h3>
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  Who can join, what new members are notified about, and where server messages land.
+                </p>
+              </div>
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div className="space-y-1.5">
+                  <Label htmlFor="server-verification">Verification level</Label>
+                  <Select value={verificationLevel} onValueChange={setVerificationLevel}>
+                    <SelectTrigger id="server-verification">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">None</SelectItem>
+                      <SelectItem value="1">Low</SelectItem>
+                      <SelectItem value="2">Medium (account at least 5 minutes old)</SelectItem>
+                      <SelectItem value="3">High (account at least 10 minutes old)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="server-default-notifications">Default notifications</Label>
+                  <Select value={defaultNotifications} onValueChange={setDefaultNotifications}>
+                    <SelectTrigger id="server-default-notifications">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">All messages</SelectItem>
+                      <SelectItem value="1">Only mentions</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="server-content-filter">Explicit media filter</Label>
+                  <Select value={explicitFilter} onValueChange={setExplicitFilter}>
+                    <SelectTrigger id="server-content-filter">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="0">Don&apos;t scan media</SelectItem>
+                      <SelectItem value="1">Scan media from members without roles</SelectItem>
+                      <SelectItem value="2">Scan media from all members</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2">
+                  <div className="space-y-0.5">
+                    <Label htmlFor="server-age-restricted" className="text-sm font-medium">Age-restricted server</Label>
+                    <p className="text-xs text-muted-foreground">Marks this server as intended for adult audiences.</p>
+                  </div>
+                  <Switch id="server-age-restricted" checked={ageRestricted} onCheckedChange={setAgeRestricted} disabled={saving} />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="server-system-channel">System channel</Label>
+                  <Select value={systemChannelId || "__none"} onValueChange={(v) => setSystemChannelId(v === "__none" ? "" : v)}>
+                    <SelectTrigger id="server-system-channel">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none">No system channel</SelectItem>
+                      {channels.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>#{c.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="server-rules-channel">Rules channel</Label>
+                  <Select value={rulesChannelId || "__none"} onValueChange={(v) => setRulesChannelId(v === "__none" ? "" : v)}>
+                    <SelectTrigger id="server-rules-channel">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none">No rules channel</SelectItem>
+                      {channels.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>#{c.name}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+            </div>
+          )}
 
           {canEdit && (
             <div className="space-y-1.5">

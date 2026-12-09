@@ -1,13 +1,14 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { Plus, Compass, MessageSquare } from "lucide-react";
+import { useNavigate, useParams, useLocation } from "react-router-dom";
+import { Plus, Compass, Globe, MessageSquare } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
-import { type ServerSummary } from "@/lib/chat/servers";
+import { reorderMyServers, type ServerSummary } from "@/lib/chat/servers";
 import { getCachedMyServers, loadMyServers, primeMyServers } from "@/lib/chat/serverCache";
 import { supabase } from "@/integrations/supabase/client";
 import { CreateServerDialog } from "@/components/chat/dialogs/CreateServerDialog";
+import { NotificationsBell } from "@/components/notifications/NotificationsBell";
 import { JoinServerDialog } from "@/components/chat/dialogs/JoinServerDialog";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 
@@ -41,12 +42,14 @@ function RailButton({
   onClick,
   children,
   badge,
+  unread,
 }: {
   label: string;
   active?: boolean;
   onClick: () => void;
   children: React.ReactNode;
   badge?: number;
+  unread?: boolean;
 }) {
   return (
     <Tooltip>
@@ -65,7 +68,7 @@ function RailButton({
           <span
             className={cn(
               "absolute -left-2 top-1/2 -translate-y-1/2 w-1 rounded-r-full bg-foreground transition-all duration-200",
-              active ? "h-8" : "h-0 group-hover:h-5",
+              active ? "h-8" : unread ? "h-5" : "h-0 group-hover:h-5",
             )}
           />
           {children}
@@ -85,9 +88,11 @@ function RailButton({
 
 export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps) {
   const navigate = useNavigate();
+  const location = useLocation();
   const [servers, setServers] = useState<ServerSummary[]>(() => getCachedMyServers() ?? []);
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
+  const [draggedServerId, setDraggedServerId] = useState<string | null>(null);
   const params = useParams();
 
   const refresh = (force = false) => {
@@ -96,6 +101,16 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
 
   useEffect(() => {
     refresh();
+  }, []);
+
+  useEffect(() => {
+    if (params.serverId) refresh();
+  }, [params.serverId]);
+
+  useEffect(() => {
+    const onFocus = () => refresh();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, []);
 
   useEffect(() => {
@@ -119,6 +134,8 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
 
   return (
     <div className="flex flex-col items-center gap-2.5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <NotificationsBell />
+
       <RailButton
         label="Direct Messages"
         active={!selectedServerId && !params.serverId}
@@ -129,18 +146,51 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
 
       <div className="w-7 h-px bg-sidebar-border my-1" />
 
-      {servers.map((server) => {
-        const unread = 0;
+      {servers.map((server, idx) => {
+        const mentions = server.mention_count || 0;
+        const unread = server.unread_count || 0;
         return (
-          <RailButton
+          <div
             key={server.id}
-            label={server.name}
-            active={selectedServerId === server.id || params.serverId === server.id}
-            onClick={() => selectServer(server.id)}
-            badge={unread}
+            draggable
+            onDragStart={(e) => {
+              setDraggedServerId(server.id);
+              e.dataTransfer.effectAllowed = "move";
+              e.dataTransfer.setData("text/plain", server.id);
+            }}
+            onDragOver={(e) => {
+              if (!draggedServerId || draggedServerId === server.id) return;
+              e.preventDefault();
+              setServers((prev) => {
+                const from = prev.findIndex((s) => s.id === draggedServerId);
+                if (from < 0 || from === idx) return prev;
+                const next = [...prev];
+                const [moved] = next.splice(from, 1);
+                next.splice(idx, 0, moved);
+                return next;
+              });
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              const ids = servers.map((s) => s.id);
+              void reorderMyServers(ids).catch(() => {}).finally(() => {
+                setDraggedServerId(null);
+                refresh(true);
+              });
+            }}
+            onDragEnd={() => setDraggedServerId(null)}
+            className={draggedServerId === server.id ? "opacity-50" : undefined}
           >
-            <ServerRailIcon server={server} />
-          </RailButton>
+            <RailButton
+              label={server.name}
+              active={selectedServerId === server.id || params.serverId === server.id}
+              onClick={() => selectServer(server.id)}
+              badge={mentions}
+              unread={mentions === 0 && unread > 0}
+            >
+              <ServerRailIcon server={server} />
+            </RailButton>
+          </div>
         );
       })}
 
@@ -149,6 +199,13 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
       </RailButton>
       <RailButton label="Join a Server" onClick={() => setShowJoin(true)}>
         <Compass className="h-6 w-6" />
+      </RailButton>
+      <RailButton
+        label="Discover Servers"
+        active={location.pathname === "/discover"}
+        onClick={() => navigate("/discover")}
+      >
+        <Globe className="h-6 w-6" />
       </RailButton>
 
       <CreateServerDialog

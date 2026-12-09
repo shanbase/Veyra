@@ -1,12 +1,13 @@
 import {
   listMyServers, getServer, listServerChannels,
-  type ServerSummary, type ServerDetail, type ServerChannel, type ServerCategory,
+  type ServerSummary, type ServerDetail, type ServerChannel, type ServerCategory, type ServerThread,
 } from "@/lib/chat/servers";
 
 export interface ServerBundle {
   detail: ServerDetail;
   categories: ServerCategory[];
   channels: ServerChannel[];
+  threads: ServerThread[];
 }
 
 const cache = new Map<string, ServerBundle>();
@@ -50,6 +51,7 @@ export function loadServerBundle(serverId: string, force = false): Promise<Serve
       detail,
       categories: ch.categories,
       channels: ch.channels.filter((c) => c.kind === "channel"),
+      threads: ch.threads || [],
     };
     cache.set(serverId, bundle);
     notify(serverId);

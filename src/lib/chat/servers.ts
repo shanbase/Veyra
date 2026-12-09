@@ -15,6 +15,11 @@ export interface ServerSummary {
   tag_badge?: string | null;
   tag_color?: string | null;
   owner_id: string | null;
+  is_public?: boolean;
+  unread_count?: number;
+  mention_count?: number;
+  last_channel_id?: string | null;
+  position?: number;
   created_at: string;
   joined_at: string;
   nickname: string | null;
@@ -69,6 +74,7 @@ export interface ServerRole {
   server_id: string;
   name: string;
   color: string | null;
+  icon_url?: string | null;
   permissions: string;
   position: number;
   hoist: boolean;
@@ -95,6 +101,21 @@ export interface ServerChannel {
   last_message_at: string;
   unread_count: number;
   permissions: string;
+  is_private?: boolean;
+  mention_count?: number;
+  is_announcement?: boolean;
+  rate_limit_per_user?: number;
+}
+
+export interface ServerThread {
+  id: string;
+  name: string;
+  parent_channel_id: string;
+  is_private: boolean;
+  last_message_at: string;
+  unread_count: number;
+  mention_count?: number;
+  permissions: string;
 }
 
 export interface ServerInvite {
@@ -120,6 +141,13 @@ export interface ServerDetail {
     tag_name?: string | null;
     tag_badge?: string | null;
     tag_color?: string | null;
+    is_public?: boolean;
+    verification_level?: number;
+    default_message_notifications?: number;
+    explicit_content_filter?: number;
+    age_restricted?: boolean;
+    system_channel_id?: string | null;
+    rules_channel_id?: string | null;
     owner_id: string | null;
     created_at?: string;
   };
@@ -144,10 +172,11 @@ export async function getServer(serverId: string): Promise<ServerDetail> {
   return detail;
 }
 
-export async function listServerChannels(serverId: string): Promise<{ categories: ServerCategory[]; channels: ServerChannel[] }> {
+export async function listServerChannels(serverId: string): Promise<{ categories: ServerCategory[]; channels: ServerChannel[]; threads: ServerThread[] }> {
   const { data, error } = await rpc("list_server_channels", { _server_id: serverId });
   if (error) throw error;
-  return data as { categories: ServerCategory[]; channels: ServerChannel[] };
+  const result = data as { categories: ServerCategory[]; channels: ServerChannel[]; threads?: ServerThread[] };
+  return { categories: result.categories, channels: result.channels, threads: result.threads || [] };
 }
 
 export async function createServer(name: string, iconUrl?: string | null, template?: string | null) {
@@ -172,6 +201,13 @@ export async function updateServer(serverId: string, fields: {
   tag_name?: string | null;
   tag_badge?: string | null;
   tag_color?: string | null;
+  is_public?: boolean;
+  verification_level?: number;
+  default_message_notifications?: number;
+  explicit_content_filter?: number;
+  age_restricted?: boolean;
+  system_channel_id?: string | null;
+  rules_channel_id?: string | null;
 }) {
   const { error } = await rpc("update_server", { _server_id: serverId, _fields: fields });
   if (error) throw error;
@@ -182,13 +218,13 @@ export async function deleteServer(serverId: string) {
   if (error) throw error;
 }
 
-export async function createChannel(serverId: string, name: string, options?: { category_id?: string | null; topic?: string | null }) {
+export async function createChannel(serverId: string, name: string, options?: { category_id?: string | null; topic?: string | null; private?: boolean; is_announcement?: boolean; rate_limit_per_user?: number; overwrites?: { role_id?: string; member_id?: string; allow: string; deny: string }[] }) {
   const { data, error } = await rpc("create_channel", { _server_id: serverId, _name: name, _options: options || {} });
   if (error) throw error;
   return data as string;
 }
 
-export async function updateChannel(channelId: string, fields: { name?: string; topic?: string | null; category_id?: string | null; position?: number }) {
+export async function updateChannel(channelId: string, fields: { name?: string; topic?: string | null; category_id?: string | null; position?: number; rate_limit_per_user?: number; is_announcement?: boolean }) {
   const { error } = await rpc("update_channel", { _channel_id: channelId, _fields: fields });
   if (error) throw error;
 }
@@ -250,18 +286,58 @@ export async function joinServerByCode(code: string) {
   return data as { server_id: string; channel_id: string | null; already_member: boolean };
 }
 
+export interface PublicServer {
+  id: string;
+  name: string;
+  icon_url: string | null;
+  banner_url: string | null;
+  banner_gradient: string | null;
+  description: string | null;
+  traits: string[] | string | null;
+  created_at: string;
+  member_count: number;
+  is_member: boolean;
+}
+
+export async function listPublicServers(): Promise<PublicServer[]> {
+  const { data, error } = await rpc("list_public_servers");
+  if (error) throw error;
+  return ((data as PublicServer[]) || []).map((server) => ({ ...server, traits: parseTraits(server.traits) }));
+}
+
+export async function joinPublicServer(serverId: string) {
+  const { data, error } = await rpc("join_public_server", { _server_id: serverId });
+  if (error) throw error;
+  return data as { server_id: string; already_member: boolean };
+}
+
+export async function reorderMyServers(serverIds: string[]) {
+  const { error } = await rpc("reorder_my_servers", { _server_ids: serverIds });
+  if (error) throw error;
+}
+
+export async function setLastChannel(serverId: string, channelId: string | null) {
+  const { error } = await rpc("set_last_channel", { _server_id: serverId, _channel_id: channelId });
+  if (error) throw error;
+}
+
+export async function markCategoryRead(serverId: string, categoryId: string) {
+  const { error } = await rpc("mark_category_read", { _server_id: serverId, _category_id: categoryId });
+  if (error) throw error;
+}
+
 export async function leaveServer(serverId: string) {
   const { error } = await rpc("leave_server", { _server_id: serverId });
   if (error) throw error;
 }
 
-export async function createServerRole(serverId: string, name: string, options?: { color?: string; permissions?: number; hoist?: boolean; mentionable?: boolean }) {
+export async function createServerRole(serverId: string, name: string, options?: { color?: string; icon_url?: string | null; permissions?: number; hoist?: boolean; mentionable?: boolean }) {
   const { data, error } = await rpc("create_server_role", { _server_id: serverId, _name: name, _options: options || {} });
   if (error) throw error;
   return data as string;
 }
 
-export async function updateServerRole(roleId: string, fields: { name?: string; color?: string | null; permissions?: number | string; hoist?: boolean; mentionable?: boolean; position?: number }) {
+export async function updateServerRole(roleId: string, fields: { name?: string; color?: string | null; icon_url?: string | null; permissions?: number | string; hoist?: boolean; mentionable?: boolean; position?: number }) {
   const { error } = await rpc("update_server_role", { _role_id: roleId, _fields: fields });
   if (error) throw error;
 }
@@ -325,8 +401,8 @@ export async function transferServerOwnership(serverId: string, userId: string) 
   if (error) throw error;
 }
 
-export async function createThread(messageId: string) {
-  const { data, error } = await rpc("create_thread", { _message_id: messageId });
+export async function createThread(messageId: string, options?: { private?: boolean; member_ids?: string[] }) {
+  const { data, error } = await rpc("create_thread", { _message_id: messageId, _options: options || {} });
   if (error) throw error;
   return data as { thread_id: string; existing: boolean };
 }

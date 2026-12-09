@@ -90,37 +90,37 @@ export async function policy(table, userId, operation) {
     if (operation === 'select') {
       return { sql: 'EXISTS (SELECT 1 FROM server_members sm WHERE sm.server_id = t.id AND sm.user_id = ?)', args: [userId] };
     }
-    return admin ? { sql: '1 = 1', args: [] } : { sql: '1 = 0', args: [] };
+    return { sql: '1 = 0', args: [] };
   }
   if (table === 'server_members') {
     if (operation === 'select') {
       return { sql: `(user_id = ? OR EXISTS (SELECT 1 FROM server_members mine WHERE mine.server_id = t.server_id AND mine.user_id = ?))`, args: [userId, userId] };
     }
-    return admin ? { sql: '1 = 1', args: [] } : { sql: '1 = 0', args: [] };
+    return { sql: '1 = 0', args: [] };
   }
   if (table === 'server_roles' || table === 'server_categories') {
     if (operation === 'select') {
       return { sql: 'EXISTS (SELECT 1 FROM server_members sm WHERE sm.server_id = t.server_id AND sm.user_id = ?)', args: [userId] };
     }
-    return admin ? { sql: '1 = 1', args: [] } : { sql: '1 = 0', args: [] };
+    return { sql: '1 = 0', args: [] };
   }
   if (table === 'server_member_roles') {
     if (operation === 'select') {
       return { sql: 'EXISTS (SELECT 1 FROM server_members sm WHERE sm.server_id = t.server_id AND sm.user_id = ?)', args: [userId] };
     }
-    return admin ? { sql: '1 = 1', args: [] } : { sql: '1 = 0', args: [] };
+    return { sql: '1 = 0', args: [] };
   }
   if (table === 'server_invites') {
     if (operation === 'select') {
-      return { sql: 'EXISTS (SELECT 1 FROM server_members sm WHERE sm.server_id = t.server_id AND sm.user_id = ?)', args: [userId] };
+      return { sql: `(t.created_by = ? OR EXISTS (SELECT 1 FROM servers s WHERE s.id = t.server_id AND s.owner_id = ?))`, args: [userId, userId] };
     }
-    return admin ? { sql: '1 = 1', args: [] } : { sql: '1 = 0', args: [] };
+    return { sql: '1 = 0', args: [] };
   }
   if (table === 'channel_overwrites') {
     if (operation === 'select') {
       return { sql: `EXISTS (SELECT 1 FROM conversations c JOIN server_members sm ON sm.server_id = c.server_id WHERE c.id = t.conversation_id AND sm.user_id = ?)`, args: [userId] };
     }
-    return admin ? { sql: '1 = 1', args: [] } : { sql: '1 = 0', args: [] };
+    return { sql: '1 = 0', args: [] };
   }
   if (table === 'polls') {
     if (admin) return { sql: '1 = 1', args: [] };
@@ -133,6 +133,10 @@ export async function policy(table, userId, operation) {
     if (table === 'poll_votes' && operation !== 'select') return { sql: 'user_id = ?', args: [userId] };
     const extra = table === 'poll_options' && operation !== 'select' ? ' AND p.created_by = ?' : '';
     return { sql: `EXISTS (SELECT 1 FROM polls p WHERE p.id = t.poll_id AND (p.conversation_id IS NULL OR EXISTS (SELECT 1 FROM conversation_members cm WHERE cm.conversation_id = p.conversation_id AND cm.user_id = ?))${extra})`, args: extra ? [userId, userId] : [userId] };
+  }
+  if (table === 'user_notifications') {
+    if (operation === 'insert') return { sql: '1 = 0', args: [] };
+    return { sql: 'user_id = ?', args: [userId] };
   }
   if (owner[table]) {
     const cols = owner[table];

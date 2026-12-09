@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { pool } from '../../core/db.mjs';
 import { boolParam } from './shared.mjs';
+import { notifyMessageRequestReceived, notifyMessageRequestAccepted } from '../../services/notifications.mjs';
 
 export async function ensureDirectMessage(userId, otherId) {
   if (!otherId || otherId === userId) throw new Error('Choose another user to start a conversation.');
@@ -115,6 +116,7 @@ export async function getOrCreateRequestDm(userId, otherId) {
       return pair[0].conversation_id;
     }
     await connection.commit();
+    void notifyMessageRequestReceived(id, userId, otherId).catch((error) => console.error('Message request notification failed:', error));
     return id;
   } catch (error) {
     await connection.rollback();
@@ -149,6 +151,7 @@ export async function respondMessageRequest(userId, conversationId, accept) {
   if (!member.length) throw new Error('You are not a member of this conversation.');
   if (accept) {
     await pool.execute('UPDATE conversations SET is_message_request = ? WHERE id = ?', [boolParam(false), conversationId]);
+    void notifyMessageRequestAccepted(conversationId, userId, conv.created_by).catch((error) => console.error('Message request acceptance notification failed:', error));
     return 'accepted';
   }
   const connection = await pool.getConnection();

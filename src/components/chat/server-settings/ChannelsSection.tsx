@@ -15,10 +15,10 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Hash, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2, Search } from "lucide-react";
+import { Hash, Lock, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2, Search, Megaphone, Timer } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  createChannel, createCategory, updateCategory, deleteCategory, reorderServerLayout,
+  createChannel, createCategory, updateCategory, deleteCategory, reorderServerLayout, updateChannel, deleteChannel,
   type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
 import { ChannelPermissionsDialog } from "@/components/chat/dialogs/ChannelPermissionsDialog";
@@ -86,9 +86,17 @@ function channelById(channels: ServerChannel[], id: string): ServerChannel | und
 function SortableChannelRow({
   channel,
   canManage,
+  canManageRoles,
+  onPermissions,
+  onToggleAnnouncement,
+  onDelete,
 }: {
   channel: ServerChannel;
   canManage: boolean;
+  canManageRoles?: boolean;
+  onPermissions?: (channel: ServerChannel) => void;
+  onToggleAnnouncement?: (channel: ServerChannel) => void;
+  onDelete?: (channel: ServerChannel) => void;
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: channel.id,
@@ -123,9 +131,52 @@ function SortableChannelRow({
       >
         <GripVertical className="h-3.5 w-3.5" />
       </button>
-      <Hash className="h-4 w-4 flex-shrink-0 opacity-70" />
+      {channel.is_announcement ? (
+        <Megaphone className="h-4 w-4 flex-shrink-0 opacity-70" />
+      ) : channel.is_private ? (
+        <Lock className="h-4 w-4 flex-shrink-0 opacity-70" />
+      ) : (
+        <Hash className="h-4 w-4 flex-shrink-0 opacity-70" />
+      )}
       <span className="truncate">{channel.name}</span>
+      {(channel.rate_limit_per_user || 0) > 0 && (
+        <span className="inline-flex items-center gap-1 text-xs opacity-70 flex-shrink-0">
+          <Timer className="h-3.5 w-3.5" /> {channel.rate_limit_per_user}s
+        </span>
+      )}
       {channel.topic && <span className="truncate text-xs opacity-70 hidden sm:inline">— {channel.topic}</span>}
+      {canManage && (
+        <span className="ml-auto flex-shrink-0">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="h-6 w-6 flex items-center justify-center rounded hover:bg-sidebar-accent"
+                aria-label={`Channel options for ${channel.name}`}
+              >
+                <MoreHorizontal className="h-3.5 w-3.5" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-52">
+              {canManageRoles && onPermissions && (
+                <DropdownMenuItem onClick={() => onPermissions(channel)}>
+                  <ShieldCheck className="h-4 w-4 mr-2" /> Permissions
+                </DropdownMenuItem>
+              )}
+              {onToggleAnnouncement && (
+                <DropdownMenuItem onClick={() => onToggleAnnouncement(channel)}>
+                  <Megaphone className="h-4 w-4 mr-2" />
+                  {channel.is_announcement ? "Convert to Text Channel" : "Convert to Announcement Channel"}
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuSeparator />
+              <DropdownMenuItem className="text-destructive" onClick={() => onDelete?.(channel)}>
+                <Trash2 className="h-4 w-4 mr-2" /> Delete Channel
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      )}
     </div>
   );
 }
@@ -169,9 +220,30 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
   const [deletingCategory, setDeletingCategory] = useState<ServerCategory | null>(null);
   const [deletingCategoryBusy, setDeletingCategoryBusy] = useState(false);
   const [permsCategory, setPermsCategory] = useState<ServerCategory | null>(null);
+  const [permsChannel, setPermsChannel] = useState<ServerChannel | null>(null);
   const [channelQuery, setChannelQuery] = useState("");
 
   const canManageRoles = !!detail && (detail.is_owner || hasPerm(permBits(detail.my_permissions), PERMISSIONS.MANAGE_ROLES));
+
+  const handleToggleAnnouncement = async (channel: ServerChannel) => {
+    try {
+      await updateChannel(channel.id, { is_announcement: !channel.is_announcement });
+      toast({ title: channel.is_announcement ? "Channel is now a text channel" : "Channel is now an announcement channel" });
+      onChanged();
+    } catch (error: any) {
+      toast({ title: "Couldn't update channel type", description: error.message, variant: "destructive" });
+    }
+  };
+
+  const handleDeleteChannel = async (channel: ServerChannel) => {
+    try {
+      await deleteChannel(channel.id);
+      toast({ title: `Deleted #${channel.name}` });
+      onChanged();
+    } catch (error: any) {
+      toast({ title: "Couldn't delete channel", description: error.message, variant: "destructive" });
+    }
+  };
 
   const derived = useMemo(() => buildLayout(categories, channels), [categories, channels]);
   const groups = layout ?? derived;
@@ -348,7 +420,17 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
               <SortableContext items={visibleIds} strategy={verticalListSortingStrategy}>
                 {visibleIds.map((id) => {
                   const ch = channelById(channels, id);
-                  return ch ? <SortableChannelRow key={id} channel={ch} canManage={canManage} /> : null;
+                  return ch ? (
+                    <SortableChannelRow
+                      key={id}
+                      channel={ch}
+                      canManage={canManage}
+                      canManageRoles={canManageRoles}
+                      onPermissions={setPermsChannel}
+                      onToggleAnnouncement={(c) => void handleToggleAnnouncement(c)}
+                      onDelete={(c) => void handleDeleteChannel(c)}
+                    />
+                  ) : null;
                 })}
               </SortableContext>
               {visibleIds.length === 0 && (
@@ -587,6 +669,15 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
           open={!!permsCategory}
           onOpenChange={(open) => !open && setPermsCategory(null)}
           scope={{ kind: "category", category: permsCategory }}
+          detail={detail}
+          onChanged={onChanged}
+        />
+      )}
+      {permsChannel && detail && (
+        <ChannelPermissionsDialog
+          open={!!permsChannel}
+          onOpenChange={(open) => !open && setPermsChannel(null)}
+          scope={{ kind: "channel", channel: permsChannel }}
           detail={detail}
           onChanged={onChanged}
         />

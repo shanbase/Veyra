@@ -296,17 +296,19 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
   ntfy_topic VARCHAR(255) NULL,
   dm_mode VARCHAR(16) NOT NULL DEFAULT 'every',
   dm_custom_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-  dm_title_template VARCHAR(255) NOT NULL DEFAULT 'New message from {sender}',
+  dm_title_template VARCHAR(255) NOT NULL DEFAULT 'New message from {user}',
   dm_body_template TEXT NOT NULL DEFAULT '{message}',
   global_mode VARCHAR(16) NOT NULL DEFAULT 'off',
   global_custom_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   global_title_template VARCHAR(255) NOT NULL DEFAULT 'New message in global chat',
-  global_body_template TEXT NOT NULL DEFAULT '{sender}: {message}',
+  global_body_template TEXT NOT NULL DEFAULT '{user}: {message}',
   announcement_mode VARCHAR(16) NOT NULL DEFAULT 'every',
   announcement_custom_enabled BOOLEAN NOT NULL DEFAULT FALSE,
   announcement_title_template VARCHAR(255) NOT NULL DEFAULT 'New announcement',
   announcement_body_template TEXT NOT NULL DEFAULT '{message}',
   digest_cooldown_minutes INTEGER NOT NULL DEFAULT 15,
+  friend_request_notifications BOOLEAN NOT NULL DEFAULT TRUE,
+  message_request_notifications BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   CONSTRAINT fk_notification_preferences_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
@@ -319,6 +321,26 @@ CREATE TABLE IF NOT EXISTS notification_digest_state (
   PRIMARY KEY (user_id, channel_key),
   CONSTRAINT fk_notification_digest_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 );
+
+CREATE TABLE IF NOT EXISTS user_notifications (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  user_id VARCHAR(36) NOT NULL,
+  actor_id VARCHAR(36) NULL,
+  type VARCHAR(32) NOT NULL,
+  title VARCHAR(255) NOT NULL,
+  body TEXT NOT NULL,
+  conversation_id VARCHAR(36) NULL,
+  server_id VARCHAR(36) NULL,
+  channel_id VARCHAR(36) NULL,
+  friend_request_id VARCHAR(36) NULL,
+  message_id VARCHAR(36) NULL,
+  read_at TIMESTAMP(3) NULL,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_user_notifications_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_user_notifications_actor FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_user_notifications_user_created ON user_notifications (user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_user_notifications_user_unread ON user_notifications (user_id, read_at);
 
 CREATE TABLE IF NOT EXISTS native_push_tokens (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -377,6 +399,8 @@ CREATE INDEX IF NOT EXISTS idx_dm_pairs_conversation ON dm_pairs (conversation_i
 ALTER TABLE message_reactions DROP CONSTRAINT IF EXISTS fk_reactions_message;
 ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS muted BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS global_muted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS friend_request_notifications BOOLEAN NOT NULL DEFAULT TRUE;
+ALTER TABLE notification_preferences ADD COLUMN IF NOT EXISTS message_request_notifications BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- Backfill dm_pairs for existing 1:1 conversations so ensureDirectMessage can
 -- dedupe atomically. Only exactly-two-member non-group conversations qualify.
@@ -481,6 +505,9 @@ ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEF
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id VARCHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_message_request BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS rate_limit_per_user INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_announcement BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS is_private BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS allow_message_requests BOOLEAN NOT NULL DEFAULT TRUE;
 ALTER TABLE profiles ADD COLUMN IF NOT EXISTS tag_server_id VARCHAR(36) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS banner_gradient VARCHAR(64) NULL;
@@ -489,9 +516,21 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS traits TEXT NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_name VARCHAR(4) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_badge VARCHAR(16) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_color VARCHAR(16) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP(3) NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages (created_at);
 CREATE INDEX IF NOT EXISTS idx_profiles_created ON profiles (created_at);
+
+CREATE TABLE IF NOT EXISTS user_server_state (
+  user_id VARCHAR(36) NOT NULL,
+  server_id VARCHAR(36) NOT NULL,
+  last_channel_id VARCHAR(36) NULL,
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, server_id),
+  CONSTRAINT fk_uss_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE,
+  CONSTRAINT fk_uss_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
+  CONSTRAINT fk_uss_channel FOREIGN KEY (last_channel_id) REFERENCES conversations(id) ON DELETE SET NULL
+);
 
 CREATE TABLE IF NOT EXISTS server_bans (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
@@ -526,11 +565,24 @@ CREATE TABLE IF NOT EXISTS servers (
   tag_name VARCHAR(4) NULL,
   tag_badge VARCHAR(16) NULL,
   tag_color VARCHAR(16) NULL,
+  is_public BOOLEAN NOT NULL DEFAULT FALSE,
+  verification_level SMALLINT NOT NULL DEFAULT 0,
+  default_message_notifications SMALLINT NOT NULL DEFAULT 0,
+  explicit_content_filter SMALLINT NOT NULL DEFAULT 0,
+  age_restricted BOOLEAN NOT NULL DEFAULT FALSE,
+  system_channel_id VARCHAR(36) NULL,
+  rules_channel_id VARCHAR(36) NULL,
   owner_id VARCHAR(36) NULL,
   created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   CONSTRAINT fk_servers_owner FOREIGN KEY (owner_id) REFERENCES profiles(id) ON DELETE SET NULL
 );
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS verification_level SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS default_message_notifications SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS explicit_content_filter SMALLINT NOT NULL DEFAULT 0;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS age_restricted BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS system_channel_id VARCHAR(36) NULL;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS rules_channel_id VARCHAR(36) NULL;
 CREATE INDEX IF NOT EXISTS idx_servers_owner ON servers (owner_id);
 
 -- Channels are owned by their server: deleting a server removes its channels
@@ -553,12 +605,22 @@ CREATE TABLE IF NOT EXISTS server_members (
   CONSTRAINT fk_server_members_profile FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS idx_server_members_user ON server_members (user_id);
+ALTER TABLE server_members ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
+UPDATE server_members sm
+SET position = numbered.rn
+FROM (
+  SELECT id, ROW_NUMBER() OVER (PARTITION BY server_id ORDER BY joined_at ASC, id ASC) AS rn
+  FROM server_members
+) numbered
+WHERE sm.id = numbered.id AND sm.position = 0
+  AND NOT EXISTS (SELECT 1 FROM server_members placed WHERE placed.position > 0);
 
 CREATE TABLE IF NOT EXISTS server_roles (
   id VARCHAR(36) NOT NULL PRIMARY KEY,
   server_id VARCHAR(36) NOT NULL,
   name VARCHAR(100) NOT NULL,
   color VARCHAR(9) NULL,
+  icon_url TEXT NULL,
   permissions BIGINT NOT NULL DEFAULT 0,
   position INTEGER NOT NULL DEFAULT 0,
   hoist BOOLEAN NOT NULL DEFAULT FALSE,
@@ -567,6 +629,7 @@ CREATE TABLE IF NOT EXISTS server_roles (
   created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
   CONSTRAINT fk_server_roles_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE
 );
+ALTER TABLE server_roles ADD COLUMN IF NOT EXISTS icon_url TEXT NULL;
 CREATE INDEX IF NOT EXISTS idx_server_roles_server ON server_roles (server_id, position);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_server_roles_everyone ON server_roles (server_id) WHERE is_everyone;
 

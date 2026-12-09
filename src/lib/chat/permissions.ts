@@ -59,6 +59,7 @@ export const PERMISSION_GROUPS: { title: string; perms: PermissionDef[] }[] = [
       { bit: PERMISSIONS.MANAGE_CHANNELS, label: "Manage Channels" },
       { bit: PERMISSIONS.MANAGE_ROLES, label: "Manage Roles" },
       { bit: PERMISSIONS.MANAGE_GUILD_EXPRESSIONS, label: "Manage Expressions" },
+      { bit: PERMISSIONS.MANAGE_WEBHOOKS, label: "Manage Webhooks" },
       { bit: PERMISSIONS.VIEW_AUDIT_LOG, label: "View Audit Log" },
       { bit: PERMISSIONS.CREATE_INSTANT_INVITE, label: "Create Invites" },
       { bit: PERMISSIONS.CHANGE_NICKNAME, label: "Change Nickname" },

@@ -2,6 +2,7 @@ import { randomUUID, randomBytes } from 'node:crypto';
 import { pool } from '../../core/db.mjs';
 import { boolParam } from './shared.mjs';
 import { ensureDirectMessage } from './dm.mjs';
+import { notifyFriendRequestReceived, notifyFriendRequestAccepted } from '../../services/notifications.mjs';
 
 const FRIEND_CODE_LENGTH = 10;
 const FRIEND_CODE_ROTATE_COOLDOWN_MS = 60_000;
@@ -120,8 +121,12 @@ export async function redeemFriendCode(userId, rawCode) {
     return { friend_request_id: rows[0]?.id ?? null, status: rows[0]?.status ?? 'pending', sender_id: userId, receiver_id: owner.user_id, other_user_id: owner.user_id, already: true };
   }
 
+  if (status === 'pending') {
+    void notifyFriendRequestReceived({ id: requestId, sender_id: userId, receiver_id: owner.user_id, status }).catch((error) => console.error('Friend request notification failed:', error));
+  }
   if (status === 'accepted') {
     await ensureDirectMessage(userId, owner.user_id).catch((error) => console.error('Friend-code DM creation failed:', error));
+    void notifyFriendRequestAccepted(userId, owner.user_id, requestId).catch((error) => console.error('Friend acceptance notification failed:', error));
   }
   return { friend_request_id: requestId, status, sender_id: userId, receiver_id: owner.user_id, other_user_id: owner.user_id, already: false };
 }

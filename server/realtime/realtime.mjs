@@ -29,7 +29,7 @@ export function mariaDbRealtimeTopic(userId) {
 }
 
 const CONVERSATION_TABLES = new Set(['messages', 'message_reactions', 'polls', 'poll_options', 'poll_votes']);
-const SERVER_TABLES = new Set(['servers', 'server_members', 'server_roles', 'server_member_roles', 'server_categories', 'server_invites', 'channel_overwrites', 'server_category_overwrites']);
+const SERVER_TABLES = new Set(['servers', 'server_members', 'server_roles', 'server_member_roles', 'server_categories', 'server_invites', 'channel_overwrites', 'server_category_overwrites', 'server_emojis', 'server_stickers', 'server_bans', 'server_audit_log']);
 
 export function mariaDbConversationTopic(conversationId) {
   const key = serviceKey();
@@ -155,6 +155,9 @@ async function recipientsFor(change, actorId, membershipCache) {
     }
     if (keys.sender_id) users.add(keys.sender_id);
     if (keys.receiver_id) users.add(keys.receiver_id);
+  } else if (change.table === 'user_notifications') {
+    if (keys.user_id) users.add(keys.user_id);
+    if (keys.actor_id) users.add(keys.actor_id);
   } else if (change.table === 'blocked_users') {
     if (keys.blocker_id) users.add(keys.blocker_id);
     if (keys.blocked_id) users.add(keys.blocked_id);
@@ -396,6 +399,9 @@ const RPC_CHANGES = {
   join_server_by_code: (args, result) => result?.server_id && !result.already_member ? [
     { table: 'server_members', eventType: 'INSERT', operation: 'rpc', values: { server_id: result.server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
   ] : [],
+  join_public_server: (args, result) => result?.server_id && !result.already_member ? [
+    { table: 'server_members', eventType: 'INSERT', operation: 'rpc', values: { server_id: result.server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
+  ] : [],
   leave_server: (args) => [
     { table: 'server_members', eventType: 'DELETE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['server_id', 'user_id'] },
   ],
@@ -406,7 +412,7 @@ const RPC_CHANGES = {
     { table: 'servers', eventType: 'DELETE', operation: 'rpc', values: { id: args._server_id }, columns: ['id'] },
   ],
   update_server: (args) => [
-    { table: 'servers', eventType: 'UPDATE', operation: 'rpc', values: { id: args._server_id }, columns: ['name', 'icon_url', 'banner_url'] },
+    { table: 'servers', eventType: 'UPDATE', operation: 'rpc', values: { id: args._server_id }, columns: ['name', 'icon_url', 'banner_url', 'banner_gradient', 'description', 'is_public'] },
   ],
   create_channel: (args, result) => result ? [
     { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result, server_id: args._server_id }, columns: ['id', 'server_id', 'kind', 'name'] },
@@ -434,10 +440,10 @@ const RPC_CHANGES = {
     { table: 'server_invites', eventType: 'DELETE', operation: 'rpc', values: { id: args._invite_id }, columns: ['id'] },
   ],
   create_server_role: (args, result) => result ? [
-    { table: 'server_roles', eventType: 'INSERT', operation: 'rpc', values: { id: result, server_id: args._server_id }, columns: ['id', 'server_id', 'name'] },
+    { table: 'server_roles', eventType: 'INSERT', operation: 'rpc', values: { id: result, server_id: args._server_id }, columns: ['id', 'server_id', 'name', 'color', 'icon_url'] },
   ] : [],
   update_server_role: (args) => [
-    { table: 'server_roles', eventType: 'UPDATE', operation: 'rpc', values: { id: args._role_id }, columns: ['name', 'color', 'permissions', 'position', 'hoist', 'mentionable'] },
+    { table: 'server_roles', eventType: 'UPDATE', operation: 'rpc', values: { id: args._role_id }, columns: ['name', 'color', 'icon_url', 'permissions', 'position', 'hoist', 'mentionable'] },
   ],
   delete_server_role: (args) => [
     { table: 'server_roles', eventType: 'DELETE', operation: 'rpc', values: { id: args._role_id }, columns: ['id'] },
@@ -456,6 +462,48 @@ const RPC_CHANGES = {
     { table: 'conversations', eventType: 'INSERT', operation: 'rpc', values: { id: result.thread_id }, columns: ['id', 'kind', 'server_id'] },
     { table: 'conversation_members', eventType: 'INSERT', operation: 'rpc', values: { conversation_id: result.thread_id }, columns: ['conversation_id'] },
     { table: 'messages', eventType: 'UPDATE', operation: 'rpc', values: { id: args._message_id }, columns: ['thread_conversation_id'] },
+  ] : [],
+  reorder_my_servers: (args) => [
+    { table: 'server_members', eventType: 'UPDATE', operation: 'rpc', values: { user_id: args._user_id }, columns: ['position'] },
+  ],
+  set_channel_overwrite: (args) => [
+    { table: 'channel_overwrites', eventType: 'UPDATE', operation: 'rpc', values: { conversation_id: args._channel_id }, columns: ['allow', 'deny'] },
+  ],
+  delete_channel_overwrite: (args, result) => result?.conversation_id ? [
+    { table: 'channel_overwrites', eventType: 'DELETE', operation: 'rpc', values: { conversation_id: result.conversation_id, id: args._overwrite_id }, columns: ['allow', 'deny'] },
+  ] : [],
+  set_category_overwrite: (args) => [
+    { table: 'server_category_overwrites', eventType: 'UPDATE', operation: 'rpc', values: { category_id: args._category_id }, columns: ['allow', 'deny'] },
+  ],
+  delete_category_overwrite: (args, result) => result?.category_id ? [
+    { table: 'server_category_overwrites', eventType: 'DELETE', operation: 'rpc', values: { category_id: result.category_id, id: args._overwrite_id }, columns: ['allow', 'deny'] },
+  ] : [],
+  set_server_member_nickname: (args) => [
+    { table: 'server_members', eventType: 'UPDATE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['nickname'] },
+  ],
+  transfer_server_ownership: (args) => [
+    { table: 'servers', eventType: 'UPDATE', operation: 'rpc', values: { id: args._server_id }, columns: ['owner_id'] },
+  ],
+  unban_server_member: (args) => [
+    { table: 'server_members', eventType: 'UPDATE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['nickname'] },
+  ],
+  create_server_emoji: (args) => [
+    { table: 'server_emojis', eventType: 'INSERT', operation: 'rpc', values: { server_id: args._server_id }, columns: ['name', 'url'] },
+  ],
+  delete_server_emoji: (args) => [
+    { table: 'server_emojis', eventType: 'DELETE', operation: 'rpc', values: { id: args._emoji_id }, columns: ['name'] },
+  ],
+  create_server_sticker: (args) => [
+    { table: 'server_stickers', eventType: 'INSERT', operation: 'rpc', values: { server_id: args._server_id }, columns: ['name', 'url'] },
+  ],
+  delete_server_sticker: (args) => [
+    { table: 'server_stickers', eventType: 'DELETE', operation: 'rpc', values: { id: args._sticker_id }, columns: ['name'] },
+  ],
+  delete_server_message: (args, result) => result?.conversation_id ? [
+    { table: 'messages', eventType: 'DELETE', operation: 'rpc', values: { id: args._message_id, conversation_id: result.conversation_id, sender_id: result.sender_id }, columns: ['id'] },
+  ] : [],
+  set_message_pinned: (args, result) => result?.conversation_id ? [
+    { table: 'messages', eventType: 'UPDATE', operation: 'rpc', values: { id: args._message_id, conversation_id: result.conversation_id }, columns: ['is_pinned', 'pinned_at', 'pinned_by'] },
   ] : [],
   finalize_poll: (args) => [{ table: 'polls', eventType: 'UPDATE', operation: 'rpc', values: { id: args._poll_id }, columns: ['closed_at'] }],
   create_poll: (args, result) => {

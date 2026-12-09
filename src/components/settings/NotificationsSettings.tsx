@@ -10,6 +10,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/hooks/use-toast";
+import { Switch } from "@/components/ui/switch";
 import { Bell, Loader2 } from "lucide-react";
 import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
 
@@ -20,6 +21,8 @@ interface NotifPrefsState {
   global_mode: NotifMode;
   announcement_mode: NotifMode;
   digest_cooldown_minutes: number;
+  friend_request_notifications: boolean;
+  message_request_notifications: boolean;
 }
 
 const DEFAULTS: NotifPrefsState = {
@@ -27,6 +30,8 @@ const DEFAULTS: NotifPrefsState = {
   global_mode: "off",
   announcement_mode: "every",
   digest_cooldown_minutes: 15,
+  friend_request_notifications: true,
+  message_request_notifications: true,
 };
 
 const MODE_OPTIONS: Array<{ value: NotifMode; label: string }> = [
@@ -66,6 +71,8 @@ export function NotificationsSettings() {
           global_mode: normalizeMode((data as any).global_mode),
           announcement_mode: normalizeMode((data as any).announcement_mode),
           digest_cooldown_minutes: Number((data as any).digest_cooldown_minutes || 15),
+          friend_request_notifications: (data as any).friend_request_notifications !== false && (data as any).friend_request_notifications !== 0,
+          message_request_notifications: (data as any).message_request_notifications !== false && (data as any).message_request_notifications !== 0,
         };
         setPrefs(loaded);
         setSaved(loaded);
@@ -95,6 +102,8 @@ export function NotificationsSettings() {
       global_mode: prefs.global_mode,
       announcement_mode: prefs.announcement_mode,
       digest_cooldown_minutes: Math.max(1, Math.min(1440, Math.round(prefs.digest_cooldown_minutes) || 15)),
+      friend_request_notifications: prefs.friend_request_notifications,
+      message_request_notifications: prefs.message_request_notifications,
     };
     const { error } = await supabase
       .from("notification_preferences")
@@ -182,6 +191,28 @@ export function NotificationsSettings() {
           {modeSelect("dm_mode", "Direct messages", "Messages in your DM and group chats.")}
           {modeSelect("global_mode", "Global chat", "Messages in the global chat room.")}
           {modeSelect("announcement_mode", "Announcements", "Admin announcement posts.")}
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+            <div className="space-y-0.5">
+              <Label htmlFor="notif-friend-requests">Friend requests</Label>
+              <p className="text-xs text-muted-foreground">Notify me when someone sends or accepts a friend request.</p>
+            </div>
+            <Switch
+              id="notif-friend-requests"
+              checked={prefs.friend_request_notifications}
+              onCheckedChange={(v) => setPrefs((prev) => ({ ...prev, friend_request_notifications: v }))}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+            <div className="space-y-0.5">
+              <Label htmlFor="notif-message-requests">Message requests</Label>
+              <p className="text-xs text-muted-foreground">Notify me when someone asks to message you, or accepts your request.</p>
+            </div>
+            <Switch
+              id="notif-message-requests"
+              checked={prefs.message_request_notifications}
+              onCheckedChange={(v) => setPrefs((prev) => ({ ...prev, message_request_notifications: v }))}
+            />
+          </div>
 
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
             <div className="space-y-0.5">

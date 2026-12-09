@@ -5,6 +5,7 @@ import { onMariaDbRealtimeReconnect } from "@/integrations/supabase/api-realtime
 import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
+import { hasPerm, permBits, PERMISSIONS } from "@/lib/chat/permissions";
 import { usePresence } from "@/hooks/usePresence";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
@@ -78,7 +79,7 @@ import { MessageActionMenu, type MessageActionMenuState } from "./messages/Messa
 import { downloadMediaFile } from "@/lib/media/downloadMedia";
 import { ForwardMessageDialog } from "./dialogs/ForwardMessageDialog";
 import { ReportMessageDialog } from "./dialogs/ReportMessageDialog";
-import { createThread } from "@/lib/chat/servers";
+import { CreateThreadDialog } from "./dialogs/CreateThreadDialog";
 import { getCachedBundle, loadServerBundle, subscribeServer } from "@/lib/chat/serverCache";
 import { buildServerMemberRoleInfo, type ServerMemberRoleInfo } from "@/lib/chat/serverRoleInfo";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
@@ -206,12 +207,16 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [groupInfo, setGroupInfo] = useState<{ name: string | null; my_role: "owner" | "admin" | "member" | null }>({ name: null, my_role: null });
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
-  const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null } | null>(null);
+  const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null; rate_limit_per_user?: number; is_announcement?: boolean } | null>(null);
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [serverMemberInfo, setServerMemberInfo] = useState<Record<string, ServerMemberRoleInfo>>({});
   useEffect(() => {
     if (!activeServerId) {
       setServerMemberInfo({});
+      setMyChannelBits(null);
+      setMyRoleIds([]);
+      setMentionRolesList([]);
+      setMentionChannelsMap({});
       return;
     }
     let cancelled = false;
@@ -221,6 +226,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         setServerMemberInfo(buildServerMemberRoleInfo(bundle.detail));
         const me = bundle.detail.members.find((m) => m.user_id === user?.id);
         setMyTimeoutUntil(me?.timeout_until ?? null);
+        const myChannel = bundle.channels?.find((c) => c.id === conversationIdProp)
+          || bundle.threads?.find((t) => t.id === conversationIdProp);
+        setMyChannelBits(myChannel?.permissions ?? null);
+        setMyRoleIds(bundle.detail.my_role_ids || []);
+        setMentionRolesList((bundle.detail.roles || []).filter((r) => !r.is_everyone));
+        setMentionChannelsMap(Object.fromEntries((bundle.channels || []).map((c) => [c.id, c.name])));
       }
     };
     const reload = (force = false) => {
@@ -248,7 +259,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (user?.id) void ensureExpressions(user.id);
   }, [user?.id, ensureExpressions]);
   const [openThreadId, setOpenThreadId] = useState<string | null>(null);
-  const showReceipts = isDM && !isGroupConv;
+  const showReceipts = isDM && !isGroupConv && !activeServerId;
   const supportsPinning = isDM || isAnnouncements;
   const canPost = isAnnouncements ? (isAdmin || isSuperAdmin) : true;
   const channelTitle = isGlobal ? "Global Chat" : isAnnouncements ? "Announcements" : null;
@@ -315,11 +326,64 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     color: null,
   });
   const [myTimeoutUntil, setMyTimeoutUntil] = useState<string | null>(null);
+  const [myChannelBits, setMyChannelBits] = useState<string | null>(null);
+  const [myRoleIds, setMyRoleIds] = useState<string[]>([]);
+  const [mentionRolesList, setMentionRolesList] = useState<Array<{ id: string; name: string; color: string | null; mentionable: boolean }>>([]);
+  const [mentionChannelsMap, setMentionChannelsMap] = useState<Record<string, string>>({});
+  const [threadCreateMessage, setThreadCreateMessage] = useState<Message | null>(null);
+  const isServerChannel = !!activeServerId;
+  const channelBits = permBits(myChannelBits);
+  const canSendInChannel = !isServerChannel || myChannelBits == null || hasPerm(channelBits, PERMISSIONS.SEND_MESSAGES);
+  const canManageMessagesInChannel = isServerChannel && myChannelBits != null && hasPerm(channelBits, PERMISSIONS.MANAGE_MESSAGES);
+  const canMentionEveryoneInChannel = isServerChannel
+    ? myChannelBits != null && hasPerm(channelBits, PERMISSIONS.MENTION_EVERYONE)
+    : isAdmin || isSuperAdmin;
+  const mentionRoleMap = useMemo(() => {
+    const map: Record<string, { name: string; color: string | null }> = {};
+    for (const r of mentionRolesList) map[r.id] = { name: r.name, color: r.color };
+    return map;
+  }, [mentionRolesList]);
+  const mentionChannelList = useMemo(
+    () => Object.entries(mentionChannelsMap).map(([id, name]) => ({ id, name })),
+    [mentionChannelsMap],
+  );
+  const handleChannelMentionClick = useCallback((channelId: string) => {
+    window.dispatchEvent(new CustomEvent("veyra:open-channel", { detail: { channelId } }));
+  }, []);
   const isMessageRequest = isDM && !isGroupConv && convMessageRequest.pending;
   const requestAwaitingMe =
     isMessageRequest && !!user && convMessageRequest.createdBy !== user.id;
   const timedOutActive = !!myTimeoutUntil && new Date(myTimeoutUntil).getTime() > Date.now();
-  const canPostChat = canPost && !requestAwaitingMe && !timedOutActive;
+  const slowmoLimit = channelInfo?.rate_limit_per_user ?? 0;
+  const lastOwnMessageAt = useMemo(() => {
+    if (!user?.id || slowmoLimit <= 0) return null;
+    let latest = 0;
+    for (const m of messages) {
+      if (m.sender_id === user.id && !m._status) {
+        const t = new Date(m.created_at).getTime();
+        if (Number.isFinite(t) && t > latest) latest = t;
+      }
+    }
+    return latest || null;
+  }, [messages, user?.id, slowmoLimit]);
+  const slowmodeRemaining = slowmoLimit > 0 && lastOwnMessageAt && !hasPerm(channelBits, PERMISSIONS.MANAGE_MESSAGES)
+    ? Math.max(0, Math.ceil((lastOwnMessageAt + slowmoLimit * 1000 - Date.now()) / 1000))
+    : 0;
+  const slowmoActive = slowmodeRemaining > 0;
+  const canPostChat = canPost && !requestAwaitingMe && !timedOutActive && canSendInChannel && !slowmoActive;
+  const [, setNowTick] = useState(0);
+  useEffect(() => {
+    if (!timedOutActive || !myTimeoutUntil) return;
+    const remaining = new Date(myTimeoutUntil).getTime() - Date.now();
+    if (remaining <= 0) return;
+    const timer = window.setTimeout(() => setNowTick(Date.now()), Math.min(remaining + 50, 2147483647));
+    return () => window.clearTimeout(timer);
+  }, [timedOutActive, myTimeoutUntil]);
+  useEffect(() => {
+    if (!slowmoActive) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [slowmoActive]);
   const [muted, setMuted] = useState(false);
 
   useEffect(() => {
@@ -397,7 +461,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const mode = notifPrefs
       ? String(notifPrefs[`${notifyChannel}_mode`] || "off")
       : notifyChannel === "global" ? "off" : "every";
-    const mentioned = notifyChannel !== "dm" && messageMentionsMe(String(incoming.content || ""), myUsername);
+    const mentioned = notifyChannel !== "dm" && messageMentionsMe(String(incoming.content || ""), myUsername, myRoleIds);
     if (mode === "off") return;
     if (mode === "mentions" && !mentioned && notifyChannel !== "dm") return;
     if (mode === "digest" && !mentioned) {
@@ -491,6 +555,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         isOwn={false}
         myUsername={myUsername}
         customEmojis={Object.keys(globalEmojiMap).length ? globalEmojiMap : undefined}
+        mentionRoles={mentionRoleMap}
+        mentionChannels={mentionChannelsMap}
+        myRoleIds={myRoleIds}
+        onChannelClick={handleChannelMentionClick}
         className={
           isJumboEmoji
             ? "text-5xl leading-none whitespace-pre-wrap break-words"
@@ -583,15 +651,21 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
   const togglePin = async (message: Message) => {
     if (!supportsPinning) return;
+    if (activeServerId && !canManageMessagesInChannel) {
+      toast({ title: "You need Manage Messages to pin messages.", variant: "destructive" });
+      return;
+    }
     const newPinned = !message.is_pinned;
-    const { error } = await (supabase as any)
-      .from(messagesTable)
-      .update({
-        is_pinned: newPinned,
-        pinned_at: newPinned ? new Date().toISOString() : null,
-        pinned_by: newPinned ? user?.id : null,
-      })
-      .eq("id", message.id);
+    const { error } = activeServerId
+      ? await (supabase as any).rpc("set_message_pinned", { _message_id: message.id, _pinned: newPinned })
+      : await (supabase as any)
+          .from(messagesTable)
+          .update({
+            is_pinned: newPinned,
+            pinned_at: newPinned ? new Date().toISOString() : null,
+            pinned_by: newPinned ? user?.id : null,
+          })
+          .eq("id", message.id);
 
     if (error) {
       console.error("Error toggling pin:", error);
@@ -1119,7 +1193,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
     const { data: conv } = await supabase
       .from("conversations")
-      .select("id, is_group, name, kind, server_id, topic, is_message_request, created_by")
+      .select("id, is_group, name, kind, server_id, topic, is_message_request, created_by, rate_limit_per_user, is_announcement, thread_parent_message_id")
       .eq("id", conversationId)
       .maybeSingle();
 
@@ -1154,6 +1228,23 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       setCurrentServerTag({ name: null, badge: null, color: null });
     }
 
+    let channelRateLimit = Number((conv as any)?.rate_limit_per_user || 0);
+    if ((conv as any)?.kind === "thread" && (conv as any)?.thread_parent_message_id) {
+      const { data: parentMsg } = await supabase
+        .from("messages")
+        .select("conversation_id")
+        .eq("id", (conv as any).thread_parent_message_id)
+        .maybeSingle();
+      if ((parentMsg as any)?.conversation_id) {
+        const { data: parentConv } = await supabase
+          .from("conversations")
+          .select("rate_limit_per_user")
+          .eq("id", (parentMsg as any).conversation_id)
+          .maybeSingle();
+        channelRateLimit = Number((parentConv as any)?.rate_limit_per_user || 0);
+      }
+    }
+
     if (isGroup) {
       const { data: rows } = await supabase
         .from("conversation_members")
@@ -1182,18 +1273,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       setGroupInfo({ name: conv?.name ?? null, my_role: myRole as any });
       setChannelInfo(
         isChannel
-          ? { name: conv?.name ?? "channel", topic: conv?.topic ?? null }
+          ? { name: conv?.name ?? "channel", topic: conv?.topic ?? null, rate_limit_per_user: channelRateLimit, is_announcement: !!(conv as any)?.is_announcement }
           : null,
       );
       setOtherUser(null);
       setDmMembers(
         orderedMembers
           .filter((p) => p.id !== user.id)
-          .slice(0, isChannel ? 100 : undefined)
           .map((p) => ({
             id: p.id,
             username: p.username,
-            display_name: p.display_name ?? null,
+            display_name: (serverMemberInfo[p.id]?.nickname || p.display_name) ?? null,
             avatar_url: p.avatar_url ?? null,
           })),
       );
@@ -1764,7 +1854,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     if (replyingTo?.id === messageId) setReplyingTo(null);
     if (hoveredMessageIdRef.current === messageId) hoveredMessageIdRef.current = null;
 
-    const { error } = await (supabase as any).from(messagesTable).delete().eq("id", messageId);
+    const { error } = activeServerId
+      ? await (supabase as any).rpc("delete_server_message", { _message_id: messageId })
+      : await (supabase as any).from(messagesTable).delete().eq("id", messageId);
     if (error) {
       console.error("Error deleting message:", error);
       setMessages((prev) =>
@@ -1825,6 +1917,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
   const toggleReaction = async (messageId: string, emoji: string) => {
     if (!user) return;
+    if (isServerChannel && myChannelBits != null && (timedOutActive || !hasPerm(channelBits, PERMISSIONS.ADD_REACTIONS))) return;
 
     setOpenEmojiPopover(null);
 
@@ -1959,17 +2052,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       setOpenThreadId(message.thread_conversation_id);
       return;
     }
-    try {
-      const result = await createThread(message.id);
-      setOpenThreadId(result.thread_id);
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === message.id ? { ...m, thread_conversation_id: result.thread_id } : m,
-        ),
-      );
-    } catch (error: any) {
-      toast({ title: "Couldn't open thread", description: error.message, variant: "destructive" });
-    }
+    setThreadCreateMessage(message);
   };
 
   const getChatMenuBounds = () => {
@@ -2085,6 +2168,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   }, [typingUsers, otherUser, groupMembers, user?.id, typingProfileNames]);
 
   const typingNameFor = (id: string) => {
+    if (serverMemberInfo[id]?.nickname) return serverMemberInfo[id].nickname;
     if (otherUser?.id === id) return otherUser.display_name || otherUser.username || "Someone";
     const gm = groupMembers.find((m) => m.id === id);
     if (gm) return gm.display_name || gm.username || "Someone";
@@ -2105,6 +2189,16 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       <div className="flex-1 flex items-center justify-center bg-background">
         <div className="text-center text-muted-foreground">
           <p className="text-lg">Select a conversation to start chatting</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (isServerChannel && myChannelBits != null && !hasPerm(channelBits, PERMISSIONS.VIEW_CHANNEL)) {
+    return (
+      <div className="flex-1 flex items-center justify-center bg-background">
+        <div className="text-center text-muted-foreground">
+          <p className="text-lg">You don&apos;t have permission to view this channel.</p>
         </div>
       </div>
     );
@@ -2200,6 +2294,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         messages={messages}
         pinnedMessages={pinnedMessages}
         myUsername={myUsername}
+        myRoleIds={myRoleIds}
+        mentionRoles={mentionRoleMap}
+        mentionChannels={mentionChannelsMap}
+        onChannelClick={handleChannelMentionClick}
         muted={muted}
         onToggleMute={toggleMute}
         onOpenGroupSettings={() => setGroupSettingsOpen(true)}
@@ -2319,7 +2417,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                       : undefined
                   }
                   className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-150 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start min-w-0 ${
-                    messageMentionsMe(message.content, myUsername) && message.sender_id !== user?.id
+                    messageMentionsMe(message.content, myUsername, myRoleIds) && message.sender_id !== user?.id
                       ? "ring-1 ring-destructive/40 bg-destructive/[0.04]"
                       : ""
                   } ${isMobile ? 'select-none [-webkit-touch-callout:none] [touch-action:pan-y]' : ''}`}
@@ -2448,7 +2546,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                     }
                   }}
                 >
-                {messageMentionsMe(message.content, myUsername) && message.sender_id !== user?.id && (
+                {messageMentionsMe(message.content, myUsername, myRoleIds) && message.sender_id !== user?.id && (
                   <span
                     className="absolute top-1 right-1 z-10 inline-flex items-center justify-center h-3 w-3 rounded-full bg-destructive ring-2 ring-background pointer-events-none"
                     title="You were mentioned"
@@ -2860,6 +2958,17 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         >
                           <Reply className="h-4 w-4" />
                         </Button>
+                        {canThread && !message.thread_conversation_id && (
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-7 w-7"
+                            onClick={() => void openThreadForMessage(message)}
+                            title="Create Thread"
+                          >
+                            <MessageSquare className="h-4 w-4" />
+                          </Button>
+                        )}
                         <Popover
                           open={openEmojiPopover === message.id}
                           onOpenChange={(open) => setOpenEmojiPopover(open ? message.id : null)}
@@ -2993,6 +3102,15 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
       <ChatComposer
         canPost={canPostChat}
+        disabledReason={
+          timedOutActive && myTimeoutUntil
+            ? `You are timed out until ${new Date(myTimeoutUntil).toLocaleString()}.`
+            : slowmoActive
+              ? `Slowmode is on. You can send again in ${slowmodeRemaining}s.`
+              : isServerChannel && myChannelBits != null && !canSendInChannel
+                ? "You do not have permission to send messages in this channel."
+                : undefined
+        }
         isMobile={isMobile}
         isDM={isDM}
         isGroupConv={isGroupConv}
@@ -3031,9 +3149,25 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onGifSelect={handleGifSelect}
         onStickerSelect={handleStickerSelect}
         dmMembers={dmMembers}
-        allowEveryoneMentions={isAdmin || isSuperAdmin}
+        mentionRoles={mentionRolesList}
+        mentionChannels={mentionChannelList}
+        allowEveryoneMentions={canMentionEveryoneInChannel}
         customEmojis={globalEmojiMap}
         onSubmit={sendMessage}
+      />
+
+      <CreateThreadDialog
+        open={!!threadCreateMessage}
+        onOpenChange={(open) => { if (!open) setThreadCreateMessage(null); }}
+        message={threadCreateMessage}
+        members={dmMembers}
+        canCreatePrivate={myChannelBits != null && hasPerm(channelBits, PERMISSIONS.CREATE_PRIVATE_THREADS)}
+        onCreated={(threadId, messageId) => {
+          setOpenThreadId(threadId);
+          setMessages((prev) =>
+            prev.map((m) => (m.id === messageId ? { ...m, thread_conversation_id: threadId } : m)),
+          );
+        }}
       />
 
       <AlertDialog open={!!deleteMessageId} onOpenChange={() => setDeleteMessageId(null)}>
@@ -3079,7 +3213,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       <MessageActionMenu
         state={actionMenu}
         isOwn={actionMenu?.message.sender_id === user?.id}
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={isSuperAdmin || canManageMessagesInChannel}
         canPost={canPost}
         showThreadAction={canThread}
         getBounds={getChatMenuBounds}
@@ -3136,7 +3270,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onClose={() => setMobileActionMessage(null)}
         currentUserId={user?.id}
         canPost={canPost}
-        isSuperAdmin={isSuperAdmin}
+        isSuperAdmin={isSuperAdmin || canManageMessagesInChannel}
         supportsPinning={supportsPinning}
         openEmojiPopover={openEmojiPopover}
         onEmojiPopoverChange={setOpenEmojiPopover}

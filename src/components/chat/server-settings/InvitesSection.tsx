@@ -20,6 +20,8 @@ interface InvitesSectionProps {
 export function InvitesSection({ serverId, channels, canManage }: InvitesSectionProps) {
   const [invites, setInvites] = useState<ServerInvite[]>([]);
   const [channelId, setChannelId] = useState<string>("default");
+  const [expiresChoice, setExpiresChoice] = useState<string>("720");
+  const [usesChoice, setUsesChoice] = useState<string>("unlimited");
   const [creating, setCreating] = useState(false);
   const [loading, setLoading] = useState(true);
 
@@ -39,9 +41,10 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
   const handleCreate = async () => {
     setCreating(true);
     try {
-      const result = await createServerInvite(serverId, channelId === "default" ? null : channelId, {
-        expires_in_hours: 720,
-      });
+      const options: { max_uses?: number; expires_in_hours?: number } = {};
+      if (expiresChoice !== "never") options.expires_in_hours = Number(expiresChoice);
+      if (usesChoice !== "unlimited") options.max_uses = Number(usesChoice);
+      const result = await createServerInvite(serverId, channelId === "default" ? null : channelId, options);
       await refresh();
       try {
         await navigator.clipboard.writeText(inviteUrl(result.code));
@@ -97,9 +100,35 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
               </SelectContent>
             </Select>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Links expire after 30 days and can be used unlimited times.
-          </p>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="space-y-1.5">
+              <Label>Expire after</Label>
+              <Select value={expiresChoice} onValueChange={setExpiresChoice}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="1">1 hour</SelectItem>
+                  <SelectItem value="24">1 day</SelectItem>
+                  <SelectItem value="168">7 days</SelectItem>
+                  <SelectItem value="720">30 days</SelectItem>
+                  <SelectItem value="never">Never</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Max uses</Label>
+              <Select value={usesChoice} onValueChange={setUsesChoice}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="unlimited">No limit</SelectItem>
+                  <SelectItem value="1">1 use</SelectItem>
+                  <SelectItem value="5">5 uses</SelectItem>
+                  <SelectItem value="10">10 uses</SelectItem>
+                  <SelectItem value="25">25 uses</SelectItem>
+                  <SelectItem value="100">100 uses</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
           <Button onClick={handleCreate} disabled={creating}>
             {creating ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <Link2 className="h-4 w-4 mr-2" />}
             Generate Invite Link

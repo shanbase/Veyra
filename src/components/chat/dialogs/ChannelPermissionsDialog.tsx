@@ -80,9 +80,17 @@ export function ChannelPermissionsDialog({ open, onOpenChange, scope, detail, on
     [detail.roles],
   );
 
+  const everyoneRole = useMemo(
+    () => detail.roles.find((r) => r.is_everyone),
+    [detail.roles],
+  );
+
   const availableTargets = useMemo<EditorTarget[]>(() => {
     const used = new Set(overwrites.map((o) => (o.role_id ? `r:${o.role_id}` : `m:${o.member_id}`)));
     const list: EditorTarget[] = [];
+    if (everyoneRole && !used.has(`r:${everyoneRole.id}`)) {
+      list.push({ key: `r:${everyoneRole.id}`, label: "@everyone", roleId: everyoneRole.id });
+    }
     for (const role of customRoles) {
       const key = `r:${role.id}`;
       if (!used.has(key)) list.push({ key, label: `@${role.name}`, roleId: role.id });
@@ -93,7 +101,7 @@ export function ChannelPermissionsDialog({ open, onOpenChange, scope, detail, on
       if (!used.has(key)) list.push({ key, label: `@${m.nickname || m.display_name || m.username}`, memberId: m.user_id });
     }
     return list;
-  }, [overwrites, customRoles, detail.members, detail.server.owner_id]);
+  }, [overwrites, customRoles, everyoneRole, detail.members, detail.server.owner_id]);
 
   const stateFor = (bit: bigint): TriState => {
     if ((deny & bit) === bit) return "deny";
@@ -280,11 +288,11 @@ export function ChannelPermissionsDialog({ open, onOpenChange, scope, detail, on
                         <SelectValue placeholder="Select a role or member…" />
                       </SelectTrigger>
                       <SelectContent>
-                        {customRoles.length > 0 && (
+                        {availableTargets.some((t) => t.roleId) && (
                           <div className="px-2 py-1 text-[10px] font-semibold uppercase text-muted-foreground">Roles</div>
                         )}
-                        {customRoles.map((r) => (
-                          <SelectItem key={`r:${r.id}`} value={`r:${r.id}`}>@{r.name}</SelectItem>
+                        {availableTargets.filter((t) => t.roleId).map((t) => (
+                          <SelectItem key={t.key} value={t.key}>{t.label}</SelectItem>
                         ))}
                         <div className="px-2 py-1 text-[10px] font-semibold uppercase text-muted-foreground">Members</div>
                         {detail.members.filter((m) => detail.server.owner_id !== m.user_id).map((m) => (

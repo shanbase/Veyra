@@ -36,6 +36,10 @@ interface ChatHeaderProps {
   messages: Message[];
   pinnedMessages: Message[];
   myUsername: string | null;
+  myRoleIds?: string[];
+  mentionRoles?: Record<string, { name: string; color?: string | null }>;
+  mentionChannels?: Record<string, string>;
+  onChannelClick?: (channelId: string) => void;
   muted: boolean;
   onToggleMute: () => void;
   onOpenGroupSettings: () => void;
@@ -64,6 +68,10 @@ export function ChatHeader({
   messages,
   pinnedMessages,
   myUsername,
+  myRoleIds,
+  mentionRoles,
+  mentionChannels,
+  onChannelClick,
   muted,
   onToggleMute,
   onOpenGroupSettings,
@@ -191,7 +199,7 @@ export function ChatHeader({
         const mentionMsgs = messages.filter(
           (m) =>
             m.sender_id !== userId &&
-            messageMentionsMe(m.content, myUsername),
+            messageMentionsMe(m.content, myUsername, myRoleIds),
         );
         if (mentionMsgs.length === 0) return null;
         return (
@@ -234,7 +242,7 @@ export function ChatHeader({
                       <MessageMarkdown
                         content={msg.content}
                         isOwn={false}
-                        myUsername={myUsername}
+                        myUsername={myUsername} mentionRoles={mentionRoles} mentionChannels={mentionChannels} myRoleIds={myRoleIds} onChannelClick={onChannelClick}
                         className="text-sm whitespace-pre-wrap break-words text-muted-foreground"
                       />
                     ) : (
@@ -282,7 +290,7 @@ export function ChatHeader({
                     <MessageMarkdown
                       content={msg.content}
                       isOwn={false}
-                      myUsername={myUsername}
+                      myUsername={myUsername} mentionRoles={mentionRoles} mentionChannels={mentionChannels} myRoleIds={myRoleIds} onChannelClick={onChannelClick}
                       className="text-sm whitespace-pre-wrap break-words text-muted-foreground"
                     />
 

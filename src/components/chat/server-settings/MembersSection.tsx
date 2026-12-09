@@ -28,6 +28,7 @@ interface MembersSectionProps {
   canKick: boolean;
   canBan?: boolean;
   canTimeout?: boolean;
+  canManageGuild?: boolean;
   canManageNicknames: boolean;
   canManageRoles: boolean;
   isOwner: boolean;
@@ -43,8 +44,9 @@ const TIMEOUT_OPTIONS = [
 ];
 
 export function MembersSection({
-  detail, canKick, canBan = false, canTimeout = false, canManageNicknames, canManageRoles, isOwner, currentUserId, onChanged,
+  detail, canKick, canBan = false, canTimeout = false, canManageGuild = false, canManageNicknames, canManageRoles, isOwner, currentUserId, onChanged,
 }: MembersSectionProps) {
+  const canViewBanned = canBan || canManageGuild;
   const [query, setQuery] = useState("");
   const [busyUser, setBusyUser] = useState<string | null>(null);
   const [nickTarget, setNickTarget] = useState<ServerMember | null>(null);
@@ -109,7 +111,7 @@ export function MembersSection({
   };
 
   const loadBanned = async () => {
-    if (!canBan) return;
+    if (!canViewBanned) return;
     setBannedLoading(true);
     try {
       setBanned(await listBannedMembers(detail.server.id));
@@ -121,7 +123,7 @@ export function MembersSection({
   useEffect(() => {
     void loadBanned();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [detail.server.id, canBan]);
+  }, [detail.server.id, canViewBanned]);
 
   const isTimedOut = (m: ServerMember) =>
     !!m.timeout_until && new Date(m.timeout_until).getTime() > Date.now();
@@ -425,7 +427,7 @@ export function MembersSection({
         </DialogContent>
       </Dialog>
 
-      {canBan && (
+      {canViewBanned && (
         <div className="space-y-2">
           <h3 className="flex items-center gap-2 text-sm font-semibold">
             <Ban className="h-4 w-4 text-destructive" />
@@ -464,6 +466,7 @@ export function MembersSection({
                     variant="secondary"
                     size="sm"
                     className="flex-shrink-0"
+                    disabled={!canBan}
                     onClick={() => void handleUnban(entry)}
                   >
                     Unban

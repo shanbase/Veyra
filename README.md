@@ -30,6 +30,8 @@ PostgreSQL, Google OAuth, and Sequenzy credentials stay on the server. The brows
 - Profiles with custom status, bio, pronouns, interests, languages, social links, a profile song, animated (MP4/WebM) banners, and reorderable profile sections.
 - QR friend codes: share a scannable code from Settings or redeem one at `/add-friend` — codes can be rotated, revoked, and optionally auto-accept new friends.
 - Presence modes (online / idle / do-not-disturb) that also gate push notifications.
+- Discord-style servers with categories, channels, roles, permission overwrites, invites, and per-server settings; owners can flag a server public to list it on the Discover page (`/discover`) for anyone signed in to join.
+- Notifications inbox (rail bell with unread badge) covering friend requests, message requests, mentions, announcements, and messages — filed server-side, pushed via Firebase to native apps, and shown as desktop toasts; see [docs/notifications.md](docs/notifications.md).
 - Admin tools for member management, analytics, roles, moderation, and logs. Roles (`user`/`admin`/`super_admin`) live in `user_roles` and are enforced server-side; see [docs/admin.md](docs/admin.md) for the permission model and how to grant the first admin.
 - Firebase Cloud Messaging push notifications, per-chat muting, and native OS notifications on the Windows desktop app.
 

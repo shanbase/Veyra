@@ -50,6 +50,31 @@ export async function isServerOwner(userId, serverId, connection = pool) {
   return rows.length > 0;
 }
 
+function timeoutTime(value) {
+  if (value == null) return null;
+  if (value instanceof Date) return value.getTime();
+  const text = String(value).trim();
+  if (!text) return null;
+  const normalized = /^[0-9]{4}-[0-9]{2}-[0-9]{2} /.test(text) && !/(Z|[+-][0-9]{2}:?[0-9]{2})$/.test(text)
+    ? `${text.replace(' ', 'T')}Z`
+    : text;
+  const time = new Date(normalized).getTime();
+  return Number.isNaN(time) ? null : time;
+}
+
+// A member is timed out while server_members.timeout_until is in the future.
+// The server owner is exempt (ownership can never be timed out by others).
+export async function isTimedOut(userId, serverId, connection = pool) {
+  if (!userId || !serverId) return false;
+  if (await isServerOwner(userId, serverId, connection)) return false;
+  const [rows] = await connection.execute(
+    'SELECT timeout_until FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
+    [serverId, userId],
+  );
+  const time = timeoutTime(rows[0]?.timeout_until);
+  return time != null && time > Date.now();
+}
+
 export async function serverRole(userId, serverId, connection = pool) {
   const [rows] = await connection.execute(
     'SELECT id FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
@@ -83,11 +108,33 @@ function applyOverwriteLayer(bits, agg) {
 
 export async function computeChannelPermissions(userId, channelId, connection = pool) {
   const [convRows] = await connection.execute(
-    'SELECT server_id, category_id FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
+    'SELECT server_id, category_id, kind, thread_parent_message_id, is_private FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
     [channelId],
   );
   const serverId = convRows[0]?.server_id;
   if (!serverId) return 0n;
+  // Threads inherit parent channel permissions (including category
+  // overwrites), then additionally require SEND_MESSAGES_IN_THREADS to post.
+  if (convRows[0]?.kind === 'thread' && convRows[0]?.thread_parent_message_id) {
+    const [parentRows] = await connection.execute(
+      'SELECT conversation_id FROM messages WHERE id = ? LIMIT 1',
+      [convRows[0].thread_parent_message_id],
+    );
+    const parentId = parentRows[0]?.conversation_id;
+    if (parentId && parentId !== channelId) {
+      const parentBits = await computeChannelPermissions(userId, parentId, connection);
+      if (convRows[0].is_private && !hasPerm(parentBits, PERMISSIONS.ADMINISTRATOR)) {
+        const [mem] = await connection.execute(
+          'SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+          [channelId, userId],
+        );
+        if (!mem.length) return 0n;
+      }
+      return hasPerm(parentBits, PERMISSIONS.SEND_MESSAGES_IN_THREADS)
+        ? parentBits
+        : parentBits & ~PERMISSIONS.SEND_MESSAGES;
+    }
+  }
   const categoryId = convRows[0]?.category_id || null;
 
   if (await isServerOwner(userId, serverId, connection)) return OWNER_PERMISSIONS;
@@ -141,6 +188,11 @@ export async function computeChannelPermissions(userId, channelId, connection = 
       bits = applyOverwriteLayer(bits, aggregateOverwrites(overwrites, userId, everyoneRoleId, myRoleIds));
     }
   }
+  // Timed-out members lose interaction permissions in every channel, even
+  // where an overwrite would otherwise allow them.
+  if (await isTimedOut(userId, serverId, connection)) {
+    bits &= ~(PERMISSIONS.SEND_MESSAGES | PERMISSIONS.ADD_REACTIONS | PERMISSIONS.SEND_MESSAGES_IN_THREADS | PERMISSIONS.CREATE_PUBLIC_THREADS | PERMISSIONS.CREATE_PRIVATE_THREADS);
+  }
   return bits;
 }
 
@@ -172,6 +224,7 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
     for (const id of channelIds) result.set(id, OWNER_PERMISSIONS);
     return result;
   }
+  const timedOut = await isTimedOut(userId, serverId, connection);
 
   const [everyoneRows] = await connection.execute(
     'SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = TRUE LIMIT 1',
@@ -234,6 +287,9 @@ export async function computeServerChannelPermissions(userId, serverId, channelI
     const agg = byChannel.get(id);
     if (agg) {
       bits = applyOverwriteLayer(bits, agg);
+    }
+    if (timedOut) {
+      bits &= ~(PERMISSIONS.SEND_MESSAGES | PERMISSIONS.ADD_REACTIONS | PERMISSIONS.SEND_MESSAGES_IN_THREADS | PERMISSIONS.CREATE_PUBLIC_THREADS | PERMISSIONS.CREATE_PRIVATE_THREADS);
     }
     result.set(id, bits);
   }

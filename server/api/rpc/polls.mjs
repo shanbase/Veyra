@@ -3,6 +3,7 @@ import { pool } from '../../core/db.mjs';
 import { encryptField } from '../../services/encryption.mjs';
 import { notifyNewMessage } from '../../services/notifications.mjs';
 import { boolParam, adminCheck } from './shared.mjs';
+import { computeChannelPermissions, hasPerm, isTimedOut, PERMISSIONS } from './permissions.mjs';
 
 export async function createPoll(userId, args = {}) {
   const channel = String(args._channel || '');
@@ -34,6 +35,14 @@ export async function createPoll(userId, args = {}) {
         [conversationId, userId],
       );
       if (!members.length) throw new Error('You are not a member of this conversation.');
+      const [conv] = await connection.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [conversationId]);
+      if (conv[0]?.server_id) {
+        if (await isTimedOut(userId, conv[0].server_id, connection)) throw new Error('You are timed out and cannot create polls.');
+        const bits = await computeChannelPermissions(userId, conversationId, connection);
+        if (!hasPerm(bits, PERMISSIONS.VIEW_CHANNEL) || !hasPerm(bits, PERMISSIONS.SEND_MESSAGES)) {
+          throw new Error('You cannot create polls in this channel.');
+        }
+      }
     } else if (channel === 'announcement' && !await adminCheck(userId, connection)) {
       throw new Error('Admin access required.');
     }

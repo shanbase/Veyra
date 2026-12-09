@@ -1,6 +1,6 @@
 import { pool } from '../../core/db.mjs';
 import { isAdmin, isSuperAdmin } from './policies.mjs';
-import { computeChannelPermissions, hasPerm, PERMISSIONS } from '../rpc/permissions.mjs';
+import { computeChannelPermissions, hasPerm, isTimedOut, PERMISSIONS } from '../rpc/permissions.mjs';
 
 export const MESSAGE_TABLES = new Set(['messages', 'global_messages', 'announcement_messages']);
 
@@ -230,6 +230,7 @@ export function validateProfileLinkPatch(patch) {
 
 export async function canInsert(table, row, userId, access) {
   const admin = await isAdmin(userId);
+  if (table === 'user_notifications') return false;
   if (MESSAGE_TABLES.has(table) && !messagePayloadAllowed(row)) return false;
   if (table === 'admin_logs') return admin && row.admin_id === userId;
   if (table === 'profiles') return row.id === userId;
@@ -254,13 +255,44 @@ export async function canInsert(table, row, userId, access) {
   if (table === 'messages') {
     if (row.sender_id !== userId) return false;
     const [members] = await pool.execute(
-      'SELECT c.is_group, c.server_id FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id WHERE cm.conversation_id = ? AND cm.user_id = ? LIMIT 1',
+      'SELECT c.is_group, c.server_id, c.kind, c.rate_limit_per_user FROM conversation_members cm JOIN conversations c ON c.id = cm.conversation_id WHERE cm.conversation_id = ? AND cm.user_id = ? LIMIT 1',
       [row.conversation_id, userId],
     );
     if (!members.length) return false;
     if (members[0].server_id) {
+      if (await isTimedOut(userId, members[0].server_id)) return false;
       const bits = await computeChannelPermissions(userId, row.conversation_id);
-      if (!hasPerm(bits, PERMISSIONS.SEND_MESSAGES)) return false;
+      if (!hasPerm(bits, PERMISSIONS.VIEW_CHANNEL) || !hasPerm(bits, PERMISSIONS.SEND_MESSAGES)) return false;
+      if (members[0].kind === 'thread' && !hasPerm(bits, PERMISSIONS.SEND_MESSAGES_IN_THREADS)) return false;
+      if (row.image_url && !String(row.image_url).startsWith('expired:') && !hasPerm(bits, PERMISSIONS.ATTACH_FILES)) return false;
+      if (typeof row.content === 'string' && /(^|\s)@(everyone|here)(?=$|[^A-Za-z0-9_])/i.test(row.content) && !hasPerm(bits, PERMISSIONS.MENTION_EVERYONE)) return false;
+      if (typeof row.content === 'string' && /<@&[0-9a-fA-F-]{36}>/.test(row.content) && !hasPerm(bits, PERMISSIONS.MENTION_EVERYONE)) {
+        const roleTokens = [...row.content.matchAll(/<@&([0-9a-fA-F-]{36})>/g)].map((m) => m[1]);
+        if (roleTokens.length) {
+          const [nonMentionable] = await pool.execute(
+            `SELECT id FROM server_roles WHERE server_id = ? AND mentionable = FALSE AND id IN (${roleTokens.map(() => '?').join(',')})`,
+            [members[0].server_id, ...roleTokens],
+          );
+          if (nonMentionable.length) return false;
+        }
+      }
+      let slowmoLimit = Number(members[0].rate_limit_per_user || 0);
+      if (members[0].kind === 'thread') {
+        const [parentRows] = await pool.execute(
+          'SELECT c.rate_limit_per_user FROM conversations c JOIN messages m ON m.conversation_id = c.id WHERE m.id = (SELECT thread_parent_message_id FROM conversations WHERE id = ?) LIMIT 1',
+          [row.conversation_id],
+        );
+        slowmoLimit = Number(parentRows[0]?.rate_limit_per_user || 0);
+      }
+      if (slowmoLimit > 0 && !hasPerm(bits, PERMISSIONS.MANAGE_MESSAGES)) {
+        const [lastRows] = await pool.execute(
+          'SELECT created_at FROM messages WHERE conversation_id = ? AND sender_id = ? ORDER BY created_at DESC LIMIT 1',
+          [row.conversation_id, userId],
+        );
+        const rawLast = lastRows[0]?.created_at;
+        const lastMs = rawLast instanceof Date ? rawLast.getTime() : new Date(`${String(rawLast).replace(' ', 'T')}Z`).getTime();
+        if (Number.isFinite(lastMs) && Date.now() - lastMs < slowmoLimit * 1000) return false;
+      }
     }
     if (!members[0].is_group && !members[0].server_id) {
       const [others] = await pool.execute('SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id <> ?', [row.conversation_id, userId]);
@@ -275,8 +307,15 @@ export async function canInsert(table, row, userId, access) {
   if (table === 'announcement_messages') return admin && row.sender_id === userId;
   if (table === 'message_reactions') {
     if (row.user_id !== userId) return false;
-    const [message] = await pool.execute('SELECT 1 FROM messages m JOIN conversation_members cm ON cm.conversation_id = m.conversation_id WHERE m.id = ? AND cm.user_id = ? LIMIT 1', [row.message_id, userId]);
-    if (message.length) return true;
+    const [message] = await pool.execute('SELECT c.server_id, m.conversation_id FROM messages m JOIN conversation_members cm ON cm.conversation_id = m.conversation_id JOIN conversations c ON c.id = m.conversation_id WHERE m.id = ? AND cm.user_id = ? LIMIT 1', [row.message_id, userId]);
+    if (message.length) {
+      if (message[0].server_id) {
+        if (await isTimedOut(userId, message[0].server_id)) return false;
+        const bits = await computeChannelPermissions(userId, message[0].conversation_id);
+        if (!hasPerm(bits, PERMISSIONS.VIEW_CHANNEL) || !hasPerm(bits, PERMISSIONS.ADD_REACTIONS)) return false;
+      }
+      return true;
+    }
     const [publicMessage] = await pool.execute('SELECT 1 FROM global_messages WHERE id = ? UNION ALL SELECT 1 FROM announcement_messages WHERE id = ? LIMIT 1', [row.message_id, row.message_id]);
     return publicMessage.length > 0;
   }
@@ -284,7 +323,14 @@ export async function canInsert(table, row, userId, access) {
     if (row.created_by !== userId || !['dm', 'global', 'announcement'].includes(row.channel)) return false;
     if (row.channel === 'dm') {
       const [members] = await pool.execute('SELECT 1 FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1', [row.conversation_id, userId]);
-      return members.length > 0;
+      if (!members.length) return false;
+      const [conv] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [row.conversation_id]);
+      if (conv[0]?.server_id) {
+        if (await isTimedOut(userId, conv[0].server_id)) return false;
+        const bits = await computeChannelPermissions(userId, row.conversation_id);
+        return hasPerm(bits, PERMISSIONS.VIEW_CHANNEL) && hasPerm(bits, PERMISSIONS.SEND_MESSAGES);
+      }
+      return true;
     }
     return row.channel !== 'announcement' || admin;
   }

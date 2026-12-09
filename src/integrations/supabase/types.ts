@@ -465,6 +465,8 @@ export type Database = {
           announcement_title_template: string
           created_at: string
           digest_cooldown_minutes: number
+          friend_request_notifications: boolean
+          message_request_notifications: boolean
           dm_body_template: string
           dm_custom_enabled: boolean
           dm_mode: string
@@ -485,6 +487,8 @@ export type Database = {
           announcement_title_template?: string
           created_at?: string
           digest_cooldown_minutes?: number
+          friend_request_notifications?: boolean
+          message_request_notifications?: boolean
           dm_body_template?: string
           dm_custom_enabled?: boolean
           dm_mode?: string
@@ -505,6 +509,8 @@ export type Database = {
           announcement_title_template?: string
           created_at?: string
           digest_cooldown_minutes?: number
+          friend_request_notifications?: boolean
+          message_request_notifications?: boolean
           dm_body_template?: string
           dm_custom_enabled?: boolean
           dm_mode?: string
@@ -516,6 +522,54 @@ export type Database = {
           ntfy_server?: string
           ntfy_topic?: string | null
           updated_at?: string
+          user_id?: string
+        }
+        Relationships: []
+      }
+      user_notifications: {
+        Row: {
+          actor_id: string | null
+          body: string
+          channel_id: string | null
+          conversation_id: string | null
+          created_at: string
+          friend_request_id: string | null
+          id: string
+          message_id: string | null
+          read_at: string | null
+          server_id: string | null
+          title: string
+          type: string
+          user_id: string
+        }
+        Insert: {
+          actor_id?: string | null
+          body: string
+          channel_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          friend_request_id?: string | null
+          id?: string
+          message_id?: string | null
+          read_at?: string | null
+          server_id?: string | null
+          title: string
+          type: string
+          user_id: string
+        }
+        Update: {
+          actor_id?: string | null
+          body?: string
+          channel_id?: string | null
+          conversation_id?: string | null
+          created_at?: string
+          friend_request_id?: string | null
+          id?: string
+          message_id?: string | null
+          read_at?: string | null
+          server_id?: string | null
+          title?: string
+          type?: string
           user_id?: string
         }
         Relationships: []
