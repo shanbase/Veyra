@@ -25,7 +25,7 @@ export default function Privacy() {
             "Messages are encrypted on our servers, but not end-to-end — admins can read them for moderation. We would rather you know that than find out later.",
             "The admin dashboard shows totals, daily activity, and top-user rankings. It does not track your location or replay your clicks.",
             "Server logs record your IP, approximate country, pages visited, and browser. Used for security only — never ads, never sold.",
-            "Delete anytime in Settings → Account. Deleted accounts are anonymized; files older than 14 days are purged automatically.",
+            "Delete anytime in Settings → Account. Deleted accounts are anonymized; your messages and their files stay in conversations under the deleted name.",
           ]}
         />
       }
@@ -143,7 +143,7 @@ export default function Privacy() {
           items={[
             <>Your account data stays while your account exists. You can disable your account (you can sign back in to reactivate it) or delete it at any time in Settings → Account.</>,
             <>When an account is deleted, the profile is anonymized ("Deleted User") and sign-in details are wiped, but messages you sent remain in conversations under the deleted name so history still makes sense.</>,
-            <>Uploaded chat files from non-admin accounts are permanently deleted after 14 days and replaced with an "expired attachment" placeholder. Message text is not deleted by this process.</>,
+            <>Uploaded chat files are kept with your messages — no automatic deletion is enabled. If a retention limit is ever introduced, older attachments would be replaced with an "expired attachment" placeholder and this policy would be updated first.</>,
             <>Sessions expire after 30 days or when revoked. Server and visit logs are kept for as long as we need them for security and operations.</>,
           ]}
         />

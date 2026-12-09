@@ -24,7 +24,7 @@ export default function Terms() {
             "You own what you post. You give us a license to host and deliver it so Veyra can work.",
             "Be decent: no harassment, spam, scams, impersonation, or anything illegal — in DMs too, not just public chat.",
             "Moderators may read messages and remove rule-breaking content or accounts. Full detail is in the Privacy Policy.",
-            "Uploaded files are deleted after 14 days, so keep your own copies of anything important. Delete your account anytime in Settings → Account.",
+            "Your uploaded files stay in your messages — they are not automatically deleted. You can delete your account anytime in Settings → Account.",
           ]}
         />
       }
@@ -102,7 +102,7 @@ export default function Terms() {
         <LegalList
           items={[
             "Veyra is provided \"as is\" and may change, pause, or shut down at any time. We will try to announce major changes in the app.",
-            "Uploaded files from non-admin accounts are automatically deleted 14 days after upload (the message remains with an \"expired attachment\" marker). Do not rely on Veyra as your only copy of anything important.",
+            "Uploaded files are kept with your messages and are not automatically deleted. We may introduce a retention limit in the future — if we do, older attachments would be replaced with an \"expired\" marker and we will update this section first. Deleting your account does not remove files already delivered into other people's chats.",
             "We do not guarantee that messages will be delivered instantly or at all times, though we work hard to keep the service fast and reliable.",
           ]}
         />

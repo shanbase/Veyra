@@ -2842,7 +2842,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   <div
                                     key={`expired-${idx}`}
                                     className="flex items-center gap-2 sm:gap-3 rounded-lg border border-dashed border-border bg-muted/30 px-2 sm:px-3 py-2 max-w-full md:max-w-md overflow-hidden"
-                                    title="This attachment was automatically removed after 14 days"
+                                    title="This attachment is no longer available"
                                   >
                                     <img
                                       src={EXPIRED_ATTACHMENT_IMG}
@@ -2855,7 +2855,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                     <div className="text-xs text-muted-foreground min-w-0">
                                       Attachment expired
                                       <div className="text-[10px] opacity-70">
-                                        Files are deleted after 14 days.
+                                        This attachment is no longer available.
                                       </div>
                                     </div>
                                   </div>
