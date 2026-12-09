@@ -501,7 +501,7 @@ export async function buildServerInvitePreview(pageUrl, code) {
     const invite = invites[0];
     if (!invite) return null;
     const [servers] = await pool.execute(
-      'SELECT id, name, icon_url, banner_url, banner_gradient, description FROM servers WHERE id = ? LIMIT 1',
+      'SELECT id, name, icon_url, banner_url, banner_gradient, description, is_verified FROM servers WHERE id = ? LIMIT 1',
       [invite.server_id],
     );
     const server = servers[0];
@@ -533,6 +533,7 @@ export async function buildServerInvitePreview(pageUrl, code) {
         banner_url: server.banner_url || null,
         banner_gradient: server.banner_gradient || null,
         description: server.description || null,
+        is_verified: Boolean(server.is_verified),
         member_count: Number(countRows[0]?.member_count || 0),
         expired,
       },

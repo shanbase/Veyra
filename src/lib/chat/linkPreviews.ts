@@ -19,6 +19,7 @@ export interface LinkPreview {
     banner_url: string | null;
     banner_gradient: string | null;
     description: string | null;
+    is_verified?: boolean;
     member_count: number;
     expired: boolean;
   } | null;

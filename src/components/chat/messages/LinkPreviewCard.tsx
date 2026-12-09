@@ -5,6 +5,7 @@ import {
   getFavoriteGifs, subscribeGifFavorites, toggleFavoriteGif, gifItemFromChatUrl,
 } from "@/lib/media/gifFavorites";
 import { bannerGradientCss } from "@/lib/chat/servers";
+import { ServerVerifiedBadge } from "@/components/chat/ServerVerifiedBadge";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 
 function hostnameOf(url: string): string {
@@ -143,7 +144,10 @@ export function LinkPreviewCard({ url }: { url: string }) {
               </div>
             )}
           </div>
-          <p className="truncate font-semibold leading-tight">{card.name}</p>
+          <p className="flex items-center gap-1.5 truncate font-semibold leading-tight">
+            <span className="truncate">{card.name}</span>
+            {card.is_verified && <ServerVerifiedBadge />}
+          </p>
           <p className="mt-0.5 text-xs text-muted-foreground">
             {card.member_count} {card.member_count === 1 ? "Member" : "Members"}
           </p>
