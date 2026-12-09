@@ -1,7 +1,7 @@
 # Modules
 node_modules/
 dist/
-android/
+/android/
 release/
 # ENV's
 .env

@@ -71,6 +71,7 @@ jobs:
             printf '%s' "$GOOGLE_SERVICES_JSON" > android/app/google-services.json
           fi
           node scripts/configure-android-fcm.mjs
+          node scripts/configure-android-calls.mjs
       - name: Configure signing and version
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

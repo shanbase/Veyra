@@ -1,0 +1,330 @@
+package chat.veyra.mobile;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.app.Service;
+import android.content.Context;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.media.AudioAttributes;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
+import android.net.Uri;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import androidx.core.app.NotificationCompat;
+import androidx.core.app.NotificationManagerCompat;
+import androidx.core.app.Person;
+import androidx.core.graphics.drawable.IconCompat;
+import org.json.JSONObject;
+import java.io.InputStream;
+import java.net.URL;
+
+// Foreground service that owns the native incoming-call experience while the
+// app is backgrounded or killed: looping ringtone, vibration pattern, and a
+// NotificationCompat.CallStyle notification with native Accept/Decline
+// actions plus a full-screen intent into IncomingCallActivity.
+public class IncomingCallService extends Service {
+    public static final String ACTION_START = "chat.veyra.mobile.INCOMING_CALL_START";
+    public static final String ACTION_DISMISS = "chat.veyra.mobile.INCOMING_CALL_DISMISS";
+    public static final String EXTRA_CALL_JSON = "call_json";
+    public static final String EXTRA_CALL_ID = "call_id";
+
+    static final String CHANNEL_CALLS = "veyra_incoming_calls";
+    static final String CHANNEL_ONGOING = "veyra_ongoing_calls";
+    static final int NOTIFICATION_ID = 4101;
+    static final int ONGOING_NOTIFICATION_ID = 4102;
+
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private Ringtone ringtone;
+    private Vibrator vibrator;
+    private JSONObject call;
+    private String callId;
+    private boolean ringing;
+
+    private final Runnable ringLoop = new Runnable() {
+        @Override public void run() {
+            if (!ringing || ringtone == null) return;
+            try {
+                ringtone.play();
+            } catch (Exception ignored) {}
+            handler.postDelayed(this, 26000);
+        }
+    };
+
+    private final Runnable ringTimeout = new Runnable() {
+        @Override public void run() {
+            if (!ringing) return;
+            // Local timeout: record a missed call server-side, then stop.
+            final JSONObject c = call;
+            new Thread(() -> CallActions.expire(getApplicationContext(), c)).start();
+            stopRingingAndSelf();
+        }
+    };
+
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        createChannels();
+    }
+
+    @Override
+    public int onStartCommand(Intent intent, int flags, int startId) {
+        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        String action = intent.getAction();
+        if (ACTION_DISMISS.equals(action)) {
+            String id = intent.getStringExtra(EXTRA_CALL_ID);
+            if (id == null) {
+                JSONObject pending = IncomingCallManager.get(this).pendingCall();
+                if (pending != null) id = pending.optString("call_id", null);
+            }
+            // A dismiss for a different call must not kill an active ring.
+            if (ringing && id != null && callId != null && !id.equals(callId)) {
+                return START_NOT_STICKY;
+            }
+            stopRingingAndSelf();
+            return START_NOT_STICKY;
+        }
+        if (!ACTION_START.equals(action)) { stopSelf(); return START_NOT_STICKY; }
+
+        stopRinging();
+        String json = intent.getStringExtra(EXTRA_CALL_JSON);
+        try { call = new JSONObject(json == null ? "{}" : json); }
+        catch (Exception e) { call = new JSONObject(); }
+        callId = call.optString("call_id", null);
+
+        Notification notification = buildIncomingNotification(call);
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+            } else {
+                startForeground(NOTIFICATION_ID, notification);
+            }
+        } catch (Exception e) {
+            // FGS start rejected (rare on aggressive OEMs): still post the
+            // notification so Accept/Decline remain reachable.
+            NotificationManagerCompat.from(this).notify(NOTIFICATION_ID, notification);
+        }
+
+        startRinging();
+        long ttl = 40000;
+        try { ttl = Long.parseLong(call.optString("ring_ttl_ms", "40000")); } catch (Exception ignored) {}
+        handler.postDelayed(ringTimeout, Math.max(5000, ttl));
+        return START_NOT_STICKY;
+    }
+
+    private void startRinging() {
+        if (ringing) return;
+        ringing = true;
+        try {
+            Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+            ringtone = RingtoneManager.getRingtone(this, ringtoneUri);
+            if (ringtone != null) {
+                ringtone.setAudioAttributes(new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build());
+            }
+        } catch (Exception ignored) {}
+        handler.post(ringLoop);
+        try {
+            if (Build.VERSION.SDK_INT >= 31) {
+                android.os.VibratorManager vm = (android.os.VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                vibrator = vm != null ? vm.getDefaultVibrator() : null;
+            } else {
+                vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            }
+            if (vibrator != null && vibrator.hasVibrator()) {
+                long[] pattern = {0, 1000, 1000};
+                if (Build.VERSION.SDK_INT >= 26) {
+                    vibrator.vibrate(VibrationEffect.createWaveform(pattern, 0));
+                } else {
+                    vibrator.vibrate(pattern, 0);
+                }
+            }
+        } catch (Exception ignored) {}
+    }
+
+    private void stopRinging() {
+        ringing = false;
+        handler.removeCallbacks(ringLoop);
+        handler.removeCallbacks(ringTimeout);
+        try { if (ringtone != null) { ringtone.stop(); ringtone = null; } } catch (Exception ignored) {}
+        try { if (vibrator != null) { vibrator.cancel(); vibrator = null; } } catch (Exception ignored) {}
+    }
+
+    private void stopRingingAndSelf() {
+        stopRinging();
+        IncomingCallManager.get(this).clearPendingCall(callId);
+        NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID);
+        stopForeground(true);
+        stopSelf();
+    }
+
+    @Override
+    public void onDestroy() {
+        stopRinging();
+        super.onDestroy();
+    }
+
+    @Override
+    public IBinder onBind(Intent intent) { return null; }
+
+    private void createChannels() {
+        ensureChannels(this);
+    }
+
+    static void ensureChannels(Context context) {
+        if (Build.VERSION.SDK_INT < 26) return;
+        NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        NotificationChannel calls = new NotificationChannel(CHANNEL_CALLS, "Incoming calls",
+            NotificationManager.IMPORTANCE_HIGH);
+        calls.setDescription("Incoming voice and video calls");
+        calls.setSound(null, null);
+        calls.enableVibration(true);
+        calls.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        nm.createNotificationChannel(calls);
+        NotificationChannel ongoing = new NotificationChannel(CHANNEL_ONGOING, "Ongoing calls",
+            NotificationManager.IMPORTANCE_LOW);
+        ongoing.setDescription("Calls in progress");
+        nm.createNotificationChannel(ongoing);
+    }
+
+    private Bitmap fetchAvatar(String url) {
+        if (url == null || url.isEmpty()) return null;
+        try {
+            URL u = new URL(url);
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(1500);
+            conn.connect();
+            InputStream in = conn.getInputStream();
+            Bitmap bmp = BitmapFactory.decodeStream(in);
+            in.close();
+            conn.disconnect();
+            return bmp;
+        } catch (Exception e) { return null; }
+    }
+
+    Notification buildIncomingNotification(JSONObject call) {
+        String callerName = call.optString("caller_name", "Someone");
+        boolean video = call.optBoolean("video", false);
+        String json = call.toString();
+
+        Intent fullscreen = new Intent(this, IncomingCallActivity.class)
+            .putExtra(IncomingCallActivity.EXTRA_CALL_JSON, json)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent fullScreenPi = PendingIntent.getActivity(this, 1001, fullscreen,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent declineIntent = new Intent(this, CallActionReceiver.class)
+            .setAction(CallActionReceiver.ACTION_DECLINE)
+            .putExtra(CallActionReceiver.EXTRA_CALL_JSON, json);
+        PendingIntent declinePi = PendingIntent.getBroadcast(this, 1002, declineIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Intent answerIntent = new Intent(this, CallActionReceiver.class)
+            .setAction(CallActionReceiver.ACTION_ANSWER)
+            .putExtra(CallActionReceiver.EXTRA_CALL_JSON, json);
+        PendingIntent answerPi = PendingIntent.getBroadcast(this, 1003, answerIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+
+        Bitmap avatar = fetchAvatar(call.optString("avatar_url", ""));
+        Person caller = new Person.Builder()
+            .setName(callerName)
+            .setImportant(true)
+            .setIcon(avatar != null ? IconCompat.createWithBitmap(avatar) : null)
+            .build();
+
+        NotificationCompat.CallStyle callStyle = NotificationCompat.CallStyle.forIncomingCall(caller, declinePi, answerPi);
+
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(this, CHANNEL_CALLS)
+            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setContentTitle(callerName)
+            .setContentText(video ? "Incoming video call" : "Incoming voice call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setStyle(callStyle)
+            .setContentIntent(fullScreenPi)
+            .setFullScreenIntent(fullScreenPi, true);
+        if (avatar != null) builder.setLargeIcon(avatar);
+
+        // Android 14+ may deny full-screen presentation; the high-importance
+        // heads-up + ringtone remains the fallback automatically.
+        return builder.build();
+    }
+
+    // Fallback when the foreground-service start is rejected: a plain
+    // high-priority notification that still opens the call screen.
+    static void postFallbackNotification(Context context, JSONObject call) {
+        try {
+            ensureChannels(context);
+        } catch (Exception ignored) {}
+        String json = call.toString();
+        Intent open = new Intent(context, IncomingCallActivity.class)
+            .putExtra(IncomingCallActivity.EXTRA_CALL_JSON, json)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(context, 1004, open,
+            PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        String name = call.optString("caller_name", "Someone");
+        Notification n = new NotificationCompat.Builder(context, CHANNEL_CALLS)
+            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setContentTitle(name)
+            .setContentText(call.optBoolean("video") ? "Incoming video call" : "Incoming voice call")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .setFullScreenIntent(pi, true)
+            .build();
+        NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, n);
+    }
+
+    // ---- Ongoing-call notification (persistent "return to call" card) ----
+
+    public static void showOngoingCall(Context context, String title, boolean video) {
+        try {
+            NotificationManager nm = context.getSystemService(NotificationManager.class);
+            if (nm != null && Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel ch = new NotificationChannel(CHANNEL_ONGOING, "Ongoing calls",
+                    NotificationManager.IMPORTANCE_LOW);
+                ch.setDescription("Calls in progress");
+                nm.createNotificationChannel(ch);
+            }
+            Intent open = new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            PendingIntent pi = PendingIntent.getActivity(context, 1005, open,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            Notification n = new NotificationCompat.Builder(context, CHANNEL_ONGOING)
+                .setSmallIcon(android.R.drawable.sym_call)
+                .setContentTitle("Ongoing call")
+                .setContentText(title)
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setContentIntent(pi)
+                .build();
+            NotificationManagerCompat.from(context).notify(ONGOING_NOTIFICATION_ID, n);
+        } catch (Exception ignored) {}
+    }
+
+    public static void clearOngoingCall(Context context) {
+        try {
+            NotificationManagerCompat.from(context).cancel(ONGOING_NOTIFICATION_ID);
+        } catch (Exception ignored) {}
+    }
+}
