@@ -24,6 +24,7 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Loader2, MoreHorizontal } from "lucide-react";
+import { ServerVerifiedBadge } from "@/components/chat/ServerVerifiedBadge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "@/hooks/use-toast";
@@ -600,7 +601,10 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
                     : "hover:bg-sidebar-accent/50",
                 )}
               >
-                <span className="flex-1 truncate text-sm font-semibold">{detail.server.name}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                  <span className="truncate text-sm font-semibold">{detail.server.name}</span>
+                  {detail.server.is_verified && <ServerVerifiedBadge />}
+                </span>
                 <ChevronDown className="h-4 w-4 flex-shrink-0 opacity-80" />
               </button>
             </DropdownMenuTrigger>

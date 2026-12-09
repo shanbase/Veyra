@@ -8,6 +8,7 @@ import { toast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { bannerGradientCss, joinPublicServer, listPublicServers, type PublicServer } from "@/lib/chat/servers";
+import { ServerVerifiedBadge } from "@/components/chat/ServerVerifiedBadge";
 import { cn } from "@/lib/utils";
 
 function ServerIcon({ server }: { server: PublicServer }) {
@@ -75,7 +76,10 @@ function PublicServerCard({
             <ServerIcon server={server} />
           </div>
           <div className="min-w-0 pt-1">
-            <h3 className="truncate font-semibold">{server.name}</h3>
+            <h3 className="flex items-center gap-1.5 truncate font-semibold">
+              <span className="truncate">{server.name}</span>
+              {server.is_verified && <ServerVerifiedBadge />}
+            </h3>
             <p className="flex items-center gap-1 text-xs text-muted-foreground">
               <Users className="h-3.5 w-3.5" />
               {server.member_count} {server.member_count === 1 ? "member" : "members"}

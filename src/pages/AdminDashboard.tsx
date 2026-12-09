@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { MembersList } from "@/components/admin/MembersList";
+import { ServerManagement } from "@/components/admin/ServerManagement";
 import { AdminUtilities } from "@/components/admin/AdminUtilities";
 import { RoleManagement } from "@/components/admin/RoleManagement";
 import { AdminLogs } from "@/components/admin/AdminLogs";
@@ -86,6 +87,7 @@ export default function AdminDashboard() {
           <TabsList className="mb-6">
             <TabsTrigger value="members">Members</TabsTrigger>
             <TabsTrigger value="analytics">Analytics</TabsTrigger>
+            <TabsTrigger value="servers">Servers</TabsTrigger>
             {isSuperAdmin && (
               <>
                 <TabsTrigger value="roles">Role Management</TabsTrigger>
@@ -100,6 +102,10 @@ export default function AdminDashboard() {
 
           <TabsContent value="analytics">
             <AdminUtilities />
+          </TabsContent>
+
+          <TabsContent value="servers">
+            <ServerManagement />
           </TabsContent>
 
           {isSuperAdmin && (

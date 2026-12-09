@@ -4,7 +4,7 @@ import { ensureDirectMessage, getOrCreateRequestDm, getUserMessageRequests, resp
 import { getOrCreateFriendCode, rotateFriendCode, setFriendCodeAutoAccept, revokeFriendCode, redeemFriendCode } from './rpc/friend-codes.mjs';
 import { createPoll, finalizePoll } from './rpc/polls.mjs';
 import { markMessage, markConversationRead, markConversationDelivered, markGlobalMentionsRead, markCategoryRead } from './rpc/receipts.mjs';
-import { getUserRoleForAdmin, getAdminAnalyticsCounts, getAdminDailyStats, getAdminTopUsers, adminSetProfileBadges } from './rpc/admin.mjs';
+import { getUserRoleForAdmin, getAdminAnalyticsCounts, getAdminDailyStats, getAdminTopUsers, adminSetProfileBadges, getAdminServers, adminSetServerVerified } from './rpc/admin.mjs';
 import {
   createServer, listMyServers, getServer, updateServer, deleteServer,
   listServerChannels, createChannel, updateChannel, deleteChannel,
@@ -32,6 +32,8 @@ export async function callRpc(userId, name, args = {}) {
     case 'get_admin_analytics_counts': return getAdminAnalyticsCounts(userId);
     case 'get_admin_daily_stats': return getAdminDailyStats(userId, args.days_count);
     case 'get_admin_top_users': return getAdminTopUsers(userId, args.limit_count);
+    case 'get_admin_servers': return getAdminServers(userId);
+    case 'admin_set_server_verified': return adminSetServerVerified(userId, args._server_id, args._verified);
     case 'get_or_create_dm': return ensureDirectMessage(userId, args._other_user_id);
     case 'get_or_create_request_dm': return getOrCreateRequestDm(userId, args._other_user_id);
     case 'get_user_message_requests': return getUserMessageRequests(userId);

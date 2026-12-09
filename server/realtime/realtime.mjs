@@ -155,9 +155,6 @@ async function recipientsFor(change, actorId, membershipCache) {
     }
     if (keys.sender_id) users.add(keys.sender_id);
     if (keys.receiver_id) users.add(keys.receiver_id);
-  } else if (change.table === 'user_notifications') {
-    if (keys.user_id) users.add(keys.user_id);
-    if (keys.actor_id) users.add(keys.actor_id);
   } else if (change.table === 'blocked_users') {
     if (keys.blocker_id) users.add(keys.blocker_id);
     if (keys.blocked_id) users.add(keys.blocked_id);
@@ -483,6 +480,9 @@ const RPC_CHANGES = {
   ],
   transfer_server_ownership: (args) => [
     { table: 'servers', eventType: 'UPDATE', operation: 'rpc', values: { id: args._server_id }, columns: ['owner_id'] },
+  ],
+  admin_set_server_verified: (args) => [
+    { table: 'servers', eventType: 'UPDATE', operation: 'rpc', values: { id: args._server_id }, columns: ['is_verified'] },
   ],
   unban_server_member: (args) => [
     { table: 'server_members', eventType: 'UPDATE', operation: 'rpc', values: { server_id: args._server_id, user_id: args._user_id }, columns: ['nickname'] },

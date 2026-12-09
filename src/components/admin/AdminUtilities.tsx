@@ -35,6 +35,7 @@ import {
   Trophy,
   Crown,
   Server,
+  BadgeCheck,
   Ban,
   Clock,
 } from "lucide-react";
@@ -48,6 +49,7 @@ interface Stats {
   totalGlobalMessages: number;
   totalAnnouncements: number;
   totalServers: number;
+  totalVerifiedServers: number;
   totalGroups: number;
   totalBlocked: number;
   totalIgnored: number;
@@ -80,6 +82,7 @@ interface TopUser {
 interface AnalyticsResponse {
   totalUsers: number;
   totalServers: number;
+  totalVerifiedServers: number;
   totalConversations: number;
   totalGroups: number;
   totalMessages: number;
@@ -145,6 +148,7 @@ export function AdminUtilities() {
         totalGlobalMessages: analytics?.totalGlobalMessages || 0,
         totalAnnouncements: analytics?.totalAnnouncements || 0,
         totalServers: analytics?.totalServers || 0,
+        totalVerifiedServers: analytics?.totalVerifiedServers || 0,
         totalGroups: analytics?.totalGroups || 0,
         totalBlocked: analytics?.totalBlocked || 0,
         totalIgnored: analytics?.totalIgnored || 0,
@@ -245,7 +249,7 @@ export function AdminUtilities() {
     </Card>
   );
 
-  const COLORS = ["hsl(var(--primary))", "hsl(var(--secondary))", "hsl(var(--destructive))", "hsl(var(--muted))"];
+  const COLORS = ["#5865F2", "#EB459E", "#F0B232", "#36C58C"];
 
   const messageTypeData: MessageTypeData[] = stats
     ? [
@@ -257,7 +261,7 @@ export function AdminUtilities() {
 
   const roleDistribution = stats
     ? [
-        { name: "Users", value: stats.totalMembers - stats.admins - stats.superAdmins },
+        { name: "Users", value: Math.max(0, stats.totalMembers - stats.admins - stats.superAdmins) },
         { name: "Mods", value: stats.admins },
         { name: "Admins", value: stats.superAdmins },
       ]
@@ -321,7 +325,7 @@ export function AdminUtilities() {
             />
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
             <StatCard
               title="Conversations"
               value={stats.totalConversations}
@@ -339,6 +343,12 @@ export function AdminUtilities() {
               value={dailyStats[dailyStats.length - 1]?.messages || 0}
               icon={Activity}
               description="Last 24 hours"
+            />
+            <StatCard
+              title="Verified Servers"
+              value={stats.totalVerifiedServers}
+              icon={BadgeCheck}
+              description="Servers with a checkmark"
             />
           </div>
 
@@ -377,6 +387,11 @@ export function AdminUtilities() {
                 <CardDescription>Breakdown by message type</CardDescription>
               </CardHeader>
               <CardContent>
+                {messageTypeData.reduce((sum, d) => sum + d.value, 0) === 0 ? (
+                  <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+                    No messages yet — distribution appears here once people start chatting.
+                  </div>
+                ) : (
                 <div className="h-[250px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -389,7 +404,7 @@ export function AdminUtilities() {
                         paddingAngle={5}
                         dataKey="value"
                         label={({ name, percent }) =>
-                          `${name} ${(percent * 100).toFixed(0)}%`
+                          `${name} ${percent ? (percent * 100).toFixed(0) : 0}%`
                         }
                       >
                         {messageTypeData.map((_, index) => (
@@ -403,6 +418,7 @@ export function AdminUtilities() {
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
+                )}
               </CardContent>
             </Card>
 
@@ -412,6 +428,11 @@ export function AdminUtilities() {
                 <CardDescription>User roles breakdown</CardDescription>
               </CardHeader>
               <CardContent>
+                {roleDistribution.reduce((sum, d) => sum + d.value, 0) === 0 ? (
+                  <div className="flex h-[250px] items-center justify-center text-sm text-muted-foreground">
+                    No users yet — role breakdown appears here once people sign up.
+                  </div>
+                ) : (
                 <div className="h-[250px]">
                   <ResponsiveContainer width="100%" height="100%">
                     <PieChart>
@@ -436,6 +457,7 @@ export function AdminUtilities() {
                     </PieChart>
                   </ResponsiveContainer>
                 </div>
+                )}
               </CardContent>
             </Card>
           </div>

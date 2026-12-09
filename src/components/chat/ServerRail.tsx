@@ -8,7 +8,6 @@ import { reorderMyServers, type ServerSummary } from "@/lib/chat/servers";
 import { getCachedMyServers, loadMyServers, primeMyServers } from "@/lib/chat/serverCache";
 import { supabase } from "@/integrations/supabase/client";
 import { CreateServerDialog } from "@/components/chat/dialogs/CreateServerDialog";
-import { NotificationsBell } from "@/components/notifications/NotificationsBell";
 import { JoinServerDialog } from "@/components/chat/dialogs/JoinServerDialog";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 
@@ -134,8 +133,6 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
 
   return (
     <div className="flex flex-col items-center gap-2.5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-      <NotificationsBell />
-
       <RailButton
         label="Direct Messages"
         active={!selectedServerId && !params.serverId}

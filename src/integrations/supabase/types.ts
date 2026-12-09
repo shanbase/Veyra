@@ -910,6 +910,8 @@ export type Database = {
       get_admin_analytics_counts: { Args: never; Returns: Json }
       get_admin_daily_stats: { Args: { days_count?: number }; Returns: Json }
       get_admin_top_users: { Args: { limit_count?: number }; Returns: Json }
+      get_admin_servers: { Args: never; Returns: Json }
+      admin_set_server_verified: { Args: { _server_id: string; _verified: boolean }; Returns: Json }
       get_my_friend_code: {
         Args: never
         Returns: {

@@ -16,6 +16,7 @@ export interface ServerSummary {
   tag_color?: string | null;
   owner_id: string | null;
   is_public?: boolean;
+  is_verified?: boolean;
   unread_count?: number;
   mention_count?: number;
   last_channel_id?: string | null;
@@ -148,6 +149,7 @@ export interface ServerDetail {
     age_restricted?: boolean;
     system_channel_id?: string | null;
     rules_channel_id?: string | null;
+    is_verified?: boolean;
     owner_id: string | null;
     created_at?: string;
   };
@@ -294,6 +296,7 @@ export interface PublicServer {
   banner_gradient: string | null;
   description: string | null;
   traits: string[] | string | null;
+  is_verified?: boolean;
   created_at: string;
   member_count: number;
   is_member: boolean;

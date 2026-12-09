@@ -19,6 +19,7 @@ import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { signChatUrl } from "@/lib/media/mediaUrl";
 import AvatarCropDialog from "@/components/settings/AvatarCropDialog";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
+import { ServerVerifiedBadge } from "@/components/chat/ServerVerifiedBadge";
 import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
 import { ServerTagIcon, SERVER_TAG_ICON_KEYS, isKnownTagIcon } from "@/components/chat/ServerTagIcon";
 import { cn } from "@/lib/utils";
@@ -694,6 +695,7 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
               </div>
               <p className="flex items-center gap-2 truncate font-semibold">
                 {name.trim() || server.name}
+                {server.is_verified && <ServerVerifiedBadge />}
                 {tagName && <ServerTagPill badge={tagBadge} name={tagName.toUpperCase()} color={tagColor} />}
               </p>
               <p className="mt-0.5 text-xs text-muted-foreground">

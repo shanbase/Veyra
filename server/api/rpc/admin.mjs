@@ -1,5 +1,5 @@
 import { pool, readPool } from '../../core/db.mjs';
-import { adminCheck } from './shared.mjs';
+import { adminCheck, boolParam } from './shared.mjs';
 import { redisGetJson, redisSetJson } from '../../services/redis.mjs';
 
 // Short-lived cache for expensive admin aggregates (counts/group-bys over
@@ -35,6 +35,7 @@ export async function getAdminAnalyticsCounts(userId) {
     const [rows] = await readPool().query(`SELECT
       (SELECT COUNT(*) FROM profiles) AS totalUsers,
       (SELECT COUNT(*) FROM servers) AS totalServers,
+      (SELECT COUNT(*) FROM servers WHERE is_verified) AS totalVerifiedServers,
       (SELECT COUNT(*) FROM conversations WHERE is_group = 0 AND server_id IS NULL) AS totalConversations,
       (SELECT COUNT(*) FROM conversations WHERE is_group = 1 AND server_id IS NULL) AS totalGroups,
       (SELECT COUNT(*) FROM messages) AS totalMessages,
@@ -46,7 +47,27 @@ export async function getAdminAnalyticsCounts(userId) {
       (SELECT COUNT(*) FROM ignored_users) AS totalIgnored,
       (SELECT COALESCE(SUM(CASE WHEN role = 'admin' THEN 1 ELSE 0 END), 0) FROM user_roles) AS totalAdmins,
       (SELECT COALESCE(SUM(CASE WHEN role = 'super_admin' THEN 1 ELSE 0 END), 0) FROM user_roles) AS totalSuperAdmins`);
-    return rows[0];
+    // Postgres folds unquoted aliases to lowercase (MariaDB preserves case),
+    // and COUNT/SUM come back as strings — normalize to explicit camelCase
+    // numbers so the dashboard reads the same shape on both dialects.
+    const r = rows[0] || {};
+    const num = (camel, lower) => Number(r[camel] ?? r[lower] ?? 0) || 0;
+    return {
+      totalUsers: num('totalUsers', 'totalusers'),
+      totalServers: num('totalServers', 'totalservers'),
+      totalVerifiedServers: num('totalVerifiedServers', 'totalverifiedservers'),
+      totalConversations: num('totalConversations', 'totalconversations'),
+      totalGroups: num('totalGroups', 'totalgroups'),
+      totalMessages: num('totalMessages', 'totalmessages'),
+      totalFriendships: num('totalFriendships', 'totalfriendships'),
+      pendingFriendRequests: num('pendingFriendRequests', 'pendingfriendrequests'),
+      totalGlobalMessages: num('totalGlobalMessages', 'totalglobalmessages'),
+      totalAnnouncements: num('totalAnnouncements', 'totalannouncements'),
+      totalBlocked: num('totalBlocked', 'totalblocked'),
+      totalIgnored: num('totalIgnored', 'totalignored'),
+      totalAdmins: num('totalAdmins', 'totaladmins'),
+      totalSuperAdmins: num('totalSuperAdmins', 'totalsuperadmins'),
+    };
   });
 }
 
@@ -97,8 +118,38 @@ export async function getAdminTopUsers(userId, limitCount) {
       LEFT JOIN (SELECT sender_id, COUNT(*) AS message_count FROM messages GROUP BY sender_id) m ON m.sender_id = p.id
       LEFT JOIN (SELECT sender_id, COUNT(*) AS message_count FROM global_messages GROUP BY sender_id) gm ON gm.sender_id = p.id
       ORDER BY message_count DESC LIMIT ?`, [limit]);
-    return rows;
+    return rows.map((row) => ({ ...row, message_count: Number(row.message_count || 0) }));
   });
+}
+
+export async function getAdminServers(userId) {
+  if (!await adminCheck(userId)) throw new Error('Admin access required.');
+  const [rows] = await readPool().execute(
+    `SELECT s.id, s.name, s.icon_url, s.is_public, s.is_verified, s.created_at,
+            (SELECT COUNT(*) FROM server_members sm WHERE sm.server_id = s.id) AS member_count
+     FROM servers s
+     ORDER BY s.created_at DESC
+     LIMIT 200`,
+  );
+  return rows.map((row) => ({
+    ...row,
+    is_public: Boolean(row.is_public),
+    is_verified: Boolean(row.is_verified),
+    member_count: Number(row.member_count || 0),
+  }));
+}
+
+export async function adminSetServerVerified(userId, serverId, verified) {
+  if (!await adminCheck(userId)) throw new Error('Admin access required.');
+  const target = String(serverId || '');
+  if (!target) throw new Error('Server is required.');
+  const flag = Boolean(verified);
+  const [result] = await pool.execute(
+    'UPDATE servers SET is_verified = ? WHERE id = ?',
+    [boolParam(flag), target],
+  );
+  if (!result.affectedRows) throw new Error('Server not found.');
+  return { id: target, is_verified: flag };
 }
 
 export async function adminSetProfileBadges(userId, targetUserId, badges) {

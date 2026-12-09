@@ -517,6 +517,7 @@ ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_name VARCHAR(4) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_badge VARCHAR(16) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS tag_color VARCHAR(16) NULL;
 ALTER TABLE servers ADD COLUMN IF NOT EXISTS is_public BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE servers ADD COLUMN IF NOT EXISTS is_verified BOOLEAN NOT NULL DEFAULT FALSE;
 ALTER TABLE conversation_members ADD COLUMN IF NOT EXISTS closed_at TIMESTAMP(3) NULL;
 CREATE INDEX IF NOT EXISTS idx_messages_created ON messages (created_at);
 CREATE INDEX IF NOT EXISTS idx_profiles_created ON profiles (created_at);
@@ -566,6 +567,7 @@ CREATE TABLE IF NOT EXISTS servers (
   tag_badge VARCHAR(16) NULL,
   tag_color VARCHAR(16) NULL,
   is_public BOOLEAN NOT NULL DEFAULT FALSE,
+  is_verified BOOLEAN NOT NULL DEFAULT FALSE,
   verification_level SMALLINT NOT NULL DEFAULT 0,
   default_message_notifications SMALLINT NOT NULL DEFAULT 0,
   explicit_content_filter SMALLINT NOT NULL DEFAULT 0,

@@ -281,7 +281,7 @@ export async function createServer(userId, name, iconUrl = null, templateKey = n
 export async function listMyServers(userId) {
   const [rows] = await readPool().execute(
     `SELECT s.id, s.name, s.icon_url, s.banner_url, s.banner_gradient, s.description, s.traits,
-      s.tag_name, s.tag_badge, s.tag_color, s.is_public, s.owner_id, s.created_at,
+      s.tag_name, s.tag_badge, s.tag_color, s.is_public, s.is_verified, s.owner_id, s.created_at,
       sm.joined_at, sm.nickname, sm.position,
       COALESCE(mc.member_count, 0) AS member_count,
       uss.last_channel_id
@@ -322,6 +322,7 @@ export async function listMyServers(userId) {
   return rows.map((r) => ({
     ...r,
     is_public: Boolean(r.is_public),
+    is_verified: Boolean(r.is_verified),
     unread_count: Number(unreadByServer.get(r.id) || 0),
     mention_count: Number(mentionByServer.get(r.id) || 0),
   }));
@@ -360,7 +361,7 @@ export async function setLastChannel(userId, serverId, channelId) {
 // surface first.
 export async function listPublicServers(userId) {
   const [rows] = await readPool().execute(
-    `SELECT s.id, s.name, s.icon_url, s.banner_url, s.banner_gradient, s.description, s.traits, s.created_at,
+    `SELECT s.id, s.name, s.icon_url, s.banner_url, s.banner_gradient, s.description, s.traits, s.is_public, s.is_verified, s.created_at,
             (SELECT COUNT(*) FROM server_members sm WHERE sm.server_id = s.id) AS member_count,
             EXISTS(SELECT 1 FROM server_members mine WHERE mine.server_id = s.id AND mine.user_id = ?) AS is_member
      FROM servers s
@@ -370,7 +371,7 @@ export async function listPublicServers(userId) {
      LIMIT 100`,
     [userId, boolParam(true), userId],
   );
-  return rows.map((row) => ({ ...row, member_count: Number(row.member_count || 0), is_member: Boolean(row.is_member) }));
+  return rows.map((row) => ({ ...row, is_verified: Boolean(row.is_verified), member_count: Number(row.member_count || 0), is_member: Boolean(row.is_member) }));
 }
 
 // Joining a public server without an invite code. Channel memberships go

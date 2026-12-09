@@ -2,7 +2,6 @@ import { randomUUID, createSign } from 'node:crypto';
 import { pool } from '../core/db.mjs';
 import { enqueueJob } from './queues.mjs';
 import { computeChannelPermissions, hasPerm, PERMISSIONS } from '../api/rpc/permissions.mjs';
-import { publishMariaDbChanges } from '../realtime/realtime.mjs';
 
 const templates = {
   dm: { title: 'New message from {user}', body: '{message}' },
@@ -18,22 +17,9 @@ function flagOff(value) {
   return value === false || value === 0 || value === '0';
 }
 
-async function insertNotificationRow({ userId, actorId = null, type, title, body, conversationId = null, serverId = null, channelId = null, friendRequestId = null, messageId = null }) {
-  const id = randomUUID();
-  await pool.execute(
-    'INSERT INTO user_notifications (id, user_id, actor_id, type, title, body, conversation_id, server_id, channel_id, friend_request_id, message_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, userId, actorId || null, type, String(title || '').slice(0, 255), String(body || ''), conversationId || null, serverId || null, channelId || null, friendRequestId || null, messageId || null],
-  );
-  void publishMariaDbChanges([{
-    table: 'user_notifications',
-    eventType: 'INSERT',
-    operation: 'insert',
-    keys: { id, user_id: userId },
-    columns: ['id', 'user_id', 'actor_id', 'type', 'title', 'body', 'read_at', 'created_at'],
-  }], actorId || undefined).catch(() => {});
-  return id;
-}
-
+// Push-only notifications: the in-app inbox (user_notifications rows + the
+// rail bell) was removed, so these helpers now only fan out FCM pushes to
+// native devices. The table still exists for legacy rows/clients.
 async function actorDisplayName(actorId) {
   if (!actorId) return 'Someone';
   try {
@@ -53,9 +39,8 @@ async function recipientBlockedOrIgnoredActor(userId, actorId) {
   } catch { return false; }
 }
 
-// File an in-app notification (always, unless blocked/ignored or the social
-// pref is off) and push it to native devices when allowed. Returns the
-// notification id or null when suppressed.
+// Push a notification to the user's native devices (unless blocked/ignored
+// or the social pref is off). Returns nothing when suppressed.
 export async function createUserNotification({ userId, actorId = null, type, title, body, conversationId = null, serverId = null, channelId = null, friendRequestId = null, messageId = null, push = true, bypassDnd = false, data = {} }) {
   if (!userId || !type || (actorId && actorId === userId)) return null;
   if (actorId && await recipientBlockedOrIgnoredActor(userId, actorId)) return null;
@@ -72,20 +57,19 @@ export async function createUserNotification({ userId, actorId = null, type, tit
       if (type.startsWith('message_request') && flagOff(pref.message_request_notifications)) return null;
     }
   } catch { void 0; }
-  const id = await insertNotificationRow({ userId, actorId, type, title, body, conversationId, serverId, channelId, friendRequestId, messageId });
-  if (!push || (!bypassDnd && statusMode === 'do_not_disturb')) return id;
+  if (!push || (!bypassDnd && statusMode === 'do_not_disturb')) return null;
   try {
     const [tokenRows] = await pool.execute('SELECT token FROM native_push_tokens WHERE user_id = ? AND enabled = TRUE', [userId]);
     const tokens = tokenRows.map((r) => r.token).filter(Boolean);
     if (tokens.length) {
-      const job = { tokens, title: String(title || '').slice(0, 255), message: String(body || ''), data: { type, notification_id: id, conversation_id: conversationId || '', server_id: serverId || '', channel_id: channelId || '', friend_request_id: friendRequestId || '', sender_id: actorId || '', ...data } };
+      const job = { tokens, title: String(title || '').slice(0, 255), message: String(body || ''), data: { type, notification_id: '', conversation_id: conversationId || '', server_id: serverId || '', channel_id: channelId || '', friend_request_id: friendRequestId || '', sender_id: actorId || '', ...data } };
       await enqueueJob('notifications.deliver', job, {
         idempotencyKey: `veyra-notify-${randomUUID()}`,
         fallback: () => deliverFcmJob(job),
       });
     }
   } catch { void 0; }
-  return id;
+  return null;
 }
 
 export async function notifyFriendRequestReceived(row) {
@@ -409,17 +393,7 @@ export async function notifyNewMessage(table, row) {
       message = render(bodyTemplate, { user: sender, sender, username: sender, message: content || '(no text)', content: content || '(no text)' });
     }
     const notifType = mentioned ? 'mention' : channel === 'announcement' ? 'announcement' : 'message';
-    const notificationId = await insertNotificationRow({
-      userId,
-      actorId: row.sender_id,
-      type: notifType,
-      title,
-      body: message,
-      conversationId: channel === 'dm' ? row.conversation_id || null : null,
-      serverId: convServerId,
-      channelId: channel === 'dm' ? row.conversation_id || null : null,
-      messageId: row.id || null,
-    }).catch(() => null);
+    const notificationId = null;
     const tokens = tokensByUser.get(userId) || [];
     if (!tokens.length) continue;
     const job = {
