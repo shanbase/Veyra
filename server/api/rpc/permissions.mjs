@@ -108,7 +108,7 @@ function applyOverwriteLayer(bits, agg) {
 
 export async function computeChannelPermissions(userId, channelId, connection = pool) {
   const [convRows] = await connection.execute(
-    'SELECT server_id, category_id, kind, thread_parent_message_id, is_private FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\') LIMIT 1',
+    'SELECT server_id, category_id, kind, thread_parent_message_id, is_private FROM conversations WHERE id = ? AND kind IN (\'channel\',\'thread\',\'voice\') LIMIT 1',
     [channelId],
   );
   const serverId = convRows[0]?.server_id;

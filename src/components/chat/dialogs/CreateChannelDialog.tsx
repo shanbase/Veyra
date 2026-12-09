@@ -10,7 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
-import { Hash, Loader2, Lock, Megaphone } from "lucide-react";
+import { Hash, Loader2, Lock, Megaphone, Volume2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { createChannel, type ServerCategory, type ServerRole } from "@/lib/chat/servers";
 import { PERMISSIONS } from "@/lib/chat/permissions";
@@ -52,7 +52,7 @@ export function CreateChannelDialog({
   const [name, setName] = useState("");
   const [categoryId, setCategoryId] = useState(NO_CATEGORY);
   const [topic, setTopic] = useState("");
-  const [channelType, setChannelType] = useState<"text" | "announcement">("text");
+  const [channelType, setChannelType] = useState<"text" | "announcement" | "voice">("text");
   const [slowmode, setSlowmode] = useState("0");
   const [isPrivate, setIsPrivate] = useState(false);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
@@ -94,10 +94,11 @@ export function CreateChannelDialog({
       }
       const channelId = await createChannel(serverId, cleanName, {
         category_id: categoryId === NO_CATEGORY ? null : categoryId,
-        topic: topic.trim() || null,
+        topic: channelType === "voice" ? null : topic.trim() || null,
         private: isPrivate,
+        kind: channelType === "voice" ? "voice" : "channel",
         is_announcement: channelType === "announcement",
-        rate_limit_per_user: Number(slowmode || 0),
+        rate_limit_per_user: channelType === "voice" ? 0 : Number(slowmode || 0),
         overwrites,
       });
       onOpenChange(false);
@@ -114,13 +115,17 @@ export function CreateChannelDialog({
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
           <DialogTitle>Create Channel</DialogTitle>
-          <DialogDescription>Text channels are where your members chat.</DialogDescription>
+          <DialogDescription>Text channels are where your members chat. Voice channels are for hanging out with calls.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div className="space-y-1.5">
             <Label htmlFor="new-channel-name">Channel Name</Label>
             <div className="relative">
-              <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              {channelType === "voice" ? (
+                <Volume2 className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              ) : (
+                <Hash className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              )}
               <Input
                 id="new-channel-name"
                 value={name}
@@ -153,6 +158,7 @@ export function CreateChannelDialog({
               </SelectContent>
             </Select>
           </div>
+          {channelType !== "voice" && (
           <div className="space-y-1.5">
             <Label htmlFor="new-channel-topic">Topic <span className="font-normal text-muted-foreground">(optional)</span></Label>
             <Input
@@ -163,16 +169,18 @@ export function CreateChannelDialog({
               maxLength={1024}
             />
           </div>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-1.5">
               <Label htmlFor="new-channel-type">Channel Type</Label>
-              <Select value={channelType} onValueChange={(v) => setChannelType(v as "text" | "announcement")}>
+              <Select value={channelType} onValueChange={(v) => setChannelType(v as "text" | "announcement" | "voice")}>
                 <SelectTrigger id="new-channel-type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="text">Text channel</SelectItem>
                   <SelectItem value="announcement">Announcement channel</SelectItem>
+                  <SelectItem value="voice">Voice channel</SelectItem>
                 </SelectContent>
               </Select>
               {channelType === "announcement" && (
@@ -181,7 +189,14 @@ export function CreateChannelDialog({
                   Only members with Send Messages can post.
                 </p>
               )}
+              {channelType === "voice" && (
+                <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                  <Volume2 className="h-3.5 w-3.5 flex-shrink-0" />
+                  Members join to talk — no messages, just calls.
+                </p>
+              )}
             </div>
+            {channelType !== "voice" && (
             <div className="space-y-1.5">
               <Label htmlFor="new-channel-slowmode">Slowmode</Label>
               <Select value={slowmode} onValueChange={setSlowmode}>
@@ -195,6 +210,7 @@ export function CreateChannelDialog({
                 </SelectContent>
               </Select>
             </div>
+            )}
           </div>
           <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
             <div className="flex items-start gap-2.5">

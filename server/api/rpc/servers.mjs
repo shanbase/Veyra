@@ -37,7 +37,7 @@ async function syncChannelMembers(channelId, serverId, connection = pool) {
 
 async function addMemberToAllChannels(serverId, userId, connection = pool) {
   const [channels] = await connection.execute(
-    "SELECT id FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    "SELECT id FROM conversations WHERE server_id = ? AND kind IN ('channel', 'voice')",
     [serverId],
   );
   for (const ch of channels) {
@@ -75,7 +75,7 @@ async function removeMemberFromAllChannels(serverId, userId, connection = pool) 
 // resync via resyncChannelMembers/resyncCategoryMembers.
 async function resyncMemberChannelAccess(serverId, userId, connection = pool) {
   const [channels] = await connection.execute(
-    "SELECT id FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    "SELECT id FROM conversations WHERE server_id = ? AND kind IN ('channel', 'voice')",
     [serverId],
   );
   for (const ch of channels) {
@@ -104,7 +104,7 @@ async function resyncMemberChannelAccess(serverId, userId, connection = pool) {
 // every holder of the role may be affected.
 async function resyncAllServerChannels(serverId, connection = pool) {
   const [channels] = await connection.execute(
-    "SELECT id FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    "SELECT id FROM conversations WHERE server_id = ? AND kind IN ('channel', 'voice')",
     [serverId],
   );
   for (const ch of channels) await resyncChannelMembers(ch.id, serverId, connection);
@@ -595,7 +595,7 @@ export async function listServerChannels(userId, serverId) {
       `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id, c.is_announcement, c.rate_limit_per_user,
          COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_message_at
        FROM conversations c
-       WHERE c.server_id = ? AND c.kind = 'channel'
+       WHERE c.server_id = ? AND c.kind IN ('channel', 'voice')
        ORDER BY c.position ASC, c.created_at ASC`,
       [serverId],
     ).then(([rows]) => rows),
@@ -691,6 +691,24 @@ export async function listServerChannels(userId, serverId) {
       is_private: everyoneBitsByChannel.has(ch.id) ? !hasPerm(everyoneBitsByChannel.get(ch.id), PERMISSIONS.VIEW_CHANNEL) : false,
       mention_count: Number(mentionCounts.get(ch.id) || 0),
     }));
+  const voiceIds = withPerms.filter((ch) => ch.kind === 'voice').map((ch) => ch.id);
+  if (voiceIds.length) {
+    try {
+      const [occRows] = await readPool().execute(
+        `SELECT channel_id, user_id FROM voice_channel_occupancy WHERE channel_id IN (${voiceIds.map(() => '?').join(',')})`,
+        voiceIds,
+      );
+      const byChannel = new Map();
+      for (const row of occRows) {
+        const list = byChannel.get(row.channel_id) || [];
+        list.push(row.user_id);
+        byChannel.set(row.channel_id, list);
+      }
+      for (const ch of withPerms) {
+        if (ch.kind === 'voice') ch.voice_occupants = byChannel.get(ch.id) || [];
+      }
+    } catch { void 0; }
+  }
   return { categories, channels: withPerms, threads };
 }
 
@@ -707,27 +725,29 @@ export async function createChannel(userId, serverId, name, options = {}) {
   }
   const rawRate = Number(options.rate_limit_per_user || 0);
   const rateLimit = Number.isFinite(rawRate) ? Math.max(0, Math.min(21600, Math.floor(rawRate))) : 0;
+  const channelKind = options.kind === 'voice' ? 'voice' : 'channel';
+  const isAnnouncement = channelKind !== 'voice' && !!options.is_announcement;
 
   const connection = await pool.getConnection();
   const id = newId();
   try {
     await connection.beginTransaction();
     const [posRows] = await connection.execute(
-      'SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM conversations WHERE server_id = ? AND kind = \'channel\'',
+      'SELECT COALESCE(MAX(position), -1) + 1 AS next_pos FROM conversations WHERE server_id = ? AND kind IN (\'channel\', \'voice\')',
       [serverId],
     );
     await connection.execute(
       `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic, rate_limit_per_user, is_announcement)
-       VALUES (?, FALSE, ?, ?, ?, ?, 'channel', ?, ?, ?, ?)`,
-      [id, cleanName, userId, serverId, options.category_id || null, Number(posRows[0].next_pos), options.topic ? String(options.topic).slice(0, 1024) : null, rateLimit, boolParam(!!options.is_announcement)],
+       VALUES (?, FALSE, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, cleanName, userId, serverId, options.category_id || null, channelKind, Number(posRows[0].next_pos), channelKind === 'voice' ? null : (options.topic ? String(options.topic).slice(0, 1024) : null), channelKind === 'voice' ? 0 : rateLimit, boolParam(isAnnouncement)],
     );
     const overwriteRows = [];
-    if (options.private || options.is_announcement) {
+    if (options.private || isAnnouncement) {
       const [everyone] = await connection.execute('SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = TRUE LIMIT 1', [serverId]);
       if (everyone.length) {
         let autoDeny = 0n;
         if (options.private) autoDeny |= PERMISSIONS.VIEW_CHANNEL;
-        if (options.is_announcement) autoDeny |= PERMISSIONS.SEND_MESSAGES;
+        if (isAnnouncement) autoDeny |= PERMISSIONS.SEND_MESSAGES;
         overwriteRows.push({ role_id: everyone[0].id, allow: 0n, deny: autoDeny });
       }
     }
@@ -765,7 +785,7 @@ export async function createChannel(userId, serverId, name, options = {}) {
 }
 
 export async function updateChannel(userId, channelId, fields) {
-  const [convRows] = await pool.execute('SELECT server_id, name FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
+  const [convRows] = await pool.execute('SELECT server_id, name FROM conversations WHERE id = ? AND kind IN (\'channel\', \'voice\')', [channelId]);
   const serverId = convRows[0]?.server_id;
   if (!serverId) throw new Error('Channel not found.');
   const channelName = convRows[0].name;
@@ -834,14 +854,14 @@ export async function updateChannel(userId, channelId, fields) {
 }
 
 export async function deleteChannel(userId, channelId) {
-  const [convRows] = await pool.execute('SELECT server_id, name FROM conversations WHERE id = ? AND kind = \'channel\'', [channelId]);
+  const [convRows] = await pool.execute('SELECT server_id, name FROM conversations WHERE id = ? AND kind IN (\'channel\', \'voice\')', [channelId]);
   const serverId = convRows[0]?.server_id;
   if (!serverId) throw new Error('Channel not found.');
   const channelName = convRows[0].name;
   const bits = await computeServerPermissions(userId, serverId);
   if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to delete channels.');
   const [countRows] = await pool.execute(
-    "SELECT COUNT(*) AS n FROM conversations WHERE server_id = ? AND kind = 'channel'",
+    "SELECT COUNT(*) AS n FROM conversations WHERE server_id = ? AND kind IN ('channel', 'voice')",
     [serverId],
   );
   if (Number(countRows[0].n) <= 1) throw new Error('A server needs at least one channel.');
@@ -894,7 +914,7 @@ export async function deleteCategory(userId, categoryId) {
   if (!catRows.length) throw new Error('Category not found.');
   const bits = await computeServerPermissions(userId, catRows[0].server_id);
   if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to delete categories.');
-  const [affectedChannels] = await pool.execute("SELECT id FROM conversations WHERE category_id = ? AND kind = 'channel'", [categoryId]);
+  const [affectedChannels] = await pool.execute("SELECT id FROM conversations WHERE category_id = ? AND kind IN ('channel', 'voice')", [categoryId]);
   await pool.execute('UPDATE conversations SET category_id = NULL WHERE category_id = ?', [categoryId]);
   await pool.execute('DELETE FROM server_categories WHERE id = ?', [categoryId]);
   for (const ch of affectedChannels) await resyncChannelMembers(ch.id, catRows[0].server_id);
@@ -1623,7 +1643,7 @@ async function resyncChannelMembers(channelId, serverId, connection = pool) {
 
 async function resyncCategoryMembers(categoryId, serverId, connection = pool) {
   const [channels] = await connection.execute(
-    "SELECT id FROM conversations WHERE server_id = ? AND category_id = ? AND kind = 'channel'",
+    "SELECT id FROM conversations WHERE server_id = ? AND category_id = ? AND kind IN ('channel', 'voice')",
     [serverId, categoryId],
   );
   for (const ch of channels) await resyncChannelMembers(ch.id, serverId, connection);

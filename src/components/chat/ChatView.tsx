@@ -6,7 +6,9 @@ import { uploadChatMedia } from "@/lib/media/uploadChatMedia";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserRole } from "@/hooks/useUserRole";
 import { hasPerm, permBits, PERMISSIONS } from "@/lib/chat/permissions";
-import { usePresence } from "@/hooks/usePresence";
+import { usePresence, type CallSignal } from "@/hooks/usePresence";
+import { CallView } from "./calls/CallView";
+import { startRingtone, startRingback } from "@/lib/media/callTones";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -39,7 +41,7 @@ import { MobileActionSheet } from "./MobileActionSheet";
 import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
   Smile, ArrowDown, Reply, MessageSquare,
-  Forward, Crown, Star,
+  Forward, Crown, Star, Phone, PhoneOff, Video, Volume2,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls, firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
@@ -207,7 +209,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
   const [groupInfo, setGroupInfo] = useState<{ name: string | null; my_role: "owner" | "admin" | "member" | null }>({ name: null, my_role: null });
   const [groupMembers, setGroupMembers] = useState<Profile[]>([]);
   const [groupSettingsOpen, setGroupSettingsOpen] = useState(false);
-  const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null; rate_limit_per_user?: number; is_announcement?: boolean } | null>(null);
+  const [channelInfo, setChannelInfo] = useState<{ name: string; topic: string | null; rate_limit_per_user?: number; is_announcement?: boolean; kind?: string; voice_occupants?: string[] } | null>(null);
   const [activeServerId, setActiveServerId] = useState<string | null>(null);
   const [serverMemberInfo, setServerMemberInfo] = useState<Record<string, ServerMemberRoleInfo>>({});
   useEffect(() => {
@@ -310,8 +312,86 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     };
   }, [user?.id]);
 
+  // Voice/video calls (Phase 1: 1:1 DMs over LiveKit).
+  const [activeCall, setActiveCall] = useState<{ key: string; video: boolean; conversationId?: string; channelId?: string } | null>(null);
+  const [incomingCall, setIncomingCall] = useState<{ conversationId: string; video: boolean; name?: string } | null>(null);
+  const activeCallRef = useRef(activeCall);
+  const ringtoneStopRef = useRef<(() => void) | null>(null);
+  const ringbackStopRef = useRef<(() => void) | null>(null);
+  const incomingTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+  }, [activeCall]);
+  const stopCallTones = useCallback(() => {
+    ringtoneStopRef.current?.();
+    ringbackStopRef.current?.();
+    ringtoneStopRef.current = null;
+    ringbackStopRef.current = null;
+    if (incomingTimerRef.current) {
+      window.clearTimeout(incomingTimerRef.current);
+      incomingTimerRef.current = null;
+    }
+  }, []);
+  const handleCallSignal = useCallback(
+    (signal: CallSignal) => {
+      if (signal.kind === "incoming") {
+        if (activeCallRef.current || !conversationIdProp) return;
+        stopCallTones();
+        setIncomingCall({ conversationId: conversationIdProp, video: !!signal.video, name: signal.name });
+        ringtoneStopRef.current = startRingtone();
+        incomingTimerRef.current = window.setTimeout(() => {
+          stopCallTones();
+          setIncomingCall(null);
+        }, 30_000);
+      } else {
+        stopCallTones();
+        setActiveCall(null);
+        toast({ title: "Call declined" });
+      }
+    },
+    [conversationIdProp, stopCallTones],
+  );
+  useEffect(() => stopCallTones, [stopCallTones]);
+
   const presenceId = isDM ? (conversationIdProp ?? null) : isGlobal ? "global" : null;
-  const { typingUsers, setTyping } = usePresence(presenceId);
+  const { typingUsers, setTyping, broadcastCallSignal } = usePresence(presenceId, {
+    onCallSignal: handleCallSignal,
+  });
+
+  const startCall = (video: boolean) => {
+    if (!conversationIdProp || activeCallRef.current) return;
+    setActiveCall({ key: `conv:${conversationIdProp}`, video, conversationId: conversationIdProp });
+    broadcastCallSignal({ kind: "incoming", video });
+    ringbackStopRef.current = startRingback();
+  };
+  const endCall = () => {
+    stopCallTones();
+    setActiveCall(null);
+    setIncomingCall(null);
+  };
+  const acceptIncomingCall = () => {
+    if (!incomingCall) return;
+    stopCallTones();
+    setActiveCall({ key: `conv:${incomingCall.conversationId}`, video: incomingCall.video, conversationId: incomingCall.conversationId });
+    setIncomingCall(null);
+  };
+  const declineIncomingCall = () => {
+    broadcastCallSignal({ kind: "declined" });
+    stopCallTones();
+    setIncomingCall(null);
+  };
+  const isVoiceChannel = channelInfo?.kind === "voice";
+  const startVoiceCall = (channelId: string) => {
+    // Replaces any current call (old CallView unmounts and disconnects).
+    setActiveCall({ key: `voice:${channelId}`, video: false, channelId });
+  };
+  const voiceAutoJoinedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isActive || !isVoiceChannel || !conversationIdProp) return;
+    if (activeCallRef.current || voiceAutoJoinedRef.current === conversationIdProp) return;
+    voiceAutoJoinedRef.current = conversationIdProp;
+    startVoiceCall(conversationIdProp);
+  }, [isActive, isVoiceChannel, conversationIdProp]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
@@ -1273,7 +1353,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       setGroupInfo({ name: conv?.name ?? null, my_role: myRole as any });
       setChannelInfo(
         isChannel
-          ? { name: conv?.name ?? "channel", topic: conv?.topic ?? null, rate_limit_per_user: channelRateLimit, is_announcement: !!(conv as any)?.is_announcement }
+          ? { name: conv?.name ?? "channel", topic: conv?.topic ?? null, rate_limit_per_user: channelRateLimit, is_announcement: !!(conv as any)?.is_announcement, kind: (conv as any)?.kind, voice_occupants: (conv as any)?.voice_occupants }
           : null,
       );
       setOtherUser(null);
@@ -2303,6 +2383,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onOpenGroupSettings={() => setGroupSettingsOpen(true)}
         onOpenProfile={setProfileUserId}
         onJumpToMessage={scrollToMessage}
+        onStartCall={isDM && !isGroupConv ? startCall : undefined}
+        callActive={!!activeCall}
       />
       <ScrollArea className="flex-1 overscroll-contain relative [&>[data-radix-scroll-area-viewport]>div]:!block [&>[data-radix-scroll-area-viewport]>div]:!min-w-0 [&>[data-radix-scroll-area-viewport]>div]:!w-full" ref={scrollAreaRef} onScrollCapture={handleScroll}>
         <div className="px-3 sm:px-4 py-2 sm:p-4 flex flex-col min-h-full w-full min-w-0 max-w-full overflow-x-hidden">
@@ -3050,6 +3132,57 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           </Button>
         )}
       </ScrollArea>
+      {activeCall && (activeCall.conversationId === conversationIdProp || activeCall.channelId === conversationIdProp) && (
+        <CallView
+          tokenRequest={activeCall.channelId ? { channel_id: activeCall.channelId } : { conversation_id: activeCall.conversationId }}
+          startWithVideo={activeCall.video}
+          otherUserName={otherUser?.display_name || otherUser?.username || "Someone"}
+          onEnd={endCall}
+          onRemoteJoined={() => {
+            ringbackStopRef.current?.();
+            ringbackStopRef.current = null;
+          }}
+        />
+      )}
+      {isVoiceChannel && !activeCall && (
+        <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-3 bg-background p-6 text-center">
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-primary/15">
+            <Volume2 className="h-8 w-8 text-primary" />
+          </div>
+          <p className="text-lg font-semibold">{channelInfo?.name}</p>
+          <p className="text-sm text-muted-foreground">
+            {(channelInfo?.voice_occupants?.length || 0)} connected
+          </p>
+          <Button onClick={() => conversationIdProp && startVoiceCall(conversationIdProp)}>
+            <Phone className="mr-2 h-4 w-4" /> Join voice
+          </Button>
+        </div>
+      )}
+      {incomingCall && incomingCall.conversationId === conversationIdProp && !activeCall && (
+        <div className="absolute bottom-24 right-4 z-40 w-80 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-card p-4 shadow-xl">
+          <div className="flex items-center gap-3">
+            <Avatar className="h-11 w-11 flex-shrink-0">
+              <AvatarImage src={otherUser?.avatar_url || undefined} />
+              <AvatarFallback>{otherUser?.username?.[0]?.toUpperCase() || "?"}</AvatarFallback>
+            </Avatar>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-semibold">{incomingCall.name || otherUser?.display_name || otherUser?.username || "Someone"}</p>
+              <p className="animate-pulse text-xs text-muted-foreground">
+                Incoming {incomingCall.video ? "video" : "voice"} call…
+              </p>
+            </div>
+          </div>
+          <div className="mt-4 flex gap-2">
+            <Button variant="destructive" className="flex-1" onClick={declineIncomingCall}>
+              <PhoneOff className="mr-2 h-4 w-4" /> Decline
+            </Button>
+            <Button className="flex-1 bg-emerald-600 text-white hover:bg-emerald-500" onClick={acceptIncomingCall}>
+              {incomingCall.video ? <Video className="mr-2 h-4 w-4" /> : <Phone className="mr-2 h-4 w-4" />}
+              Answer
+            </Button>
+          </div>
+        </div>
+      )}
 
       {activeServerId && timedOutActive && myTimeoutUntil && (
         <div className="mx-3 mb-1 flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-sm text-amber-600 dark:text-amber-400 sm:mx-4">
@@ -3095,9 +3228,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       )}
 
       <ChatComposer
-        canPost={canPostChat}
+        canPost={canPostChat && !isVoiceChannel}
         disabledReason={
-          timedOutActive && myTimeoutUntil
+          isVoiceChannel
+            ? "Voice channels don't have messages."
+            : timedOutActive && myTimeoutUntil
             ? `You are timed out until ${new Date(myTimeoutUntil).toLocaleString()}.`
             : slowmoActive
               ? `Slowmode is on. You can send again in ${slowmodeRemaining}s.`

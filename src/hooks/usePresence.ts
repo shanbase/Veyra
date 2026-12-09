@@ -15,6 +15,13 @@ interface PresenceState {
   online_at: string;
 }
 
+export interface CallSignal {
+  kind: "incoming" | "declined";
+  user_id: string;
+  video?: boolean;
+  name?: string;
+}
+
 function presenceOnlineSet(presences: Array<Record<string, any>>, selfId: string): Set<string> {
   const online = new Set<string>();
   for (const presence of presences) {
@@ -24,13 +31,23 @@ function presenceOnlineSet(presences: Array<Record<string, any>>, selfId: string
   return online;
 }
 
-export function usePresence(conversationId: string | null) {
+export function usePresence(
+  conversationId: string | null,
+  options?: { onCallSignal?: (signal: CallSignal) => void },
+) {
   const { user } = useAuth();
   const [onlineUsers, setOnlineUsers] = useState<Set<string>>(new Set());
   const [typingUsers, setTypingUsers] = useState<Set<string>>(new Set());
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const typingExpiryRef = useRef(new Map<string, number>());
   const wsChannelRef = useRef<string | null>(null);
+  const callSignalHandlerRef = useRef(options?.onCallSignal);
+  callSignalHandlerRef.current = options?.onCallSignal;
+  const emitCallSignal = (payload: unknown) => {
+    const signal = payload as CallSignal;
+    if (!signal?.user_id || signal.user_id === user?.id) return;
+    callSignalHandlerRef.current?.(signal);
+  };
 
   useEffect(() => {
     if (!user || !conversationId) return;
@@ -59,6 +76,8 @@ export function usePresence(conversationId: string | null) {
         });
       });
 
+      const leaveCall = onWsChannelBroadcast(channelName, "veyra-call", (payload) => emitCallSignal(payload));
+
       const heartbeat = window.setInterval(() => {
         updateWsPresenceState(channelName, { online_at: new Date().toISOString() });
       }, 30000);
@@ -78,6 +97,7 @@ export function usePresence(conversationId: string | null) {
         typingExpiryRef.current.clear();
         wsChannelRef.current = null;
         leaveTyping();
+        leaveCall();
         leaveChannel();
       };
     }
@@ -86,6 +106,7 @@ export function usePresence(conversationId: string | null) {
     channelRef.current = channel;
 
     channel
+      .on("broadcast", { event: "veyra-call" }, ({ payload }) => emitCallSignal(payload))
       // Typing uses broadcast, not presence state: it's fire-and-forget
       // pub/sub (~100-300ms) instead of the slower track→sync→diff path,
       // and receivers self-expire entries so no stop event or clock sync
@@ -169,7 +190,29 @@ export function usePresence(conversationId: string | null) {
     [user, conversationId]
   );
 
-  return { onlineUsers, typingUsers, setTyping };
+  const broadcastCallSignal = useCallback(
+    (signal: { kind: CallSignal["kind"]; video?: boolean }) => {
+      if (!user || !conversationId) return;
+      const payload: CallSignal = {
+        kind: signal.kind,
+        user_id: user.id,
+        video: !!signal.video,
+        name: (user as any).display_name || (user as any).username || undefined,
+      };
+      if (wsChannelRef.current) {
+        sendWsChannelBroadcast(wsChannelRef.current, "veyra-call", payload);
+        return;
+      }
+      const channel = channelRef.current;
+      if (!channel) return;
+      void channel
+        .send({ type: "broadcast", event: "veyra-call", payload })
+        .catch(() => undefined);
+    },
+    [user, conversationId],
+  );
+
+  return { onlineUsers, typingUsers, setTyping, broadcastCallSignal };
 }
 
 let globalPresenceChannel: ReturnType<typeof supabase.channel> | null = null;

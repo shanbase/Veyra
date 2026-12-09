@@ -475,6 +475,18 @@ WHERE badges IS NULL
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS server_id CHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS category_id CHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'dm';
+-- Voice channels (LiveKit rooms): extend the kind check on existing databases.
+ALTER TABLE conversations MODIFY COLUMN kind VARCHAR(16) NOT NULL DEFAULT 'dm' CHECK (kind IN ('dm','group','channel','thread','voice'));
+-- Live occupancy for voice channels, maintained by the LiveKit webhook.
+CREATE TABLE IF NOT EXISTS voice_channel_occupancy (
+  channel_id CHAR(36) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (channel_id, user_id),
+  KEY idx_voice_occupancy_channel (channel_id),
+  CONSTRAINT fk_voice_occupancy_channel FOREIGN KEY (channel_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_voice_occupancy_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INT NOT NULL DEFAULT 0;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id CHAR(36) NULL;

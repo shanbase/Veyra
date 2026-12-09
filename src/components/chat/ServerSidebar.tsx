@@ -2,7 +2,7 @@ import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   Hash, Lock, Plus, ChevronDown, ChevronRight, Settings, LogOut, UserPlus,
-  Pencil, Trash2, ShieldCheck, Users, Megaphone, MessageSquare, Timer, CheckCheck,
+  Pencil, Trash2, ShieldCheck, Users, Megaphone, MessageSquare, Timer, CheckCheck, Volume2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -181,14 +181,14 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     const groups: LayoutGroup[] = cats.map((cat) => ({
       categoryId: cat.id,
       channelIds: list
-        .filter((c) => c.category_id === cat.id)
+        .filter((c) => c.category_id === cat.id && c.kind === "channel")
         .sort((a, b) => a.position - b.position)
         .map((c) => c.id),
     }));
     groups.push({
       categoryId: null,
       channelIds: list
-        .filter((c) => !c.category_id)
+        .filter((c) => !c.category_id && c.kind === "channel")
         .sort((a, b) => a.position - b.position)
         .map((c) => c.id),
     });
@@ -373,6 +373,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   };
 
   const handleRowDragOver = (e: React.DragEvent, channel: ServerChannel) => {
+    if (channel.kind === "voice") return;
     if (!draggedChannelId || draggedChannelId === channel.id) return;
     e.preventDefault();
     const groups = dragLayoutRef.current || buildGroups(displayChannels);
@@ -473,7 +474,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
         <ContextMenu>
           <ContextMenuTrigger asChild>
             <div
-              draggable={canManageChannels}
+              draggable={canManageChannels && channel.kind === "channel"}
               onDragStart={(e) => {
                 setDraggedChannelId(channel.id);
                 dragLayoutRef.current = buildGroups(displayChannels);
@@ -508,7 +509,9 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
                   );
                 }}
               >
-                {channel.is_announcement ? (
+                {channel.kind === "voice" ? (
+                  <Volume2 className={cn("h-4 w-4 flex-shrink-0 opacity-70", (active || unread > 0) && "opacity-100")} />
+                ) : channel.is_announcement ? (
                   <Megaphone className={cn("h-4 w-4 flex-shrink-0 opacity-70", (active || unread > 0) && "opacity-100")} />
                 ) : channel.is_private ? (
                   <Lock className={cn("h-4 w-4 flex-shrink-0 opacity-70", (active || unread > 0) && "opacity-100")} />
@@ -598,6 +601,22 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
             )}
           </ContextMenuContent>
         </ContextMenu>
+        {channel.kind === "voice" && (channel.voice_occupants?.length || 0) > 0 && (
+          <div className="ml-9 mr-2 space-y-1 pb-1.5 pt-0.5">
+            {channel.voice_occupants!.map((uid) => {
+              const member = detail?.members.find((m) => m.user_id === uid);
+              const label = member?.display_name || member?.username || "Someone";
+              return (
+                <div key={uid} className="flex items-center gap-2 text-xs text-muted-foreground">
+                  <span className="flex h-4 w-4 flex-shrink-0 items-center justify-center rounded-full bg-primary/20 text-[9px] font-bold text-primary">
+                    {label[0]?.toUpperCase() || "?"}
+                  </span>
+                  <span className="truncate">{label}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
         {channelThreads.map(threadRow)}
       </Fragment>
     );

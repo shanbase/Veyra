@@ -6,7 +6,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  ArrowLeft, Bell, BellOff, Pin, Users as UsersIcon, Settings as SettingsIcon, Hash, PanelLeft,
+  ArrowLeft, Bell, BellOff, Pin, Users as UsersIcon, Settings as SettingsIcon, Hash, PanelLeft, Phone, Video,
 } from "lucide-react";
 import { ChatSearch } from "./ChatSearch";
 import { MessageMarkdown } from "./messages/MessageMarkdown";
@@ -45,6 +45,8 @@ interface ChatHeaderProps {
   onOpenGroupSettings: () => void;
   onOpenProfile: (userId: string) => void;
   onJumpToMessage: (messageId: string) => void;
+  onStartCall?: (video: boolean) => void;
+  callActive?: boolean;
 }
 
 export function ChatHeader({
@@ -77,6 +79,8 @@ export function ChatHeader({
   onOpenGroupSettings,
   onOpenProfile,
   onJumpToMessage,
+  onStartCall,
+  callActive,
 }: ChatHeaderProps) {
   return (
     <div className="mx-2 mt-[max(0.5rem,env(safe-area-inset-top))] mb-0 p-2 sm:m-3 sm:mb-0 sm:p-3 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-xl shadow-[0_4px_20px_-8px_hsl(var(--foreground)/0.15)] flex items-center gap-2 sm:gap-3 flex-shrink-0">
@@ -183,6 +187,30 @@ export function ChatHeader({
             <p className="text-xs text-primary animate-pulse truncate">{typingLabel}</p>
           )}
         </div>
+      )}
+      {isDM && onStartCall && (
+        <>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => onStartCall(false)}
+            disabled={callActive}
+            title={callActive ? "Already in a call" : "Voice call"}
+            aria-label="Start voice call"
+          >
+            <Phone className="h-5 w-5" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="icon"
+            onClick={() => onStartCall(true)}
+            disabled={callActive}
+            title={callActive ? "Already in a call" : "Video call"}
+            aria-label="Start video call"
+          >
+            <Video className="h-5 w-5" />
+          </Button>
+        </>
       )}
       <ChatSearch messages={messages} onJump={onJumpToMessage} currentUserId={userId} />
       {!isAnnouncements && (isDM || isGlobal) && (

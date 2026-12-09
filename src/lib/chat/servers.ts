@@ -97,7 +97,7 @@ export interface ServerChannel {
   topic: string | null;
   category_id: string | null;
   position: number;
-  kind: "channel" | "thread";
+  kind: "channel" | "thread" | "voice";
   server_id: string;
   last_message_at: string;
   unread_count: number;
@@ -106,6 +106,7 @@ export interface ServerChannel {
   mention_count?: number;
   is_announcement?: boolean;
   rate_limit_per_user?: number;
+  voice_occupants?: string[];
 }
 
 export interface ServerThread {
@@ -220,7 +221,7 @@ export async function deleteServer(serverId: string) {
   if (error) throw error;
 }
 
-export async function createChannel(serverId: string, name: string, options?: { category_id?: string | null; topic?: string | null; private?: boolean; is_announcement?: boolean; rate_limit_per_user?: number; overwrites?: { role_id?: string; member_id?: string; allow: string; deny: string }[] }) {
+export async function createChannel(serverId: string, name: string, options?: { category_id?: string | null; topic?: string | null; private?: boolean; is_announcement?: boolean; rate_limit_per_user?: number; kind?: "channel" | "voice"; overwrites?: { role_id?: string; member_id?: string; allow: string; deny: string }[] }) {
   const { data, error } = await rpc("create_channel", { _server_id: serverId, _name: name, _options: options || {} });
   if (error) throw error;
   return data as string;

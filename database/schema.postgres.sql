@@ -501,6 +501,21 @@ WHERE badges IS NULL
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS server_id VARCHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS category_id VARCHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'dm' CHECK (kind IN ('dm','group','channel','thread'));
+-- Voice channels (LiveKit rooms): extend the kind check on existing databases.
+DO $$
+BEGIN
+  ALTER TABLE conversations DROP CONSTRAINT IF EXISTS conversations_kind_check;
+  ALTER TABLE conversations ADD CONSTRAINT conversations_kind_check CHECK (kind IN ('dm','group','channel','thread','voice'));
+EXCEPTION WHEN undefined_table OR invalid_object_definition THEN NULL;
+END $$;
+-- Live occupancy for voice channels, maintained by the LiveKit webhook.
+CREATE TABLE IF NOT EXISTS voice_channel_occupancy (
+  channel_id VARCHAR(36) NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+  user_id VARCHAR(36) NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
+  joined_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (channel_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_voice_occupancy_channel ON voice_channel_occupancy (channel_id);
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS position INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS topic VARCHAR(1024) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS thread_parent_message_id VARCHAR(36) NULL;

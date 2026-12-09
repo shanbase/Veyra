@@ -88,6 +88,7 @@
     "gifenc": "^1.0.3",
     "gifuct-js": "^2.1.2",
     "input-otp": "^1.4.2",
+    "livekit-client": "^2.26.3",
     "lucide-react": "^0.462.0",
     "mysql2": "^3.24.6",
     "next-themes": "^0.3.0",

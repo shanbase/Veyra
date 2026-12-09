@@ -1,7 +1,7 @@
 import express from 'express';
 import compression from 'compression';
 import { waitUntil } from '@vercel/functions';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
 import { queryData } from '../api/data.mjs';
 import { callRpc } from '../api/rpc.mjs';
@@ -15,6 +15,7 @@ import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezms
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
 import { bucketStorageEnabled, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
 import { issueWsTicket } from '../realtime/ws-ticket.mjs';
+import { PERMISSIONS, hasPerm, computeChannelPermissions } from '../api/rpc/permissions.mjs';
 import { getLinkPreview } from '../services/linkPreview.mjs';
 import { assertQueuesConfig } from '../services/queues.mjs';
 
@@ -110,7 +111,7 @@ export function createApp() {
   app.use(compression());
   app.use('/api/storage/chat-upload-put', express.raw({ type: () => true, limit: '35mb' }));
   app.use('/api/storage/profile-upload-put', express.raw({ type: () => true, limit: '30mb' }));
-  app.use(express.json({ limit: '1mb' }));
+  app.use(express.json({ limit: '1mb', verify: (req, _res, buf) => { req.rawBody = buf; } }));
   app.use((_req, res, next) => {
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('X-Frame-Options', 'DENY');
@@ -328,6 +329,77 @@ export function createApp() {
       res.status(500).json({ error: 'Could not load profile.' });
     }
   });
+  // LiveKit webhook: maintains voice_channel_occupancy for vc: rooms and
+  // nudges server members via a synthetic conversations realtime change so
+  // sidebars refresh occupant lists live. HMAC-verified with the API secret
+  // (LiveKit signs an HS256 JWT whose sha256 claim covers the raw body).
+  async function publishVoiceOccupancyChange(channelId) {
+    try {
+      const [rows] = await pool.execute('SELECT server_id FROM conversations WHERE id = ? LIMIT 1', [channelId]);
+      const serverId = rows[0]?.server_id;
+      if (!serverId) return;
+      await publishMariaDbChanges([
+        {
+          schema: 'public',
+          table: 'conversations',
+          eventType: 'UPDATE',
+          operation: 'update',
+          keys: { id: channelId, server_id: serverId },
+          columns: ['voice_occupants'],
+        },
+      ]);
+    } catch { void 0; }
+  }
+  app.post('/api/calls/webhook', async (req, res) => {
+    try {
+      const secret = process.env.LIVEKIT_API_SECRET;
+      const apiKey = process.env.LIVEKIT_API_KEY;
+      if (!secret) return res.status(503).json({ error: 'Calls are not configured.' });
+      const auth = String(req.get('authorization') || '');
+      const jwt = auth.replace(/^Bearer\s+/i, '');
+      const parts = jwt.split('.');
+      if (parts.length !== 3) return res.status(401).json({ error: 'Invalid webhook signature.' });
+      const expected = createHmac('sha256', secret).update(`${parts[0]}.${parts[1]}`).digest('base64url');
+      if (parts[2] !== expected) return res.status(401).json({ error: 'Invalid webhook signature.' });
+      const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+      if (claims.iss && apiKey && claims.iss !== apiKey) return res.status(401).json({ error: 'Invalid webhook signature.' });
+      const raw = req.rawBody ? Buffer.from(req.rawBody) : Buffer.alloc(0);
+      const checksum = createHash('sha256').update(raw).digest('base64');
+      if (!claims.sha256 || claims.sha256 !== checksum) return res.status(401).json({ error: 'Invalid webhook signature.' });
+
+      const event = req.body || {};
+      const roomName = String(event.room?.name || '');
+      if (roomName.startsWith('vc:')) {
+        const channelId = roomName.slice(3);
+        const userId = String(event.participant?.identity || '');
+        if (/^[0-9a-fA-F-]{36}$/.test(channelId)) {
+          if (event.event === 'participant_joined' && /^[0-9a-fA-F-]{36}$/.test(userId)) {
+            if (isPostgres) {
+              await pool.execute(
+                'INSERT INTO voice_channel_occupancy (channel_id, user_id) VALUES (?, ?) ON CONFLICT (channel_id, user_id) DO NOTHING',
+                [channelId, userId],
+              );
+            } else {
+              await pool.execute(
+                'INSERT INTO voice_channel_occupancy (channel_id, user_id) VALUES (?, ?) ON DUPLICATE KEY UPDATE user_id = VALUES(user_id)',
+                [channelId, userId],
+              );
+            }
+            await publishVoiceOccupancyChange(channelId);
+          } else if (event.event === 'participant_left' && userId) {
+            await pool.execute('DELETE FROM voice_channel_occupancy WHERE channel_id = ? AND user_id = ?', [channelId, userId]);
+            await publishVoiceOccupancyChange(channelId);
+          } else if (event.event === 'room_finished') {
+            await pool.execute('DELETE FROM voice_channel_occupancy WHERE channel_id = ?', [channelId]);
+            await publishVoiceOccupancyChange(channelId);
+          }
+        }
+      }
+      res.json({ ok: true });
+    } catch {
+      res.status(500).json({ error: 'Webhook failed.' });
+    }
+  });
   app.use('/api', async (req, res, next) => {
     if (req.path === '/health') return next();
     if (req.path === '/maintenance/purge-expired-attachments' && process.env.PURGE_CRON_SECRET && req.get('x-cron-secret') === process.env.PURGE_CRON_SECRET) {
@@ -343,6 +415,81 @@ export function createApp() {
       return res.status(503).json({ error: 'maintenance', reason: maintenance.reason });
     }
     authenticateRequest(req, res, next);
+  });
+  // LiveKit call token: validates DM membership server-side, then mints a
+  // short-lived room JWT. Media itself never touches this API/Vercel.
+  app.post('/api/calls/token', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`calls:${req.user.id}`, 30, 60_000);
+      if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
+      const apiKey = process.env.LIVEKIT_API_KEY;
+      const apiSecret = process.env.LIVEKIT_API_SECRET;
+      const lkUrl = process.env.LIVEKIT_URL;
+      if (!apiKey || !apiSecret || !lkUrl) return res.status(503).json({ error: 'Calls are not configured.' });
+      const body = req.body || {};
+      const channelId = String(body.channel_id || '');
+      const conversationId = String(body.conversation_id || '');
+      let room;
+      if (channelId) {
+        if (!/^[0-9a-fA-F-]{36}$/.test(channelId)) return res.status(400).json({ error: 'Invalid channel.' });
+        const [chRows] = await pool.execute(
+          "SELECT server_id FROM conversations WHERE id = ? AND kind = 'voice' LIMIT 1",
+          [channelId],
+        );
+        if (!chRows.length) return res.status(404).json({ error: 'Voice channel not found.' });
+        const serverId = chRows[0].server_id;
+        const [memberRows] = await pool.execute(
+          'SELECT 1 FROM server_members WHERE server_id = ? AND user_id = ? LIMIT 1',
+          [serverId, req.user.id],
+        );
+        if (!memberRows.length) return res.status(403).json({ error: 'You are not a member of this server.' });
+        const bits = await computeChannelPermissions(req.user.id, channelId).catch(() => null);
+        if (!bits || !hasPerm(bits, PERMISSIONS.VIEW_CHANNEL)) {
+          return res.status(403).json({ error: 'You do not have permission to join this voice channel.' });
+        }
+        room = `vc:${channelId}`;
+      } else if (conversationId) {
+        if (!/^[0-9a-fA-F-]{36}$/.test(conversationId)) return res.status(400).json({ error: 'Invalid conversation.' });
+        const [rows] = await pool.execute(
+          'SELECT c.is_group FROM conversations c JOIN conversation_members m ON m.conversation_id = c.id AND m.user_id = ? WHERE c.id = ? LIMIT 1',
+          [req.user.id, conversationId],
+        );
+        if (!rows.length) return res.status(403).json({ error: 'You are not a member of this conversation.' });
+        room = rows[0].is_group ? `gc:${conversationId}` : `dm:${conversationId}`;
+      } else {
+        return res.status(400).json({ error: 'Missing conversation_id or channel_id.' });
+      }
+      const now = Math.floor(Date.now() / 1000);
+      const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+      const payload = {
+        iss: apiKey,
+        sub: req.user.id,
+        name: req.user.display_name || req.user.username || 'User',
+        iat: now,
+        nbf: now,
+        exp: now + 2 * 60 * 60,
+        jti: randomUUID(),
+        video: {
+          room,
+          roomJoin: true,
+          canPublish: true,
+          canSubscribe: true,
+          canPublishData: true,
+        },
+      };
+      const unsigned = `${header}.${Buffer.from(JSON.stringify(payload)).toString('base64url')}`;
+      const signature = createHmac('sha256', apiSecret).update(unsigned).digest('base64url');
+      const turn = process.env.TURN_URL
+        ? {
+            urls: [process.env.TURN_URL],
+            username: process.env.TURN_USERNAME || '',
+            credential: process.env.TURN_PASSWORD || '',
+          }
+        : null;
+      res.json({ token: `${unsigned}.${signature}`, url: lkUrl, turn });
+    } catch {
+      res.status(500).json({ error: 'Could not start the call.' });
+    }
   });
   app.post('/api/data', async (req, res) => {
     try {
