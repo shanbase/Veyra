@@ -184,7 +184,7 @@ async function getFcmAccessToken() {
   return fcmAccessToken;
 }
 
-async function sendFcmNotification(token, title, body, data = {}, android = {}) {
+async function postFcmMessage(token, message) {
   const account = fcmServiceAccount();
   if (!account || !token) return false;
   try {
@@ -192,14 +192,7 @@ async function sendFcmNotification(token, title, body, data = {}, android = {}) 
     const response = await fetch(`https://fcm.googleapis.com/v1/projects/${account.projectId}/messages:send`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${accessToken}` },
-      body: JSON.stringify({
-        message: {
-          token,
-          notification: { title, body },
-          data: Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value ?? '')])),
-          android: { priority: 'HIGH', ...android },
-        },
-      }),
+      body: JSON.stringify({ message: { token, ...message } }),
     });
     if (response.ok) return true;
     const errorBody = await response.json().catch(() => ({}));
@@ -213,6 +206,59 @@ async function sendFcmNotification(token, title, body, data = {}, android = {}) 
     console.warn('FCM send error:', error instanceof Error ? error.message : error);
     return false;
   }
+}
+
+function fcmDataMap(data = {}) {
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, String(value ?? '')]));
+}
+
+async function sendFcmNotification(token, title, body, data = {}, android = {}) {
+  return postFcmMessage(token, {
+    notification: { title, body },
+    data: fcmDataMap(data),
+    android: { priority: 'HIGH', ...android },
+  });
+}
+
+// Data-only FCM for native call signaling: no `notification` block so Android
+// never renders a plain notification — the app's own FirebaseMessagingService
+// builds the incoming-call UI. High priority + short TTL so stale rings die.
+export async function sendFcmDataMessage(token, data = {}, android = {}) {
+  return postFcmMessage(token, {
+    data: fcmDataMap(data),
+    android: { priority: 'HIGH', ...android },
+  });
+}
+
+export async function sendCallRingToUsers(tokens, data) {
+  const list = Array.isArray(tokens) ? tokens : [tokens];
+  let sent = false;
+  for (const token of list.filter(Boolean)) {
+    if (await sendFcmDataMessage(token, data, {
+      ttl: '45s',
+      collapseKey: `veyra-call-${data.call_id || 'ring'}`,
+    })) sent = true;
+  }
+  return sent;
+}
+
+// Call-state updates (answered/declined/cancelled/missed/ended) — tells native
+// code to stop ringing and clears the incoming-call notification on devices
+// that never opened the app.
+export async function sendCallUpdateToUsers(userIds, data) {
+  const ids = [...new Set((Array.isArray(userIds) ? userIds : [userIds]).filter(Boolean))];
+  if (!ids.length) return false;
+  const placeholders = ids.map(() => '?').join(',');
+  const [rows] = await pool.execute(
+    `SELECT token FROM native_push_tokens WHERE user_id IN (${placeholders}) AND enabled = TRUE`,
+    ids,
+  );
+  const tokens = rows.map((r) => r.token).filter(Boolean);
+  let sent = false;
+  for (const token of tokens) {
+    if (await sendFcmDataMessage(token, { type: 'veyra_call_update', ...data }, { ttl: '30s' })) sent = true;
+  }
+  return sent;
 }
 
 export async function sendTestNotification(userId) {

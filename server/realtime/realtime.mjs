@@ -8,6 +8,7 @@ const SAFE_KEYS = new Set([
   'id', 'user_id', 'conversation_id', 'message_id', 'poll_id', 'option_id',
   'sender_id', 'receiver_id', 'blocker_id', 'blocked_id', 'group_id',
   'server_id', 'role_id', 'category_id', 'channel_id', 'member_id',
+  'caller_id', 'state', 'video',
 ]);
 const publicTables = new Set(['global_messages', 'announcement_messages']);
 const messageTables = new Set(['messages', 'global_messages', 'announcement_messages']);

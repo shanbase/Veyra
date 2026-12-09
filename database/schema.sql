@@ -726,3 +726,54 @@ CREATE TABLE IF NOT EXISTS server_audit_log (
   CONSTRAINT fk_audit_server FOREIGN KEY (server_id) REFERENCES servers(id) ON DELETE CASCADE,
   CONSTRAINT fk_audit_actor FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- ---------------------------------------------------------------------------
+-- 1.3.3 additions: authoritative call state, participants, and history.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS call_sessions (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  conversation_id CHAR(36) NOT NULL,
+  caller_id CHAR(36) NOT NULL,
+  video BOOLEAN NOT NULL DEFAULT FALSE,
+  state VARCHAR(16) NOT NULL DEFAULT 'ringing',
+  room VARCHAR(96) NULL,
+  rang_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  answered_at DATETIME(3) NULL,
+  ended_at DATETIME(3) NULL,
+  expires_at DATETIME(3) NULL,
+  duration_seconds INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  updated_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  KEY idx_call_sessions_conv_state (conversation_id, state),
+  KEY idx_call_sessions_caller (caller_id, state),
+  CONSTRAINT fk_call_sessions_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_call_sessions_caller FOREIGN KEY (caller_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS call_participants (
+  call_id CHAR(36) NOT NULL,
+  user_id CHAR(36) NOT NULL,
+  joined_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  left_at DATETIME(3) NULL,
+  PRIMARY KEY (call_id, user_id),
+  KEY idx_call_participants_call (call_id, left_at),
+  CONSTRAINT fk_call_participants_call FOREIGN KEY (call_id) REFERENCES call_sessions(id) ON DELETE CASCADE,
+  CONSTRAINT fk_call_participants_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS call_history (
+  id CHAR(36) NOT NULL PRIMARY KEY,
+  conversation_id CHAR(36) NOT NULL,
+  caller_id CHAR(36) NOT NULL,
+  video BOOLEAN NOT NULL DEFAULT FALSE,
+  outcome VARCHAR(16) NOT NULL,
+  rang_at DATETIME(3) NOT NULL,
+  answered_at DATETIME(3) NULL,
+  ended_at DATETIME(3) NULL,
+  duration_seconds INT NOT NULL DEFAULT 0,
+  created_at DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  KEY idx_call_history_conv (conversation_id, rang_at),
+  CONSTRAINT fk_call_history_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_call_history_caller FOREIGN KEY (caller_id) REFERENCES profiles(id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -6,6 +6,20 @@ import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, 
 import { queryData } from '../api/data.mjs';
 import { callRpc } from '../api/rpc.mjs';
 import { sendTestNotification, deliverFcmJob } from '../services/notifications.mjs';
+import {
+  applyCallAction,
+  createCallSession,
+  getActiveCallForConversation,
+  getCallHistory,
+  getCallSession,
+  getRecentCallOutcomes,
+  noteCallMediaJoin,
+  publishCallRinging,
+  ringCallMembers,
+  signCallAction,
+  syncCallFromLiveKit,
+  verifyCallAction,
+} from '../services/calls.mjs';
 import { purgeExpiredAttachments, cleanupExpiredAuthArtifacts } from '../maintenance/maintenance.mjs';
 import { authenticateRequest, registerAuthRoutes } from '../api/auth.mjs';
 import { requestSessionToken, hashToken } from '../api/auth/shared.mjs';
@@ -369,6 +383,15 @@ export function createApp() {
 
       const event = req.body || {};
       const roomName = String(event.room?.name || '');
+      // DM/group call rooms keep call_sessions in sync with real media
+      // presence so a killed client still ends the call for everyone.
+      if (roomName.startsWith('dm:') || roomName.startsWith('gc:')) {
+        await syncCallFromLiveKit(
+          roomName,
+          String(event.event || ''),
+          String(event.participant?.identity || ''),
+        );
+      }
       if (roomName.startsWith('vc:')) {
         const channelId = roomName.slice(3);
         const userId = String(event.participant?.identity || '');
@@ -398,6 +421,25 @@ export function createApp() {
       res.json({ ok: true });
     } catch {
       res.status(500).json({ error: 'Webhook failed.' });
+    }
+  });
+  // Native (no-WebView) call actions: Android's incoming-call Accept/Decline
+  // runs before Capacitor/React exist, so it authenticates with the short-
+  // lived HMAC action_token minted into the FCM payload — never a session.
+  app.post('/api/calls/native-action', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`calls-native:${req.ip}`, 30, 60_000);
+      if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests.' });
+      const { call_id: callId, user_id: userId, action, token } = req.body || {};
+      if (!callId || !userId || !action || !token) return res.status(400).json({ error: 'Missing call action fields.' });
+      if (!verifyCallAction(String(callId), String(userId), String(token))) {
+        return res.status(403).json({ error: 'Invalid or expired call action token.' });
+      }
+      const result = await applyCallAction({ callId: String(callId), userId: String(userId), action: String(action) });
+      if (result.error) return res.status(result.status || 400).json({ error: result.error, state: result.state });
+      res.json({ ok: true, state: result.state });
+    } catch {
+      res.status(500).json({ error: 'Call action failed.' });
     }
   });
   app.use('/api', async (req, res, next) => {
@@ -488,10 +530,15 @@ export function createApp() {
             credential: process.env.TURN_PASSWORD || '',
           }
         : null;
-      // Caller starting a DM/group call: ring the other members' devices via
-      // FCM so the incoming-call screen appears even with the app closed.
-      // Fire-and-forget: call setup must never fail because push did.
-      if (body.initiator === true && conversationId && (room.startsWith('dm:') || room.startsWith('gc:'))) {
+      // Link the LiveKit join to the authoritative call session: records the
+      // participant and flips ringing→active when a callee joins media.
+      if (body.call_id && conversationId) {
+        await noteCallMediaJoin(String(body.call_id), req.user.id, conversationId).catch(() => {});
+      }
+      // Caller starting a DM/group call without a call session (legacy
+      // clients): ring the other members' devices via FCM. New clients use
+      // /api/calls/start, which owns ringing and sends data-only call pushes.
+      if (body.initiator === true && conversationId && !body.call_id && (room.startsWith('dm:') || room.startsWith('gc:'))) {
         try {
           const [memberRows] = await pool.execute(
             'SELECT user_id FROM conversation_members WHERE conversation_id = ? AND user_id != ?',
@@ -524,6 +571,114 @@ export function createApp() {
       res.json({ token: `${unsigned}.${signature}`, url: lkUrl, turn });
     } catch {
       res.status(500).json({ error: 'Could not start the call.' });
+    }
+  });
+  // Start a call: creates the authoritative ringing session and pushes a
+  // data-only FCM ring to every other member's devices (native incoming-call
+  // UI on Android, in-app screen on web/desktop).
+  app.post('/api/calls/start', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`calls:${req.user.id}`, 30, 60_000);
+      if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
+      const conversationId = String(req.body?.conversation_id || '');
+      const video = req.body?.video === true;
+      if (!/^[0-9a-fA-F-]{36}$/.test(conversationId)) return res.status(400).json({ error: 'Invalid conversation.' });
+      const result = await createCallSession({ callerId: req.user.id, conversationId, video });
+      if (result.error) return res.status(result.status || 400).json({ error: result.error, call_id: result.callId, state: result.state });
+      void publishCallRinging({
+        id: result.callId,
+        conversation_id: conversationId,
+        caller_id: req.user.id,
+        video,
+        state: 'ringing',
+      });
+      const caller = {
+        display_name: req.user.display_name || req.user.username || 'Someone',
+        username: req.user.username || '',
+        avatar_url: req.user.avatar_url || '',
+      };
+      void ringCallMembers({
+        call: { id: result.callId, conversation_id: conversationId, caller_id: req.user.id, video },
+        caller,
+        apiUrl: process.env.APP_URL || process.env.VITE_APP_URL || 'https://veyra-pink-mu.vercel.app',
+      });
+      res.json({ call_id: result.callId, room: result.room });
+    } catch {
+      res.status(500).json({ error: 'Could not start the call.' });
+    }
+  });
+  // Session-authorized call transitions for in-app clients.
+  app.post('/api/calls/action', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`calls:${req.user.id}`, 60, 60_000);
+      if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
+      const callId = String(req.body?.call_id || '');
+      const action = String(req.body?.action || '');
+      if (!/^[0-9a-fA-F-]{36}$/.test(callId)) return res.status(400).json({ error: 'Invalid call.' });
+      const result = await applyCallAction({ callId, userId: req.user.id, action });
+      if (result.error) return res.status(result.status || 400).json({ error: result.error, state: result.state });
+      res.json({ ok: true, state: result.state });
+    } catch {
+      res.status(500).json({ error: 'Call action failed.' });
+    }
+  });
+  app.get('/api/calls/state', async (req, res) => {
+    try {
+      const conversationId = String(req.query.conversation_id || '');
+      if (!/^[0-9a-fA-F-]{36}$/.test(conversationId)) return res.status(400).json({ error: 'Invalid conversation.' });
+      const call = await getActiveCallForConversation(conversationId, req.user.id);
+      res.json({
+        call: call ? {
+          id: call.id,
+          conversation_id: call.conversation_id,
+          caller_id: call.caller_id,
+          video: !!call.video,
+          state: call.state,
+          rang_at: call.rang_at,
+          answered_at: call.answered_at,
+        } : null,
+      });
+    } catch {
+      res.status(500).json({ error: 'Could not load call state.' });
+    }
+  });
+  app.get('/api/calls/history', async (req, res) => {
+    try {
+      const conversationId = String(req.query.conversation_id || '');
+      if (!/^[0-9a-fA-F-]{36}$/.test(conversationId)) return res.status(400).json({ error: 'Invalid conversation.' });
+      const before = req.query.before ? String(req.query.before) : null;
+      const limit = Number(req.query.limit || 50);
+      const result = await getCallHistory(conversationId, req.user.id, { before, limit });
+      if (result.error) return res.status(result.status || 400).json({ error: result.error });
+      res.json({ calls: result.calls });
+    } catch {
+      res.status(500).json({ error: 'Could not load call history.' });
+    }
+  });
+  app.get('/api/calls/recents', async (req, res) => {
+    try {
+      res.json({ calls: await getRecentCallOutcomes(req.user.id) });
+    } catch {
+      res.status(500).json({ error: 'Could not load recent calls.' });
+    }
+  });
+  // Short-lived per-user action token for native Accept flows that need to
+  // hand the call to the app (e.g. "Open" on the ongoing-call notification).
+  app.post('/api/calls/native-token', async (req, res) => {
+    try {
+      const limited = await consumeRequestRateLimit(`calls:${req.user.id}`, 30, 60_000);
+      if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests.' });
+      const callId = String(req.body?.call_id || '');
+      const call = await getCallSession(callId);
+      if (!call) return res.status(404).json({ error: 'Call not found.' });
+      const [member] = await pool.execute(
+        'SELECT 1 AS ok FROM conversation_members WHERE conversation_id = ? AND user_id = ? LIMIT 1',
+        [call.conversation_id, req.user.id],
+      );
+      if (!member.length) return res.status(403).json({ error: 'Not a member of this conversation.' });
+      res.json({ token: signCallAction(callId, req.user.id) });
+    } catch {
+      res.status(500).json({ error: 'Could not create call token.' });
     }
   });
   app.post('/api/data', async (req, res) => {

@@ -779,3 +779,59 @@ CREATE TABLE IF NOT EXISTS server_audit_log (
   CONSTRAINT fk_audit_actor FOREIGN KEY (actor_id) REFERENCES profiles(id) ON DELETE SET NULL
 );
 CREATE INDEX IF NOT EXISTS idx_audit_server ON server_audit_log (server_id, created_at DESC);
+
+-- ---------------------------------------------------------------------------
+-- 1.3.3 additions: authoritative call state, participants, and history.
+-- call_sessions is the single source of truth for ring/active/end state so
+-- every device (web, desktop, Android) agrees; call_history is the persistent
+-- log rendered as call entries in conversations.
+-- ---------------------------------------------------------------------------
+
+CREATE TABLE IF NOT EXISTS call_sessions (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  conversation_id VARCHAR(36) NOT NULL,
+  caller_id VARCHAR(36) NOT NULL,
+  video BOOLEAN NOT NULL DEFAULT FALSE,
+  state VARCHAR(16) NOT NULL DEFAULT 'ringing',
+  room VARCHAR(96) NULL,
+  rang_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  answered_at TIMESTAMP(3) NULL,
+  ended_at TIMESTAMP(3) NULL,
+  expires_at TIMESTAMP(3) NULL,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_call_sessions_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_call_sessions_caller FOREIGN KEY (caller_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_call_sessions_conv_state ON call_sessions (conversation_id, state);
+CREATE INDEX IF NOT EXISTS idx_call_sessions_caller ON call_sessions (caller_id, state);
+CREATE INDEX IF NOT EXISTS idx_call_sessions_expires ON call_sessions (expires_at) WHERE state = 'ringing';
+
+CREATE TABLE IF NOT EXISTS call_participants (
+  call_id VARCHAR(36) NOT NULL,
+  user_id VARCHAR(36) NOT NULL,
+  joined_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  left_at TIMESTAMP(3) NULL,
+  PRIMARY KEY (call_id, user_id),
+  CONSTRAINT fk_call_participants_call FOREIGN KEY (call_id) REFERENCES call_sessions(id) ON DELETE CASCADE,
+  CONSTRAINT fk_call_participants_user FOREIGN KEY (user_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_call_participants_call ON call_participants (call_id, left_at);
+
+CREATE TABLE IF NOT EXISTS call_history (
+  id VARCHAR(36) NOT NULL PRIMARY KEY,
+  conversation_id VARCHAR(36) NOT NULL,
+  caller_id VARCHAR(36) NOT NULL,
+  video BOOLEAN NOT NULL DEFAULT FALSE,
+  outcome VARCHAR(16) NOT NULL,
+  rang_at TIMESTAMP(3) NOT NULL,
+  answered_at TIMESTAMP(3) NULL,
+  ended_at TIMESTAMP(3) NULL,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMP(3) NOT NULL DEFAULT NOW(),
+  CONSTRAINT fk_call_history_conversation FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE,
+  CONSTRAINT fk_call_history_caller FOREIGN KEY (caller_id) REFERENCES profiles(id) ON DELETE CASCADE
+);
+CREATE INDEX IF NOT EXISTS idx_call_history_conv ON call_history (conversation_id, rang_at DESC);
+CREATE INDEX IF NOT EXISTS idx_call_history_user ON call_history (caller_id, conversation_id);
