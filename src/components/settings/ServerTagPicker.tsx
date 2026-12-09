@@ -23,7 +23,7 @@ function ServerIcon({ server }: { server: ServerSummary }) {
 }
 
 /** Lets a member pick which server's tag (if any) shows next to their name. */
-export function ServerTagPicker() {
+export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: string; badge: string | null; color: string | null } | null) => void }) {
   const { user } = useAuth();
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [tagServerId, setTagServerId] = useState<string | null>(null);
@@ -40,7 +40,10 @@ export function ServerTagPicker() {
       ]);
       if (cancelled) return;
       setServers(serverList);
-      setTagServerId((profileRes.data as any)?.tag_server_id ?? null);
+      const initialTagId = (profileRes.data as any)?.tag_server_id ?? null;
+      setTagServerId(initialTagId);
+      const tagged = serverList.find((s) => s.id === initialTagId);
+      onTagChange?.(tagged?.tag_name ? { name: tagged.tag_name, badge: tagged.tag_badge ?? null, color: tagged.tag_color ?? null } : null);
       setLoading(false);
     })();
     return () => {
@@ -63,6 +66,8 @@ export function ServerTagPicker() {
       toast({ title: "Couldn't update server tag", description: error.message, variant: "destructive" });
       return;
     }
+    const tagged = servers.find((s) => s.id === serverId);
+    onTagChange?.(tagged?.tag_name ? { name: tagged.tag_name, badge: tagged.tag_badge ?? null, color: tagged.tag_color ?? null } : null);
     toast({ title: serverId ? "Server tag applied" : "Server tag removed" });
   };
 

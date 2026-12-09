@@ -46,9 +46,6 @@ interface GradientCardProps {
 export function GradientCard({ gradient, savedGradient, saving, onChange, onSave, onReset }: GradientCardProps) {
   const dirty = JSON.stringify(gradient) !== JSON.stringify(savedGradient);
   const angle = gradient.angle ?? 0;
-  const previewBackground = gradient.enabled
-    ? `linear-gradient(${angle}deg, ${gradient.from}, ${gradient.to})`
-    : undefined;
 
   return (
     <>
@@ -120,26 +117,6 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
               </button>
             ))}
           </div>
-        </div>
-
-        <div
-          className="overflow-hidden rounded-xl border border-border bg-muted/40"
-          style={{ background: previewBackground }}
-        >
-          <div className="flex items-center gap-3 p-4">
-            <div className="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-full bg-card/80 text-base font-bold shadow-sm">
-              Y
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="truncate text-sm font-semibold">Your name</p>
-              <p className="truncate text-xs text-muted-foreground">@username</p>
-              <div className="mt-2 h-2 w-3/4 rounded-full bg-current opacity-20" />
-              <div className="mt-1.5 h-2 w-1/2 rounded-full bg-current opacity-20" />
-            </div>
-          </div>
-          <p className="border-t border-black/10 px-4 py-1.5 text-[10px] text-muted-foreground">
-            Preview — your profile card background
-          </p>
         </div>
 
         <div className={`grid grid-cols-2 gap-3 ${gradient.enabled ? "" : "opacity-50 pointer-events-none"}`}>

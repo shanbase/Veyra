@@ -13,7 +13,14 @@ import { cn } from "@/lib/utils";
 import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search, Bell } from "lucide-react";
 import PasswordSettings from "@/components/settings/PasswordSettings";
 import PrivacySettings from "@/components/settings/PrivacySettings";
-import { ProfileDetailsEditor } from "@/components/settings/ProfileDetailsEditor";
+import { ProfileDetailsEditor, type ProfileDetailsPreview } from "@/components/settings/ProfileDetailsEditor";
+import { ProfileCardPreview, type ProfilePreviewData } from "@/components/profile/ProfileCardPreview";
+import {
+  parseLanguages,
+  parseProfileLayout,
+  parseProfileSong,
+  parseStringArray,
+} from "@/lib/chat/profileFields";
 import { ServerTagPicker } from "@/components/settings/ServerTagPicker";
 import { NotificationsSettings } from "@/components/settings/NotificationsSettings";
 import { Input } from "@/components/ui/input";
@@ -150,6 +157,16 @@ export default function Settings() {
   const [settingsQuery, setSettingsQuery] = useState("");
   const [searchActiveIdx, setSearchActiveIdx] = useState(0);
   const signedFooterAvatar = useSignedChatUrl(avatarUrl);
+  // Live profile preview (sticky right rail): Settings-owned fields come
+  // from this page's state; details-editor fields stream up via callback.
+  const [detailsPreview, setDetailsPreview] = useState<ProfileDetailsPreview | null>(null);
+  const [tagInfo, setTagInfo] = useState<ProfilePreviewData["tagInfo"]>(null);
+  const [previewMeta, setPreviewMeta] = useState<{
+    displayName: string | null;
+    createdAt: string | null;
+    badges: unknown;
+    customStatus: ProfilePreviewData["customStatus"];
+  }>({ displayName: null, createdAt: null, badges: null, customStatus: null });
 
   // Native shells only: show the installed binary version in the updates card.
   useEffect(() => {
@@ -190,11 +207,14 @@ export default function Settings() {
     const fetchProfile = async () => {
       if (!user) return;
       setProfileLoading(true);
-      const { data } = await supabase
-        .from("profiles")
-        .select("username, avatar_url, banner_url, banner_gradient, bio, pronouns, banner_media_kind")
-        .eq("id", user.id)
-        .single();
+      const [{ data }, { data: linkRows }] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("username, display_name, avatar_url, banner_url, banner_gradient, bio, pronouns, banner_media_kind, created_at, badges, custom_status_text, custom_status_emoji, custom_status_expires_at, status_mode, interests, languages_spoken, profile_song, profile_layout")
+          .eq("id", user.id)
+          .single(),
+        supabase.from("profile_links").select("id, label, url").eq("user_id", user.id).order("position", { ascending: true }),
+      ]);
       if (data) {
         setCurrentUsername(data.username);
         setUsername(data.username);
@@ -208,6 +228,26 @@ export default function Settings() {
         setCurrentPronouns((data as any).pronouns ?? "");
         setPronouns((data as any).pronouns ?? "");
         setBannerMediaKind((data as any).banner_media_kind === "video" ? "video" : "image");
+        setPreviewMeta({
+          displayName: (data as any).display_name ?? null,
+          createdAt: (data as any).created_at ?? null,
+          badges: (data as any).badges ?? null,
+          customStatus: {
+            custom_status_text: (data as any).custom_status_text ?? null,
+            custom_status_emoji: (data as any).custom_status_emoji ?? null,
+            custom_status_expires_at: (data as any).custom_status_expires_at ?? null,
+          },
+        });
+        // Seed the preview with the saved details so sections other than
+        // Profile (which mount the editor) still show a complete card.
+        setDetailsPreview((prev) => prev ?? {
+          statusMode: ((data as any).status_mode as ProfileDetailsPreview["statusMode"]) || "online",
+          interests: parseStringArray((data as any).interests),
+          languages: parseLanguages((data as any).languages_spoken),
+          links: ((linkRows as { id: string; label: string; url: string }[]) || []).map(({ id, label, url }) => ({ id, label, url })),
+          song: parseProfileSong((data as any).profile_song),
+          layout: parseProfileLayout((data as any).profile_layout),
+        });
       }
       setProfileLoading(false);
     };
@@ -496,6 +536,7 @@ export default function Settings() {
       if (error) throw error;
 
       setCurrentUsername(username.trim());
+      setPreviewMeta((prev) => ({ ...prev, displayName: username.trim() }));
       syncAuthUserProfile({ username: username.trim(), display_name: username.trim() });
       void refreshAuthUser();
       const next = Date.now() + USERNAME_COOLDOWN_MS;
@@ -643,53 +684,60 @@ export default function Settings() {
             ))}
           </div>
 
-          <div id="settings-avatar" className="scroll-mt-4">
-            <AvatarCard
-              avatarUrl={avatarUrl}
-              username={currentUsername}
-              uploading={uploadingAvatar}
-              cooldownLabel={avatarRemaining > 0 ? formatRemaining(avatarRemaining) : null}
-              cooldownHint="Can be changed once every 5 minutes"
-              inputRef={fileInputRef}
-              onFileChange={handleAvatarSelect}
-              onPick={() => fileInputRef.current?.click()}
-            />
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Media</p>
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <div id="settings-avatar" className="scroll-mt-4 min-w-0">
+              <AvatarCard
+                avatarUrl={avatarUrl}
+                username={currentUsername}
+                uploading={uploadingAvatar}
+                cooldownLabel={avatarRemaining > 0 ? formatRemaining(avatarRemaining) : null}
+                cooldownHint="Can be changed once every 5 minutes"
+                inputRef={fileInputRef}
+                onFileChange={handleAvatarSelect}
+                onPick={() => fileInputRef.current?.click()}
+              />
+            </div>
+
+            <div id="settings-banner" className="scroll-mt-4 min-w-0">
+              <BannerCard
+                bannerUrl={bannerUrl}
+                mediaKind={bannerMediaKind}
+                uploading={uploadingBanner}
+                cooldownLabel={bannerRemaining > 0 ? formatRemaining(bannerRemaining) : null}
+                cooldownHint="Can be changed once every 5 minutes"
+                inputRef={bannerInputRef}
+                onFileChange={handleBannerSelect}
+                onPick={() => bannerInputRef.current?.click()}
+              />
+            </div>
           </div>
 
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Profile details</p>
           <div id="settings-details" className="scroll-mt-4">
-            <ProfileDetailsEditor />
+            <ProfileDetailsEditor onPreviewChange={setDetailsPreview} />
           </div>
 
-          <div id="settings-banner" className="scroll-mt-4">
-            <BannerCard
-              bannerUrl={bannerUrl}
-              mediaKind={bannerMediaKind}
-              uploading={uploadingBanner}
-              cooldownLabel={bannerRemaining > 0 ? formatRemaining(bannerRemaining) : null}
-              cooldownHint="Can be changed once every 5 minutes"
-              inputRef={bannerInputRef}
-              onFileChange={handleBannerSelect}
-              onPick={() => bannerInputRef.current?.click()}
-            />
-          </div>
+          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Extras</p>
+          <div className="grid items-start gap-6 lg:grid-cols-2">
+            <div id="settings-gradient" className="scroll-mt-4 min-w-0">
+              <GradientCard
+                gradient={gradient}
+                savedGradient={savedGradient}
+                saving={savingGradient}
+                onChange={setGradient}
+                onSave={handleGradientSave}
+                onReset={() => setGradient(savedGradient)}
+              />
+            </div>
 
-          <div id="settings-server-tag" className="scroll-mt-4">
-            <ServerTagPicker />
-          </div>
+            <div id="settings-server-tag" className="scroll-mt-4 min-w-0">
+              <ServerTagPicker onTagChange={setTagInfo} />
+            </div>
 
-          <div id="settings-friend-code" className="scroll-mt-4">
-            <FriendCodeCard />
-          </div>
-
-          <div id="settings-gradient" className="scroll-mt-4">
-            <GradientCard
-              gradient={gradient}
-              savedGradient={savedGradient}
-              saving={savingGradient}
-              onChange={setGradient}
-              onSave={handleGradientSave}
-              onReset={() => setGradient(savedGradient)}
-            />
+            <div id="settings-friend-code" className="scroll-mt-4 min-w-0 lg:col-span-2">
+              <FriendCodeCard />
+            </div>
           </div>
         </div>
       ),
@@ -793,6 +841,28 @@ export default function Settings() {
       ),
     },
   ];
+
+  const showPreviewRail = ["profile", "username", "about"].includes(activeSection);
+  const previewData: ProfilePreviewData = {
+    username: username || currentUsername,
+    displayName: username || previewMeta.displayName,
+    avatarUrl,
+    bannerUrl,
+    bannerMediaKind,
+    gradient,
+    bio: bio || null,
+    pronouns: pronouns || null,
+    statusMode: detailsPreview?.statusMode ?? null,
+    customStatus: previewMeta.customStatus,
+    badges: previewMeta.badges,
+    createdAt: previewMeta.createdAt,
+    interests: detailsPreview?.interests ?? [],
+    languages: detailsPreview?.languages ?? [],
+    links: detailsPreview?.links ?? [],
+    song: detailsPreview?.song ?? null,
+    layout: detailsPreview?.layout ?? [],
+    tagInfo,
+  };
 
   return (
     <div className="h-[100dvh] bg-background settings-page flex flex-col sm:flex-row">
@@ -912,9 +982,24 @@ export default function Settings() {
 
       {/* Content pane */}
       <div className="flex-1 min-w-0 min-h-0 overflow-y-auto">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-          {SECTIONS.find((section) => section.id === activeSection)?.content}
-        </div>
+        {showPreviewRail ? (
+          <div className="mx-auto flex w-full max-w-[1500px] items-start gap-6 px-4 py-6 sm:px-6 sm:py-8">
+            <div className="min-w-0 flex-1">
+              {SECTIONS.find((section) => section.id === activeSection)?.content}
+            </div>
+            <aside className="sticky top-6 hidden w-[320px] flex-shrink-0 xl:block 2xl:w-[360px]" aria-label="Profile preview">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live preview</p>
+              <ProfileCardPreview data={previewData} />
+              <p className="mt-2 text-xs text-muted-foreground">
+                Updates as you edit — this is exactly what visitors see. It stays here while you scroll.
+              </p>
+            </aside>
+          </div>
+        ) : (
+          <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+            {SECTIONS.find((section) => section.id === activeSection)?.content}
+          </div>
+        )}
       </div>
 
       {cropFile && (
