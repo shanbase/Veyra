@@ -4,6 +4,31 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.2
+
+The calls release: real-time voice and video calling arrives — direct calls, group calls, and Discord-style voice channels, powered by a self-hosted LiveKit SFU, with a rebuilt call experience (full-screen incoming-call screen, a persistent minimized call card, and hardened mobile camera support).
+
+### Voice & video calls (new)
+
+- **Direct, group, and voice-channel calls:** start a 1:1 call from any DM header, a group call from a group chat (multi-person grid), or join a server voice channel by clicking it. The token endpoint validates membership/permissions server-side and hands clients a LiveKit URL + TURN config compiled from server env — call secrets never reach the browser. Voice channels are a new channel type (create via Create Channel → Voice channel) with live occupant lists driven by a signed LiveKit webhook.
+- **Discord-style call screen:** dark stage with speaking rings, self-view PiP, screen-share stage with participant filmstrip, floating glass control pill, pulsing waiting hero, reconnecting banner, and an error screen with retry.
+- **Minimized call card:** minimize the call or navigate to another chat/server and a floating card stays on screen — live video thumb, call timer, mic/camera toggles, expand and hang-up. Returning to the call's conversation reopens the full view.
+- **Full-screen incoming-call screen:** caller's avatar and name with pulse rings, big Answer/Decline buttons, ringtone and vibration. Starting a call now rings the other members' devices via FCM, so tapping the push opens the app straight into the incoming screen — even with the app closed.
+- **Reliability pass:** mic/camera/screen toggles are serialized (no more "Cancelled publication" crashes), phones publish a lighter 640×360@15 camera profile, mics get echo/noise processing, and permission-denied or camera-busy failures say so in plain English instead of failing silently.
+
+### Fixes
+
+- **Mobile camera works now:** the Android shell was missing the CAMERA permission entirely, so turning camera on in a call always failed. Declared (plus Bluetooth audio routing) in the manifest; desktop gained matching Electron media permission handlers.
+- **HTTPS signaling hardening:** the token endpoint now prefers `LIVEKIT_WSS_URL` (tunnel/domain) over a raw `ws://` address, so browsers never block call signaling as mixed content.
+
+`minAppVersion` is bumped to 1.3.2 because the native shells changed (Android permissions, Electron permission handlers) — existing installs are prompted to update.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.2.exe`
+- Android: `AndroidVeyra1.3.2.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.1
 
 A polish-and-trust release: a brand-new logo and app icons, a public landing page with honest Terms and Privacy pages, a rebuilt Settings with real account management (change email, disable, delete), a repaired admin dashboard with verified servers, and fixes for profile staleness, the friends list, and chained-message hover behavior.
