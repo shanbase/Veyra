@@ -1,7 +1,7 @@
 import express from 'express';
 import compression from 'compression';
 import { waitUntil } from '@vercel/functions';
-import { createHash, createHmac, randomUUID } from 'node:crypto';
+import { createHash, createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pool, isPostgres, regionStore, regionForCountry, autoMaintenanceState, startDbHealthMonitor } from './db.mjs';
 import { queryData } from '../api/data.mjs';
 import { callRpc } from '../api/rpc.mjs';
@@ -63,6 +63,16 @@ async function maintenanceState() {
 const PROFILE_UPLOAD_TYPES = new Set(['image/jpeg', 'image/gif']);
 const BANNER_UPLOAD_TYPES = new Set([...PROFILE_UPLOAD_TYPES, 'video/mp4', 'video/webm']);
 const CHAT_UPLOAD_BUCKETS = new Set(['chat-images', 'chat-videos', 'chat-voice']);
+
+// Constant-time secret compare for header/HMAC secrets (codebase standard,
+// cf. server/api/auth/shared.mjs). Length is checked first because
+// timingSafeEqual throws on mismatched lengths.
+function secretEquals(actual, expected) {
+  if (typeof actual !== 'string' || typeof expected !== 'string' || !actual || !expected) return false;
+  const a = Buffer.from(actual);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 const CHAT_UPLOAD_LIMITS = {
   'chat-images': 50 * 1024 * 1024,
   'chat-videos': 50 * 1024 * 1024,
@@ -374,9 +384,15 @@ export function createApp() {
       const parts = jwt.split('.');
       if (parts.length !== 3) return res.status(401).json({ error: 'Invalid webhook signature.' });
       const expected = createHmac('sha256', secret).update(`${parts[0]}.${parts[1]}`).digest('base64url');
-      if (parts[2] !== expected) return res.status(401).json({ error: 'Invalid webhook signature.' });
+      if (!secretEquals(parts[2], expected)) return res.status(401).json({ error: 'Invalid webhook signature.' });
       const claims = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
       if (claims.iss && apiKey && claims.iss !== apiKey) return res.status(401).json({ error: 'Invalid webhook signature.' });
+      // Replay guard: LiveKit webhook JWTs carry exp; reject long-expired
+      // ones (10 min skew for clock drift + provider retries) so a captured
+      // webhook cannot finalize future calls in the same persistent room.
+      if (typeof claims.exp === 'number' && claims.exp * 1000 < Date.now() - 10 * 60_000) {
+        return res.status(401).json({ error: 'Invalid webhook signature.' });
+      }
       const raw = req.rawBody ? Buffer.from(req.rawBody) : Buffer.alloc(0);
       const checksum = createHash('sha256').update(raw).digest('base64');
       if (!claims.sha256 || claims.sha256 !== checksum) return res.status(401).json({ error: 'Invalid webhook signature.' });
@@ -444,11 +460,11 @@ export function createApp() {
   });
   app.use('/api', async (req, res, next) => {
     if (req.path === '/health') return next();
-    if (req.path === '/maintenance/purge-expired-attachments' && process.env.PURGE_CRON_SECRET && req.get('x-cron-secret') === process.env.PURGE_CRON_SECRET) {
+    if (req.path === '/maintenance/purge-expired-attachments' && process.env.PURGE_CRON_SECRET && secretEquals(req.get('x-cron-secret'), process.env.PURGE_CRON_SECRET)) {
       req.cronAuthorized = true;
       return next();
     }
-    if (req.path === '/queues/deliver' && process.env.QUEUES_WORKER_SECRET && req.get('x-queue-worker-secret') === process.env.QUEUES_WORKER_SECRET) {
+    if (req.path === '/queues/deliver' && process.env.QUEUES_WORKER_SECRET && secretEquals(req.get('x-queue-worker-secret'), process.env.QUEUES_WORKER_SECRET)) {
       req.queueWorkerAuthorized = true;
       return next();
     }
@@ -509,6 +525,10 @@ export function createApp() {
         iss: apiKey,
         sub: req.user.id,
         name: req.user.display_name || req.user.username || 'User',
+        // Avatar rides token metadata so every client can render a photo
+        // tile when this participant's camera is off (call tiles parse it
+        // via parseCallParticipantMetadata in src/lib/calls/callMetadata).
+        metadata: JSON.stringify({ avatar_url: req.user.avatar_url || '' }),
         iat: now,
         nbf: now,
         exp: now + 2 * 60 * 60,

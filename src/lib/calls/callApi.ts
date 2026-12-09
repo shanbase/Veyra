@@ -42,7 +42,7 @@ export async function startCallSession(conversationId: string, video: boolean): 
   });
 }
 
-export async function callAction(callId: string, action: "accept" | "decline" | "cancel" | "end" | "expire" | "join"): Promise<{ state?: string }> {
+export async function callAction(callId: string, action: "accept" | "decline" | "cancel" | "end" | "expire" | "join" | "leave"): Promise<{ state?: string }> {
   return callApi("/api/calls/action", {
     method: "POST",
     body: JSON.stringify({ call_id: callId, action }),

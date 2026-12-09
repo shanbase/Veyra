@@ -23,9 +23,11 @@ public class CallActionReceiver extends BroadcastReceiver {
         }
         String action = intent.getAction();
         if (ACTION_ANSWER.equals(action)) {
-            CallActions.answer(context, call);
+            // Prefer the live Telecom connection so all surfaces settle
+            // together; fall back to the direct backend action.
+            if (!VeyraConnectionService.answerActive()) CallActions.answer(context, call);
         } else if (ACTION_DECLINE.equals(action)) {
-            CallActions.decline(context, call);
+            if (!VeyraConnectionService.rejectActive()) CallActions.decline(context, call);
         }
     }
 }

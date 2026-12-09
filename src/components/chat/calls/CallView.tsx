@@ -69,6 +69,37 @@ function AvatarFallback({ name, className }: { name: string; className?: string 
   );
 }
 
+// Camera-off face of a tile: the profile photo when we have one (token
+// metadata), the initial underneath otherwise — and again if the photo
+// fails to load, so a tile is never blank.
+export function ParticipantAvatar({
+  name,
+  avatarUrl,
+  initialClassName,
+}: {
+  name: string;
+  avatarUrl?: string | null;
+  initialClassName?: string;
+}) {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => {
+    setImgFailed(false);
+  }, [avatarUrl]);
+  return (
+    <div className="relative h-full w-full overflow-hidden">
+      <AvatarFallback name={name} className={initialClassName} />
+      {avatarUrl && !imgFailed && (
+        <img
+          src={avatarUrl}
+          alt=""
+          onError={() => setImgFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover"
+        />
+      )}
+    </div>
+  );
+}
+
 function ParticipantTile({
   participant,
   speaking,
@@ -88,7 +119,11 @@ function ParticipantTile({
       {participant.cameraTrack ? (
         <AttachedTrack track={participant.cameraTrack} kind="video" mirror={participant.isLocal} />
       ) : (
-        <AvatarFallback name={participant.name} className={compact ? "text-2xl" : "text-5xl"} />
+        <ParticipantAvatar
+          name={participant.name}
+          avatarUrl={participant.avatarUrl}
+          initialClassName={compact ? "text-2xl" : "text-5xl"}
+        />
       )}
       {participant.audioTrack && <AttachedTrack track={participant.audioTrack} kind="audio" />}
       <div className="absolute bottom-2 left-2 flex max-w-[85%] items-center gap-1.5 rounded-md bg-black/55 px-2 py-1 text-xs font-medium text-white backdrop-blur-sm">
@@ -140,6 +175,8 @@ export interface CallViewProps {
   switchCamera?: () => void;
   toggleScreen: () => void;
   title: string;
+  /** Photo for the waiting hero (DM peer / caller); initials otherwise. */
+  titleAvatarUrl?: string | null;
   waitingLabel?: string;
   onEnd: () => void;
   onMinimize: () => void;
@@ -163,6 +200,7 @@ export function CallView({
   switchCamera,
   toggleScreen,
   title,
+  titleAvatarUrl,
   waitingLabel,
   onEnd,
   onMinimize,
@@ -270,7 +308,7 @@ export function CallView({
                   <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/25 [animation-duration:1.8s]" />
                   <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/15 [animation-delay:0.6s] [animation-duration:1.8s]" />
                   <div className="relative h-full w-full overflow-hidden rounded-full ring-4 ring-white/10">
-                    <AvatarFallback name={title} className="text-5xl" />
+                    <ParticipantAvatar name={title} avatarUrl={titleAvatarUrl} initialClassName="text-5xl" />
                   </div>
                 </div>
                 <p className="mt-5 max-w-xs truncate text-xl font-semibold">{title}</p>
@@ -310,7 +348,7 @@ export function CallView({
             {local.cameraTrack ? (
               <AttachedTrack track={local.cameraTrack} kind="video" mirror />
             ) : (
-              <AvatarFallback name={local.name} className="text-2xl" />
+              <ParticipantAvatar name={local.name} avatarUrl={local.avatarUrl} initialClassName="text-2xl" />
             )}
             <div className="absolute bottom-1.5 left-1.5 flex items-center gap-1 rounded-md bg-black/55 px-1.5 py-0.5 text-[10px] font-medium text-white">
               {local.micEnabled ? (

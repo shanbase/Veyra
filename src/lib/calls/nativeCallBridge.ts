@@ -10,6 +10,7 @@ export interface AcceptedNativeCall {
   conversation_id: string;
   video: boolean;
   caller_name?: string;
+  caller_id?: string;
 }
 
 interface VeyraCallBridgePlugin {
@@ -20,6 +21,8 @@ interface VeyraCallBridgePlugin {
   setOngoingCall(info: { call: { title: string; video: boolean } }): Promise<void>;
   clearOngoingCall(): Promise<void>;
   dismissNativeCall(): Promise<void>;
+  canUseFullScreenIntent(): Promise<{ granted: boolean }>;
+  openFullScreenIntentSettings(): Promise<void>;
 }
 
 const bridge = registerPlugin<VeyraCallBridgePlugin>("VeyraCallBridge");
@@ -99,5 +102,25 @@ export async function dismissNativeCallRing(): Promise<void> {
   if (!nativeCallBridgeSupported()) return;
   try {
     await bridge.dismissNativeCall();
+  } catch { void 0; }
+}
+
+// Android 14+ denies USE_FULL_SCREEN_INTENT to sideloaded apps by default;
+// without the grant the native incoming-call screen cannot cover the
+// lockscreen. Returns null off Android / on pre-14 (grant implicit).
+export async function canUseFullScreenIntent(): Promise<boolean | null> {
+  if (!nativeCallBridgeSupported()) return null;
+  try {
+    const info = await bridge.canUseFullScreenIntent();
+    return !!info?.granted;
+  } catch {
+    return null;
+  }
+}
+
+export async function openFullScreenIntentSettings(): Promise<void> {
+  if (!nativeCallBridgeSupported()) return;
+  try {
+    await bridge.openFullScreenIntentSettings();
   } catch { void 0; }
 }

@@ -15,7 +15,10 @@ incoming-call layer, permissions, and the build integration.
 - **State authority**: `call_sessions` (one live call per conversation:
   `ringing` → `active` → `ended`/`declined`/`missed`/`cancelled`) and
   `call_participants` in `server/services/calls.mjs`. Every transition is
-  idempotent; the last participant leaving finalizes the call.
+  idempotent. Group calls finalize when the last participant leaves; 1:1
+  (`dm:` room, exactly two members) calls finalize for everyone on either
+  party's hangup (`end`/`leave` action, or a `participant_left` webhook
+  after answer) so the peer is never left alone in an active session.
 - **History**: `call_history` rows are written once per call (id = call id,
   `ON CONFLICT DO NOTHING`) and power the in-chat call log and the
   missed-call badges in the conversation list (`GET /api/calls/history`,
@@ -59,11 +62,12 @@ manifest and registers the bridge plugin in `MainActivity`.
 | File | Role |
 | --- | --- |
 | `VeyraFirebaseMessagingService.java` | The app's single `FirebaseMessagingService` (the Capacitor push plugin's service is removed via `tools:node="remove"`). `type=veyra_call` → native ring; `type=veyra_call_update` → stop ring; everything else forwards to `PushNotificationsPlugin.sendRemoteMessage`. |
-| `IncomingCallManager.java` | Pending/accepted call state in SharedPreferences (survives cold start); foreground calls are left to the React UI. |
-| `IncomingCallService.java` | Foreground service: looping ringtone, vibration, `NotificationCompat.CallStyle` incoming-call notification with native Accept/Decline actions, full-screen intent, ring timeout → `expire`. Also posts the ongoing-call notification. |
-| `IncomingCallActivity.java` | Native full-screen accept/decline UI over the lock screen (`showWhenLocked`/`turnScreenOn`, `singleInstance`, `excludeFromRecents`). |
+| `IncomingCallManager.java` | Pending/accepted call state in SharedPreferences (survives cold start); foreground calls are left to the React UI. Presents BOTH native surfaces on every invite (see below) and arbitrates the single ring owner. |
+| `VeyraConnectionService.java` | Self-managed Telecom `ConnectionService`: system ongoing-call UI (quick-settings chip, audio routing). Phone account registers `tel` scheme + video capability (several OEM InCallUIs ignore accounts without them). Answer/reject here route through the same settle paths as the activity/notification. |
+| `IncomingCallService.java` | Foreground service: looping ringtone, vibration, `NotificationCompat.CallStyle` incoming-call notification with native Accept/Decline actions, full-screen intent, ring timeout → `expire`. Also posts the ongoing-call notification. Renders the caller avatar (fetched off the main thread, then re-posted). |
+| `IncomingCallActivity.java` | Native full-screen accept/decline UI over the lock screen (`showWhenLocked`/`turnScreenOn`, `singleInstance`, `excludeFromRecents`), with the caller photo. Buttons route through the live Telecom connection when one exists. |
 | `CallActionReceiver.java` / `CallActions.java` | Notification-action and activity buttons → `POST /api/calls/native-action` with the HMAC token; no WebView required. Accept persists the call and launches `MainActivity`. |
-| `VeyraCallBridgePlugin.java` | Capacitor plugin `VeyraCallBridge`: `isAvailable`, `checkPermissions`/`requestPermissions` (scoped `microphone`/`camera`/`both`), `consumeAcceptedCall`, `setOngoingCall`/`clearOngoingCall`, `dismissNativeCall`. |
+| `VeyraCallBridgePlugin.java` | Capacitor plugin `VeyraCallBridge`: `isAvailable`, `checkPermissions`/`requestPermissions` (scoped `microphone`/`camera`/`both`), `consumeAcceptedCall`, `setOngoingCall`/`clearOngoingCall`, `dismissNativeCall`, `canUseFullScreenIntent`/`openFullScreenIntentSettings` (Android 14+ grant check). |
 | `VeyraApp.java` | Application class tracking foreground state so FCM defers to the React incoming-call screen while the app is open. |
 
 ### FCM payloads
@@ -80,6 +84,30 @@ caller_name, avatar_url, action_token, api_url[, ring_ttl_ms]
 `sendCallUpdateToUsers` sends `type=veyra_call_update` + `call_id` +
 `conversation_id` + `action` on every terminal transition so native rings and
 ongoing-call UI stop even when the app never opened.
+
+### Ring presentation: two surfaces, one ring
+
+Every accepted invite presents **both** surfaces — this is the Messenger
+pattern, and either alone is unreliable:
+
+1. `IncomingCallService` + `IncomingCallActivity`: guaranteed
+   answer/decline UI wherever Android grants the full-screen intent
+   (tappable heads-up CallStyle notification everywhere else).
+2. Telecom self-managed connection: system ongoing-call UI on devices
+   whose default dialer renders it. Many OEM dialers render **nothing**
+   for self-managed connections, so Telecom acceptance must never
+   suppress surface 1 (it previously did — the phone vibrated with no UI).
+
+Audible ringing (ringtone + vibration) has exactly one owner per call:
+whichever component starts first claims it
+(`VeyraConnectionService.isRingingFor` /
+`IncomingCallManager.markServiceRinging`); the other stays silent. Every
+settle path (answer, decline, expire, remote update, in-app hangup)
+stops **both** owners and closes the activity. In particular
+`VeyraConnectionService.endCall` stops the ring before
+`Connection.destroy()` — destroy alone never re-enters `onDisconnect`,
+which leaked a repeating vibration forever ("keeps vibrating after
+decline/accept").
 
 ### Accept handoff (cold start safe)
 
@@ -104,8 +132,11 @@ Android blocks FCM delivery until the user launches the app again.
   `RECORD_AUDIO`).
 - `VeyraCallBridge.requestPermissions` prompts runtime permissions scoped by
   need — voice calls only ask for the microphone; video adds the camera.
-- Android 14+ may refuse full-screen presentation; the heads-up
-  high-importance notification with Accept/Decline remains as fallback.
+- Android 14+ may refuse full-screen presentation for sideloaded apps
+  (`USE_FULL_SCREEN_INTENT` is denied by default; `CallProvider` nudges
+  the user once via `VeyraCallBridge.canUseFullScreenIntent`). The
+  Telecom system UI and the heads-up high-importance notification with
+  Accept/Decline remain as fallbacks.
 - Notification channels: `veyra_incoming_calls` (HIGH) and
   `veyra_ongoing_calls` (LOW, persistent "Ongoing call" card).
 
@@ -116,6 +147,10 @@ Android blocks FCM delivery until the user launches the app again.
   subscription, native accept handoff, ongoing-call native notification sync.
 - `src/components/chat/calls/useCallRoom.ts` — LiveKit room lifecycle, device
   toggles, camera switching (`switchActiveDevice`), permission preflight.
+  Tiles carry `avatarUrl` parsed from token metadata
+  (`src/lib/calls/callMetadata.ts`) so camera-off participants show their
+  profile photo (initial fallback), in the full view, self-view PiP, and
+  the minimized card.
 - `src/lib/calls/callApi.ts` — REST client for the endpoints above.
 - `src/lib/calls/nativeCallBridge.ts` — `VeyraCallBridge` wrapper (no-ops off
   Android).

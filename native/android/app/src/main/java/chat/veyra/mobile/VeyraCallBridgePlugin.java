@@ -1,7 +1,12 @@
 package chat.veyra.mobile;
 
 import android.Manifest;
+import android.app.NotificationManager;
+import android.content.Context;
+import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -108,6 +113,40 @@ public class VeyraCallBridgePlugin extends Plugin {
     @PluginMethod
     public void dismissNativeCall(PluginCall call) {
         IncomingCallManager.get(getContext()).stopRinging();
+        call.resolve();
+    }
+
+    // Android 14+ denies USE_FULL_SCREEN_INTENT by default to sideloaded
+    // apps; without the grant our IncomingCallActivity cannot cover the
+    // lockscreen (Telecom system UI may still show on some OEMs). JS checks
+    // once and nudges the user to grant it in system settings.
+    @PluginMethod
+    public void canUseFullScreenIntent(PluginCall call) {
+        JSObject result = new JSObject();
+        boolean granted = true;
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                NotificationManager nm = (NotificationManager) getContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
+                granted = nm != null && nm.canUseFullScreenIntent();
+            } catch (Exception ignored) {
+                granted = true;
+            }
+        }
+        result.put("granted", granted);
+        call.resolve(result);
+    }
+
+    @PluginMethod
+    public void openFullScreenIntentSettings(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            try {
+                Intent intent = new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT")
+                    .setData(Uri.parse("package:" + getContext().getPackageName()))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                getContext().startActivity(intent);
+            } catch (Exception ignored) {}
+        }
         call.resolve();
     }
 }

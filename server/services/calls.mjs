@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto';
+import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { pool, isPostgres } from '../core/db.mjs';
 import { publishMariaDbChanges } from '../realtime/realtime.mjs';
 import { sendCallUpdateToUsers, sendCallRingToUsers } from './notifications.mjs';
@@ -35,7 +35,9 @@ export function verifyCallAction(callId, userId, token) {
   const exp = Number(expRaw);
   if (!Number.isFinite(exp) || !sig || exp * 1000 < Date.now()) return false;
   const expected = createHmac('sha256', secret).update(`veyra-call:${callId}:${userId}:${exp}`).digest('base64url');
-  return sig.length === expected.length && sig === expected;
+  const actualBuf = Buffer.from(sig);
+  const expectedBuf = Buffer.from(expected);
+  return actualBuf.length === expectedBuf.length && timingSafeEqual(actualBuf, expectedBuf);
 }
 
 async function conversationMemberIds(conversationId) {
@@ -95,6 +97,13 @@ export async function getCallSession(callId) {
 
 async function sessionMembers(call) {
   return conversationMemberIds(call.conversation_id);
+}
+
+// A 1:1 (dm:) call has exactly two conversation members. Hanging up there
+// ends the call for everyone; group (gc:) and voice-channel calls only
+// finalize when the room empties (see applyCallAction / webhook sync).
+function isDirectCall(call, members) {
+  return String(call?.room || '').startsWith('dm:') && Array.isArray(members) && members.length === 2;
 }
 
 async function activeParticipantCount(callId) {
@@ -307,6 +316,15 @@ export async function applyCallAction({ callId, userId, action }) {
   }
   if (action === 'leave' || action === 'end') {
     await leaveParticipant(callId, userId);
+    // 1:1 hangup ends the call for everyone: the peer converges on the
+    // 'ended' broadcast (and the FCM call_update) and disconnects its room,
+    // instead of sitting alone in a still-'active' session until timeout.
+    if (isDirectCall(call, members)) {
+      await finalizeCall(call, 'completed');
+      await publishCallChange({ ...call, state: 'ended' }, ['state', 'ended_at', 'duration_seconds']);
+      await notifyCallEnded(call, 'ended');
+      return { ok: true, state: 'ended', call };
+    }
     const remaining = await activeParticipantCount(callId);
     if (remaining <= 0) {
       await finalizeCall(call, 'completed');
@@ -363,7 +381,15 @@ export async function syncCallFromLiveKit(roomName, eventName, userId) {
     } else if (eventName === 'participant_left' || eventName === 'room_finished') {
       if (eventName === 'participant_left') await leaveParticipant(call.id, userId);
       const remaining = await activeParticipantCount(call.id);
-      if (eventName === 'room_finished' || remaining <= 0) {
+      // 1:1: a party dropping out of the media room after answering has
+      // hung up (or been killed) — end the call for the peer instead of
+      // leaving them alone in an 'active' session. Group calls keep the
+      // remaining<=0 rule below. Tradeoff: a transient media drop that
+      // rejoins after this finalizes does NOT resume the old session —
+      // the client must place a fresh call (same as a hangup).
+      const direct = eventName === 'participant_left' && !!call.answered_at
+        && isDirectCall(call, await sessionMembers(call).catch(() => []));
+      if (eventName === 'room_finished' || remaining <= 0 || direct) {
         const outcome = call.answered_at ? 'completed' : 'missed';
         await finalizeCall(call, outcome);
         await publishCallChange({ ...call, state: outcome === 'completed' ? 'ended' : outcome }, ['state', 'ended_at']);

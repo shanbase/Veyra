@@ -8,11 +8,14 @@ import {
   type Track as TrackType,
 } from "livekit-client";
 import { fetchCallToken } from "@/lib/calls/callToken";
+import { parseCallParticipantMetadata } from "@/lib/calls/callMetadata";
 import { ensureCallMediaPermissions } from "@/lib/calls/nativeCallBridge";
 
 export interface CallTileParticipant {
   identity: string;
   name: string;
+  /** Profile photo from token metadata; null when the user has none. */
+  avatarUrl?: string | null;
   isLocal: boolean;
   micEnabled: boolean;
   cameraTrack?: TrackType;
@@ -32,15 +35,19 @@ interface UseCallRoomOptions {
 
 function buildTiles(room: Room): CallTileParticipant[] {
   const all: Participant[] = [room.localParticipant, ...Array.from(room.remoteParticipants.values())];
-  return all.map((p) => ({
-    identity: p.identity,
-    name: p.name || p.identity,
-    isLocal: p.isLocal,
-    micEnabled: p.isMicrophoneEnabled,
-    cameraTrack: p.getTrackPublication(Track.Source.Camera)?.track,
-    screenTrack: p.getTrackPublication(Track.Source.ScreenShare)?.track,
-    audioTrack: p.isLocal ? undefined : p.getTrackPublication(Track.Source.Microphone)?.track,
-  }));
+  return all.map((p) => {
+    const meta = parseCallParticipantMetadata(p.metadata);
+    return {
+      identity: p.identity,
+      name: p.name || p.identity,
+      avatarUrl: meta.avatar_url || null,
+      isLocal: p.isLocal,
+      micEnabled: p.isMicrophoneEnabled,
+      cameraTrack: p.getTrackPublication(Track.Source.Camera)?.track,
+      screenTrack: p.getTrackPublication(Track.Source.ScreenShare)?.track,
+      audioTrack: p.isLocal ? undefined : p.getTrackPublication(Track.Source.Microphone)?.track,
+    };
+  });
 }
 
 function isCancelledPublication(err: unknown): boolean {

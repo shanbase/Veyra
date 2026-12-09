@@ -1,9 +1,11 @@
 package chat.veyra.mobile;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.Intent;
 import org.json.JSONObject;
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -18,6 +20,14 @@ public class IncomingCallManager {
 
     private final Context appContext;
     private String activeCallId;
+
+    // Single ring owner arbitration: exactly one of VeyraConnectionService
+    // or IncomingCallService sounds ringtone+vibration per call. Each sets
+    // its claim on start and clears it on stop; the other checks before
+    // claiming. Static because the two components meet only via process-wide
+    // state (same app process).
+    private static volatile String serviceRingingCallId;
+    private WeakReference<Activity> activeCallUi;
 
     private IncomingCallManager(Context context) {
         this.appContext = context.getApplicationContext();
@@ -34,6 +44,68 @@ public class IncomingCallManager {
 
     public String activeCallId() {
         return activeCallId;
+    }
+
+    // --- Ring ownership + full-screen UI coordination (same package) ---
+
+    public static void markServiceRinging(String callId) {
+        serviceRingingCallId = callId;
+    }
+
+    public static void clearServiceRinging(String callId) {
+        if (callId != null && callId.equals(serviceRingingCallId)) serviceRingingCallId = null;
+    }
+
+    public boolean isServiceRinging(String callId) {
+        return callId != null && callId.equals(serviceRingingCallId);
+    }
+
+    public void setActiveCallUi(Activity activity) {
+        activeCallUi = activity != null ? new WeakReference<>(activity) : null;
+    }
+
+    public void clearActiveCallUi(Activity activity) {
+        if (activeCallUi != null && activeCallUi.get() == activity) activeCallUi = null;
+    }
+
+    public void closeActiveCallUi() {
+        Activity activity = activeCallUi != null ? activeCallUi.get() : null;
+        activeCallUi = null;
+        if (activity != null) {
+            try { activity.runOnUiThread(activity::finish); } catch (Exception ignored) {}
+        }
+    }
+
+    // A Telecom connection settled (answered/rejected/timed out): stop the
+    // fallback service's ring and close the full-screen activity WITHOUT
+    // tearing down the connection itself (an answered connection must stay
+    // active for the system ongoing-call UI). Deliberately separate from
+    // dismiss(), which ends the Telecom connection too.
+    public void onConnectionSettled(String callId) {
+        stopServiceRing(callId);
+        closeActiveCallUi();
+    }
+
+    // True while this call is still awaiting an answer on some surface.
+    // Pending prefs are the source of truth: written before any surface is
+    // presented, cleared on every settle path. Telecom binds and service
+    // starts are async — late arrivals MUST consult this so a call the user
+    // already answered/declined elsewhere cannot resurrect its ring.
+    public boolean isCallRinging(String callId) {
+        return callId != null && callId.equals(pendingCallId());
+    }
+
+    // Stop the fallback service's ring: direct in-process stop first
+    // (immune to background startService restrictions), intent as backstop.
+    private void stopServiceRing(String callId) {
+        if (!IncomingCallService.stopActiveRing(callId)) {
+            try {
+                Intent intent = new Intent(appContext, IncomingCallService.class)
+                    .setAction(IncomingCallService.ACTION_DISMISS);
+                if (callId != null) intent.putExtra(IncomingCallService.EXTRA_CALL_ID, callId);
+                appContext.startService(intent);
+            } catch (Exception ignored) {}
+        }
     }
 
     private SharedPreferences prefs() {
@@ -66,19 +138,25 @@ public class IncomingCallManager {
         prefs().edit().putString(KEY_PENDING, call.toString()).apply();
         activeCallId = callId;
 
-        // Preferred path: the system Telecom UI (same mechanism as
-        // WhatsApp/Messenger) — real native call screen over the lockscreen.
-        // Falls back to our CallStyle notification + full-screen intent when
-        // Telecom refuses (missing phone account, OEM restriction).
-        if (VeyraConnectionService.presentIncomingCall(appContext, call)) {
-            return;
-        }
-
+        // Present BOTH surfaces, every time (Messenger pattern):
+        // 1. Our own CallStyle notification + full-screen IncomingCallActivity
+        //    via IncomingCallService — guaranteed answer/decline UI wherever
+        //    Android grants the full-screen intent (and a tappable heads-up
+        //    everywhere else).
+        // 2. Telecom self-managed connection — system ongoing-call UI
+        //    (quick-settings chip, audio routing) on devices whose dialer
+        //    supports it.
+        // Telecom acceptance alone is NOT sufficient: many OEM dialers
+        // render no UI for self-managed connections, leaving the phone
+        // ringing invisibly. Ringing audio has a single owner (see
+        // markServiceRinging / VeyraConnectionService.isRingingFor), and
+        // every settle path stops both surfaces.
         presentNotificationFallback(call.toString());
+        VeyraConnectionService.presentIncomingCall(appContext, call);
     }
 
-    // CallStyle notification + full-screen intent ring, used when the
-    // Telecom path is unavailable or refused the call.
+    // CallStyle notification + full-screen intent ring. Presented on every
+    // invite alongside the Telecom connection (see onCallInvite).
     public void presentNotificationFallback(String callJson) {
         JSONObject call;
         try { call = new JSONObject(callJson); }
@@ -114,10 +192,8 @@ public class IncomingCallManager {
     public void dismiss(String callId) {
         if (callId != null && activeCallId != null && !callId.equals(activeCallId)) return;
         VeyraConnectionService.endCall(callId);
-        try {
-            appContext.startService(new Intent(appContext, IncomingCallService.class)
-                .setAction(IncomingCallService.ACTION_DISMISS));
-        } catch (Exception ignored) {}
+        closeActiveCallUi();
+        stopServiceRing(callId);
         activeCallId = null;
         prefs().edit().remove(KEY_PENDING).apply();
     }
@@ -154,6 +230,7 @@ public class IncomingCallManager {
             slim.put("conversation_id", call.optString("conversation_id"));
             slim.put("video", call.optString("video", "false").equals("true") || call.optBoolean("video"));
             slim.put("caller_name", call.optString("caller_name"));
+            slim.put("caller_id", call.optString("caller_id"));
             prefs().edit().putString(KEY_ACCEPTED, slim.toString()).apply();
         } catch (Exception ignored) {}
     }
@@ -168,9 +245,7 @@ public class IncomingCallManager {
     public void stopRinging() {
         activeCallId = null;
         VeyraConnectionService.endAllCalls();
-        try {
-            appContext.startService(new Intent(appContext, IncomingCallService.class)
-                .setAction(IncomingCallService.ACTION_DISMISS));
-        } catch (Exception ignored) {}
+        closeActiveCallUi();
+        stopServiceRing(null);
     }
 }

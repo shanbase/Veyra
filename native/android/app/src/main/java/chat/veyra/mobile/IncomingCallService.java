@@ -25,6 +25,7 @@ import androidx.core.app.Person;
 import androidx.core.graphics.drawable.IconCompat;
 import org.json.JSONObject;
 import java.io.InputStream;
+import java.net.HttpURLConnection;
 import java.net.URL;
 
 // Foreground service that owns the native incoming-call experience while the
@@ -49,6 +50,19 @@ public class IncomingCallService extends Service {
     private String callId;
     private boolean ringing;
 
+    // Live instance (same process as manager/Telecom): lets settle paths
+    // stop the ring directly instead of relying on startService, which
+    // Android may reject from background contexts.
+    private static volatile IncomingCallService activeInstance;
+
+    static boolean stopActiveRing(String forCallId) {
+        IncomingCallService instance = activeInstance;
+        if (instance == null) return false;
+        if (forCallId != null && instance.callId != null && !forCallId.equals(instance.callId)) return false;
+        instance.stopRingingAndSelf();
+        return true;
+    }
+
     private final Runnable ringLoop = new Runnable() {
         @Override public void run() {
             if (!ringing || ringtone == null) return;
@@ -72,6 +86,7 @@ public class IncomingCallService extends Service {
     @Override
     public void onCreate() {
         super.onCreate();
+        activeInstance = this;
         createChannels();
     }
 
@@ -100,7 +115,15 @@ public class IncomingCallService extends Service {
         catch (Exception e) { call = new JSONObject(); }
         callId = call.optString("call_id", null);
 
-        Notification notification = buildIncomingNotification(call);
+        // Stale start (the call already settled on another surface before
+        // this intent was delivered): never resurrect the ring. Pending
+        // state is set before any presentation and cleared on settle.
+        if (callId != null && !IncomingCallManager.get(this).isCallRinging(callId)) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
+
+        Notification notification = buildIncomingNotification(call, null);
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification,
@@ -118,12 +141,32 @@ public class IncomingCallService extends Service {
         long ttl = 40000;
         try { ttl = Long.parseLong(call.optString("ring_ttl_ms", "40000")); } catch (Exception ignored) {}
         handler.postDelayed(ringTimeout, Math.max(5000, ttl));
+
+        // Avatar fetch is network I/O — never on the main thread (it threw
+        // NetworkOnMainThreadException here and silently produced no avatar).
+        // Post the notification immediately, then re-post with the bitmap.
+        // Spawned after startRinging() so the captured ringing state is set.
+        final JSONObject avatarCall = call;
+        final String avatarCallId = callId;
+        new Thread(() -> {
+            Bitmap avatar = fetchAvatar(avatarCall.optString("avatar_url", ""));
+            if (avatar == null || !ringing || avatarCallId == null || !avatarCallId.equals(callId)) return;
+            try {
+                NotificationManagerCompat.from(this).notify(NOTIFICATION_ID,
+                    buildIncomingNotification(avatarCall, avatar));
+            } catch (Exception ignored) {}
+        }).start();
         return START_NOT_STICKY;
     }
 
     private void startRinging() {
         if (ringing) return;
         ringing = true;
+        // Single ring owner: if the Telecom connection already claimed the
+        // audible ring for this call, the service only owns UI/lifecycle —
+        // sounding a second ringtone+vibration is the double-ring bug.
+        if (VeyraConnectionService.isRingingFor(callId)) return;
+        IncomingCallManager.markServiceRinging(callId);
         try {
             Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
             ringtone = RingtoneManager.getRingtone(this, ringtoneUri);
@@ -155,6 +198,7 @@ public class IncomingCallService extends Service {
 
     private void stopRinging() {
         ringing = false;
+        IncomingCallManager.clearServiceRinging(callId);
         handler.removeCallbacks(ringLoop);
         handler.removeCallbacks(ringTimeout);
         try { if (ringtone != null) { ringtone.stop(); ringtone = null; } } catch (Exception ignored) {}
@@ -171,6 +215,7 @@ public class IncomingCallService extends Service {
 
     @Override
     public void onDestroy() {
+        if (activeInstance == this) activeInstance = null;
         stopRinging();
         super.onDestroy();
     }
@@ -199,23 +244,50 @@ public class IncomingCallService extends Service {
         nm.createNotificationChannel(ongoing);
     }
 
-    private Bitmap fetchAvatar(String url) {
-        if (url == null || url.isEmpty()) return null;
+    // Package-visible so IncomingCallActivity can reuse it for the avatar.
+    // The URL is caller-controlled (profiles.avatar_url is owner-writable
+    // and merely relayed by the server), so treat it as untrusted input:
+    // https-only, no redirects, capped download, sampled decode.
+    static Bitmap fetchAvatar(String url) {
+        if (url == null || !url.startsWith("https://")) return null;
+        HttpURLConnection conn = null;
+        InputStream in = null;
         try {
             URL u = new URL(url);
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) u.openConnection();
+            conn = (HttpURLConnection) u.openConnection();
             conn.setConnectTimeout(1500);
             conn.setReadTimeout(1500);
+            conn.setInstanceFollowRedirects(false);
             conn.connect();
-            InputStream in = conn.getInputStream();
-            Bitmap bmp = BitmapFactory.decodeStream(in);
-            in.close();
-            conn.disconnect();
-            return bmp;
-        } catch (Exception e) { return null; }
+            if (conn.getResponseCode() != HttpURLConnection.HTTP_OK) return null;
+            in = conn.getInputStream();
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int total = 0;
+            int read;
+            while ((read = in.read(buf)) != -1) {
+                total += read;
+                if (total > 2 * 1024 * 1024) return null;
+                out.write(buf, 0, read);
+            }
+            byte[] bytes = out.toByteArray();
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.length, bounds);
+            int sample = 1;
+            while (bounds.outWidth / (sample * 2) >= 512 && bounds.outHeight / (sample * 2) >= 512) sample *= 2;
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inSampleSize = sample;
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.length, opts);
+        } catch (Exception e) {
+            return null;
+        } finally {
+            try { if (in != null) in.close(); } catch (Exception ignored) {}
+            if (conn != null) conn.disconnect();
+        }
     }
 
-    Notification buildIncomingNotification(JSONObject call) {
+    Notification buildIncomingNotification(JSONObject call, Bitmap avatar) {
         String callerName = call.optString("caller_name", "Someone");
         boolean video = call.optBoolean("video", false);
         String json = call.toString();
@@ -238,7 +310,6 @@ public class IncomingCallService extends Service {
         PendingIntent answerPi = PendingIntent.getBroadcast(this, 1003, answerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Bitmap avatar = fetchAvatar(call.optString("avatar_url", ""));
         Person caller = new Person.Builder()
             .setName(callerName)
             .setImportant(true)

@@ -6,8 +6,11 @@ import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.Gravity;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import org.json.JSONObject;
@@ -47,7 +50,16 @@ public class IncomingCallActivity extends Activity {
             return;
         }
 
+        // Register so a Telecom/UI settle from elsewhere (system answer,
+        // decline on another device, call update) can close this screen.
+        manager.setActiveCallUi(this);
         buildUi();
+    }
+
+    @Override
+    protected void onDestroy() {
+        IncomingCallManager.get(this).clearActiveCallUi(this);
+        super.onDestroy();
     }
 
     @Override
@@ -71,6 +83,9 @@ public class IncomingCallActivity extends Activity {
         root.setPadding(48, 96, 48, 96);
         root.setBackgroundColor(Color.rgb(9, 9, 11));
 
+        // Circular avatar: initial letter underneath, caller photo on top
+        // once it loads (background fetch — network off the main thread).
+        FrameLayout avatarBox = new FrameLayout(this);
         TextView avatar = new TextView(this);
         avatar.setText(String.valueOf(callerName.isEmpty() ? "?" : Character.toUpperCase(callerName.charAt(0))));
         avatar.setTextSize(64);
@@ -78,10 +93,38 @@ public class IncomingCallActivity extends Activity {
         avatar.setTypeface(Typeface.DEFAULT_BOLD);
         avatar.setGravity(Gravity.CENTER);
         avatar.setBackgroundColor(Color.argb(80, 88, 101, 242));
+        avatar.setLayoutParams(new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        ImageView avatarPhoto = new ImageView(this);
+        avatarPhoto.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        avatarPhoto.setVisibility(View.GONE);
+        avatarPhoto.setLayoutParams(new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        avatarBox.addView(avatar);
+        avatarBox.addView(avatarPhoto);
         int size = (int) (180 * getResources().getDisplayMetrics().density);
         LinearLayout.LayoutParams avatarLp = new LinearLayout.LayoutParams(size, size);
         avatarLp.gravity = Gravity.CENTER_HORIZONTAL;
-        avatar.setLayoutParams(avatarLp);
+        avatarBox.setLayoutParams(avatarLp);
+        if (Build.VERSION.SDK_INT >= 21) {
+            avatarBox.setClipToOutline(true);
+            avatarBox.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setOval(0, 0, view.getWidth(), view.getHeight());
+                }
+            });
+        }
+        String avatarUrl = call.optString("avatar_url", "");
+        if (!avatarUrl.isEmpty()) {
+            new Thread(() -> {
+                android.graphics.Bitmap bmp = IncomingCallService.fetchAvatar(avatarUrl);
+                if (bmp == null) return;
+                runOnUiThread(() -> {
+                    avatarPhoto.setImageBitmap(bmp);
+                    avatarPhoto.setVisibility(View.VISIBLE);
+                });
+            }).start();
+        }
 
         TextView name = new TextView(this);
         name.setText(callerName);
@@ -122,19 +165,28 @@ public class IncomingCallActivity extends Activity {
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(140), dp(140));
         dLp.setMargins(dp(28), 0, dp(28), 0);
         decline.setLayoutParams(dLp);
-        decline.setOnClickListener(v -> { CallActions.decline(this, call); finish(); });
+        // Route through the live Telecom connection when one exists so the
+        // system UI, this activity, and the backend all settle together
+        // (and the ring stops immediately); otherwise the direct action.
+        decline.setOnClickListener(v -> {
+            if (!VeyraConnectionService.rejectActive()) CallActions.decline(this, call);
+            finish();
+        });
 
         Button answer = new Button(this);
         answer.setText(video ? "Video" : "Answer");
         answer.setTextColor(Color.WHITE);
         answer.setBackgroundColor(Color.rgb(5, 150, 105));
         answer.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(140)));
-        answer.setOnClickListener(v -> { CallActions.answer(this, call); finish(); });
+        answer.setOnClickListener(v -> {
+            if (!VeyraConnectionService.answerActive()) CallActions.answer(this, call);
+            finish();
+        });
 
         buttons.addView(decline);
         buttons.addView(answer);
 
-        root.addView(avatar);
+        root.addView(avatarBox);
         root.addView(name);
         root.addView(subtitle);
         root.addView(buttons);

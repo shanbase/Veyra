@@ -32,13 +32,14 @@ import {
   type CallSessionInfo,
 } from "@/lib/calls/callApi";
 import {
+  canUseFullScreenIntent,
   consumeAcceptedNativeCall,
   dismissNativeCallRing,
   nativeCallBridgeAvailable,
   setNativeOngoingCall,
   clearNativeOngoingCall,
 } from "@/lib/calls/nativeCallBridge";
-import { AttachedTrack, CallView, formatDuration } from "./CallView";
+import { AttachedTrack, CallView, formatDuration, ParticipantAvatar } from "./CallView";
 import { useCallRoom } from "./useCallRoom";
 
 export interface ActiveCall {
@@ -49,6 +50,8 @@ export interface ActiveCall {
   /** Authoritative call_sessions id — present for DM/group calls. */
   callId?: string | null;
   title: string;
+  /** Peer/caller photo for the waiting hero before any tile has video. */
+  avatarUrl?: string | null;
   initiator: boolean;
 }
 
@@ -65,7 +68,7 @@ interface CallContextValue {
   incomingCall: IncomingCallState | null;
   minimized: boolean;
   setMinimized: (m: boolean) => void;
-  startConversationCall: (args: { conversationId: string; video: boolean; title: string }) => void;
+  startConversationCall: (args: { conversationId: string; video: boolean; title: string; avatarUrl?: string | null }) => void;
   joinVoice: (channelId: string, title: string) => void;
   endCall: () => void;
   acceptIncoming: () => void;
@@ -84,6 +87,20 @@ export function useCall(): CallContextValue {
 }
 
 type Room = ReturnType<typeof useCallRoom>;
+
+// Best-effort profile photo for the waiting hero / accepted-call title.
+// Tiles get avatars from token metadata; this only covers the pre-join
+// hero where no remote participant exists yet.
+async function fetchProfileAvatarUrl(userId: string | undefined | null): Promise<string | null> {
+  if (!userId) return null;
+  try {
+    const { data } = await supabase.from("profiles").select("avatar_url").eq("id", userId).maybeSingle();
+    const url = (data as { avatar_url?: string | null } | null)?.avatar_url;
+    return url || null;
+  } catch {
+    return null;
+  }
+}
 
 function MinimizedCallCard({
   room,
@@ -122,11 +139,15 @@ function MinimizedCallCard({
           <span className="flex h-full items-center justify-center">
             <span
               className={cn(
-                "flex h-16 w-16 items-center justify-center rounded-full bg-primary/30 text-2xl font-bold transition-shadow",
+                "block h-16 w-16 overflow-hidden rounded-full transition-shadow",
                 speaking && "ring-[3px] ring-emerald-400",
               )}
             >
-              {(focal?.name || title)?.[0]?.toUpperCase() || "?"}
+              <ParticipantAvatar
+                name={focal?.name || title}
+                avatarUrl={focal?.avatarUrl}
+                initialClassName="text-2xl"
+              />
             </span>
           </span>
         )}
@@ -360,6 +381,7 @@ function ActiveCallSession({
       switchCamera={room.switchCamera}
       toggleScreen={room.toggleScreen}
       title={call.title}
+      titleAvatarUrl={call.avatarUrl}
       waitingLabel={call.channelId ? "Waiting for others to join…" : undefined}
       onEnd={handleEnd}
       onMinimize={onMinimize}
@@ -592,6 +614,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
             title: accepted.caller_name || "Call",
           });
           setMinimized(false);
+          void fetchProfileAvatarUrl(accepted.caller_id).then((avatarUrl) => {
+            if (avatarUrl) {
+              setActiveCall((cur) =>
+                cur && cur.callId === accepted.call_id ? { ...cur, avatarUrl } : cur,
+              );
+            }
+          });
         }
       } catch { void 0; }
     });
@@ -619,7 +648,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   }, [raiseIncoming]);
 
   const startConversationCall = useCallback(
-    ({ conversationId, video, title }: { conversationId: string; video: boolean; title: string }) => {
+    ({ conversationId, video, title, avatarUrl }: { conversationId: string; video: boolean; title: string; avatarUrl?: string | null }) => {
       if (activeCallRef.current || startingCallRef.current) return;
       startingCallRef.current = true;
       stopTones();
@@ -638,7 +667,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (!callId) {
           // No session (older server or failure): fall back to the previous
           // direct LiveKit + broadcast flow.
-          setActiveCall({ key: `conv:${conversationId}`, video, conversationId, initiator: true, title });
+          setActiveCall({ key: `conv:${conversationId}`, video, conversationId, initiator: true, title, avatarUrl });
           return;
         }
         setActiveCall({
@@ -648,6 +677,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
           callId,
           initiator: true,
           title,
+          avatarUrl,
         });
         // If nobody answers, expire the ring server-side.
         const expireCallId = callId;
@@ -704,6 +734,18 @@ export function CallProvider({ children }: { children: ReactNode }) {
       title: inc.name || "Someone",
     });
     setMinimized(false);
+    // Waiting hero photo: tiles get caller's avatar from token metadata
+    // once connected; fetch now so it is there from the first frame.
+    if (inc.callerId) {
+      void fetchProfileAvatarUrl(inc.callerId).then((avatarUrl) => {
+        if (!avatarUrl) return;
+        setActiveCall((cur) =>
+          cur && cur.conversationId === inc.conversationId && cur.callId === (inc.callId || null)
+            ? { ...cur, avatarUrl }
+            : cur,
+        );
+      });
+    }
   }, [stopTones]);
 
   const declineIncoming = useCallback(() => {
@@ -739,6 +781,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
               title: "Call",
             });
             setMinimized(false);
+            void fetchProfileAvatarUrl(call.caller_id === meId ? null : call.caller_id).then((avatarUrl) => {
+              if (avatarUrl) {
+                setActiveCall((cur) =>
+                  cur && cur.callId === call.id ? { ...cur, avatarUrl } : cur,
+                );
+              }
+            });
           }
         })
         .catch(() => undefined);
@@ -758,6 +807,34 @@ export function CallProvider({ children }: { children: ReactNode }) {
       void clearNativeOngoingCall();
     };
   }, [activeCall]);
+
+  // Android 14+ sideloaded full-screen-intent nudge (once): without the
+  // grant the native incoming-call screen cannot cover the lockscreen.
+  useEffect(() => {
+    if (!meId) return;
+    try {
+      if (localStorage.getItem("veyra:fsi-prompted-v1")) return;
+    } catch {
+      return;
+    }
+    let cancelled = false;
+    void canUseFullScreenIntent().then((granted) => {
+      if (cancelled || granted !== false) return;
+      try {
+        localStorage.setItem("veyra:fsi-prompted-v1", "1");
+      } catch {
+        /* storage unavailable */
+      }
+      toast({
+        title: "Allow full-screen calls",
+        description:
+          "Android may hide incoming calls on your lock screen. Enable full-screen calls for Veyra in system Settings to answer calls like a phone call.",
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meId, toast]);
 
   const value: CallContextValue = {
     activeCall,

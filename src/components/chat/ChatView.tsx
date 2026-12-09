@@ -384,6 +384,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       conversationId: conversationIdProp,
       video,
       title: otherUser?.display_name || otherUser?.username || "Someone",
+      avatarUrl: otherUser?.avatar_url || undefined,
     });
   };
   const isVoiceChannel = channelInfo?.kind === "voice";
