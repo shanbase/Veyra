@@ -4,6 +4,49 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.1
+
+A polish-and-trust release: a brand-new logo and app icons, a public landing page with honest Terms and Privacy pages, a rebuilt Settings with real account management (change email, disable, delete), a repaired admin dashboard with verified servers, and fixes for profile staleness, the friends list, and chained-message hover behavior.
+
+### New logo & icons
+
+- **New Veyra mark:** a bold stencil-cut "V" in white on black, drawn from a single master (`resources/veyra-logo.svg`) and generated into the favicon (SVG + multi-size ICO), PWA icons, apple-touch icon, Windows installer icon, and Android launcher/round/foreground icons. `minAppVersion` is bumped to 1.3.1 so existing installs are prompted to pick up the refreshed native icons.
+
+### Landing page, Terms & Privacy
+
+- **Public landing page** at `/` for signed-out visitors: feature grid, full-size screenshots with a click-to-zoom lightbox (wheel zoom, drag to pan, keyboard browsing), platform cards, and get-started steps. Signed-in users still land straight in chat.
+- **Terms of Service (`/terms`) and Privacy Policy (`/privacy`)**, with sticky contents navigation and short-version summaries. The Privacy Policy is deliberately blunt about admin powers: what the dashboard shows (aggregate analytics, member/role/badge management, audit log), what admins can do (read messages for moderation — encryption is server-side at rest, not end-to-end — delete messages, change roles/badges, verify servers), and what it does not do (no live location tracking or per-user activity replay). Visit logging (IP, country, page, browser) is disclosed as-is.
+- **Signup now requires agreeing** to the Terms and Privacy Policy (checkbox with linked documents; Sign Up stays disabled until accepted).
+- **Live profile preview:** the landing page's profile showcase links to a real, current snapshot of the developer's profile (`/api/public-profile`, allowlist-gated so only designated profiles are ever public), refreshed every minute while open.
+
+### Settings & account management
+
+- **New Account section:** change email (confirmation goes to the new address before the switch; all sessions revoked), disable account (signing back in reactivates), and permanently delete account (password + typed DELETE confirmation; profile anonymized). Sessions management moved here from the old Session section, and Username lives here now too.
+- **About folded into Profile**, and the whole Profile section rebuilt into organized grids with a sticky live profile preview that follows you down the page: searchable toggle-chip pickers for interests and languages, platform-icon link rows with drag/up-down reordering (profiles no longer print raw URLs), a drag-to-reorder profile layout picker, a richer presence-mode picker, and equal-height cards with bottom-pinned save buttons.
+- **Server tags polished** in both Settings and server settings: bordered pill, searchable picker showing the currently displayed tag, and a live pill preview with custom color when a server picks its tag.
+
+### Admin, verified servers & notifications
+
+- **Analytics repaired:** Postgres folded unquoted count aliases to lowercase, so every dashboard stat read as zero and the charts were empty. Counts return correctly again on both dialects — daily activity, registrations, and top-users graphs populate, the role distribution is clamped, empty charts show an honest empty state, and a Verified Servers stat card was added.
+- **Verified servers (new):** admins verify servers from a new Admin → Servers tab; verified servers show a blue checkmark next to their name in the sidebar header, Discover, the server-settings preview, and invite link cards — live via realtime.
+- **In-app notification inbox retired:** the rail bell and its dialog are removed and the server no longer writes inbox rows. Push delivery (FCM on Android, desktop OS notifications) is unchanged.
+
+### Developer badge
+
+- **"Develops the App" badge:** a new profile badge using the Veyra logo mark, granted to the developer's account and pickable in the admin badge manager.
+
+### Fixes
+
+- **Profile edits appear everywhere instantly:** Settings saves previously left the cached auth user stale, so friends could keep seeing the old name/avatar until they restarted the app. Saves now refresh the session cache, with an additional refresh on app resume.
+- **Chained messages no longer jump:** the hover timestamp is drawn in the avatar gutter (zero layout shift) and the message menu no longer dismisses itself from scroll anchoring — right-clicking a chained message now behaves.
+- **Friends page duplicates fixed:** reciprocal accepted friend requests no longer render the same person twice in Online and Active Now.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.1.exe`
+- Android: `AndroidVeyra1.3.1.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.0
 
 The Discord-parity release: full servers with channels, roles, emoji and stickers; a real Friends page with message requests; richer profiles, gradients and tags; and a ground-up pass on notifications, settings, mobile, and security.

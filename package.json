@@ -1,8 +1,8 @@
 {
   "name": "veyra",
   "private": true,
-  "version": "1.3.0",
-  "minAppVersion": "1.2.11",
+  "version": "1.3.1",
+  "minAppVersion": "1.3.1",
   "description": "Veyra desktop messaging app",
   "author": "Veyra",
   "engines": {
