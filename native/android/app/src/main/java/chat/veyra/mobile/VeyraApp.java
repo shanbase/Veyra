@@ -17,6 +17,9 @@ public class VeyraApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        if (android.os.Build.VERSION.SDK_INT >= 29) {
+            VeyraConnectionService.ensurePhoneAccount(this);
+        }
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(Activity activity) { resumedActivities++; }
             @Override public void onActivityPaused(Activity activity) { if (resumedActivities > 0) resumedActivities--; }

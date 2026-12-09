@@ -529,6 +529,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (mine?.callId === call.id || mine?.conversationId === call.conversation_id) {
           stopTones();
           setIncomingCall(null);
+          void dismissNativeCallRing();
         }
         return;
       }
@@ -538,6 +539,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         if (wasIncoming) {
           stopTones();
           setIncomingCall(null);
+          void dismissNativeCallRing();
           if (state === "missed") toast({ title: "Missed call" });
           else if (state === "declined") toast({ title: "Call declined" });
         }
@@ -547,6 +549,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
           setActiveCall(null);
           clearRingExpire();
           clearNativeOngoingCall();
+          void dismissNativeCallRing();
           if (state === "missed") toast({ title: "Missed call" });
           else toast({ title: "Call ended" });
         }
@@ -681,6 +684,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     setIncomingCall(null);
     setActiveCall(null);
     clearNativeOngoingCall();
+    void dismissNativeCallRing();
     if (call?.callId) void callAction(call.callId, "end").catch(() => undefined);
   }, [stopTones, stopRingback, clearRingExpire]);
 

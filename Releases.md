@@ -4,6 +4,26 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.4
+
+The calling fix release: incoming calls on Android now use the same mechanism as Messenger and WhatsApp — a self-managed Telecom `ConnectionService` — so the system itself shows the real native incoming-call screen with Answer/Decline over the lock screen, on top of other apps, with the app fully closed. The previous CallStyle notification + full-screen intent path is kept as the fallback for devices where Telecom refuses the call.
+
+### Native calling via Telecom (new)
+
+- **System call UI:** `VeyraConnectionService` registers a self-managed phone account and hands each FCM call invite to `TelecomManager.addNewIncomingCall`. Android then owns the incoming-call presentation — ringtone card, Answer/Reject, lock-screen display — exactly like WhatsApp, with no `USE_FULL_SCREEN_INTENT` dependency (which Android 14+ restricts for non-calling apps).
+- **Native answer/reject:** system Answer posts the accept to `/api/calls/native-action` with the per-call HMAC token, persists the accepted call, and launches Veyra straight into the call. System Reject declines without opening the app. Ring timeout and caller-cancel disconnect the Telecom connection so no stale call UI remains.
+- **Lifecycle cleanup:** every path that ends a ring — remote decline/cancel, expiry, hang-up in the app, cross-device sync — now also disconnects the Telecom connection, so the system call card can't outlive the actual call.
+- **Graceful degradation:** Telecom is only used on Android 10+; if the phone account can't be registered or Telecom refuses the invite (`onCreateIncomingConnectionFailed`), the previous CallStyle notification + full-screen intent ring takes over. Foreground behavior is unchanged — React still owns the incoming-call UX while the app is open.
+- **Race fix:** `/api/calls/start` now awaits the realtime broadcast and FCM sends before responding (and fans FCM out in parallel), so rings actually leave the server instead of being frozen mid-flight on serverless — this was the cause of calls only "appearing" after opening the app, plus much of the perceived delay.
+
+`minAppVersion` is bumped to 1.3.4 because the native shell changed (new Telecom service, phone-account registration, manifest declarations).
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.4.exe`
+- Android: `AndroidVeyra1.3.4.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.3
 
 The native-calls release: incoming calls now arrive as a real Android calling experience — full-screen Accept/Decline over the lock screen, even with Veyra swiped away — plus a server-authoritative call lifecycle, persistent call history with missed calls, synchronized hang-up across every device, and working mobile camera permissions and switching.

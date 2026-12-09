@@ -29,6 +29,22 @@ public class CallActions {
             });
     }
 
+    // Answer coming from the system Telecom UI: the Connection is already
+    // active, so we must NOT run the dismiss path (it would disconnect the
+    // just-answered call). Only clear the pending ring and open the app.
+    public static void answerSystem(Context context, JSONObject call) {
+        postAction(context, call, "accept",
+            () -> {
+                IncomingCallManager.get(context).saveAcceptedCall(call);
+                IncomingCallManager.get(context).clearPendingCall(call.optString("call_id", null));
+                launchMain(context);
+            },
+            () -> {
+                IncomingCallManager.get(context).clearPendingCall(call.optString("call_id", null));
+                launchMain(context);
+            });
+    }
+
     public static void decline(Context context, JSONObject call) {
         postAction(context, call, "decline",
             () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null)),

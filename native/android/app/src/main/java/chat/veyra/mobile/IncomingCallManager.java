@@ -66,6 +66,30 @@ public class IncomingCallManager {
         prefs().edit().putString(KEY_PENDING, call.toString()).apply();
         activeCallId = callId;
 
+        // Preferred path: the system Telecom UI (same mechanism as
+        // WhatsApp/Messenger) — real native call screen over the lockscreen.
+        // Falls back to our CallStyle notification + full-screen intent when
+        // Telecom refuses (missing phone account, OEM restriction).
+        if (VeyraConnectionService.presentIncomingCall(appContext, call)) {
+            return;
+        }
+
+        presentNotificationFallback(call.toString());
+    }
+
+    // CallStyle notification + full-screen intent ring, used when the
+    // Telecom path is unavailable or refused the call.
+    public void presentNotificationFallback(String callJson) {
+        JSONObject call;
+        try { call = new JSONObject(callJson); }
+        catch (Exception e) { return; }
+        String callId = call.optString("call_id", null);
+        if (callId == null || callId.isEmpty()) return;
+        if (!callId.equals(activeCallId)) {
+            if (activeCallId != null) stopRinging();
+            activeCallId = callId;
+            prefs().edit().putString(KEY_PENDING, call.toString()).apply();
+        }
         Intent service = new Intent(appContext, IncomingCallService.class)
             .setAction(IncomingCallService.ACTION_START)
             .putExtra(IncomingCallService.EXTRA_CALL_JSON, call.toString());
@@ -76,8 +100,6 @@ public class IncomingCallManager {
                 appContext.startService(service);
             }
         } catch (Exception e) {
-            // Some OEMs refuse background FGS starts; post a plain
-            // high-priority notification as the fallback.
             IncomingCallService.postFallbackNotification(appContext, call);
         }
     }
@@ -91,6 +113,7 @@ public class IncomingCallManager {
 
     public void dismiss(String callId) {
         if (callId != null && activeCallId != null && !callId.equals(activeCallId)) return;
+        VeyraConnectionService.endCall(callId);
         try {
             appContext.startService(new Intent(appContext, IncomingCallService.class)
                 .setAction(IncomingCallService.ACTION_DISMISS));
@@ -144,6 +167,7 @@ public class IncomingCallManager {
 
     public void stopRinging() {
         activeCallId = null;
+        VeyraConnectionService.endAllCalls();
         try {
             appContext.startService(new Intent(appContext, IncomingCallService.class)
                 .setAction(IncomingCallService.ACTION_DISMISS));

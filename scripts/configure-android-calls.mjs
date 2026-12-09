@@ -48,6 +48,9 @@ const REQUIRED_PERMISSIONS = [
   'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
   'android.permission.VIBRATE',
   'android.permission.WAKE_LOCK',
+  // Self-managed Telecom calling (the Messenger/WhatsApp mechanism) — lets
+  // the system show the real native incoming-call UI over the lockscreen.
+  'android.permission.MANAGE_OWN_CALLS',
 ];
 const missingPerms = REQUIRED_PERMISSIONS.filter(
   (p) => !manifest.includes(`android:name="${p}"`),
@@ -66,59 +69,68 @@ if (!/android:name="\.VeyraApp"/.test(manifest)) {
   changes.push('application class');
 }
 
-// Exactly one FCM service: ours. The Capacitor push plugin's service is
-// removed via manifest merger; our service delegates non-call messages to
-// PushNotificationsPlugin.sendRemoteMessage().
-if (!manifest.includes('IncomingCallService')) {
-  const serviceDecl = `
-        <service
+// Native declarations — each element is injected independently so re-runs
+// on an already-patched manifest stay idempotent.
+const decls = [];
+if (!manifest.includes('android:name=".IncomingCallService"')) {
+  decls.push(`        <service
             android:name=".IncomingCallService"
             android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />`;
-  manifest = manifest.replace('</application>', `${serviceDecl}\n    </application>`);
+            android:foregroundServiceType="mediaPlayback" />`);
   changes.push('incoming call service');
 }
-
-if (!manifest.includes('VeyraFirebaseMessagingService')) {
-  const removeMarker = `<service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />`;
-  const serviceDecl = `
-        <service android:name=".VeyraFirebaseMessagingService" android:exported="false">
+if (!manifest.includes('android:name=".VeyraConnectionService"')) {
+  decls.push(`        <service
+            android:name=".VeyraConnectionService"
+            android:exported="true"
+            android:permission="android.permission.BIND_TELECOM_CONNECTION_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.ConnectionService" />
+            </intent-filter>
+        </service>`);
+  changes.push('telecom connection service');
+}
+if (!manifest.includes('android:name=".VeyraFirebaseMessagingService"')) {
+  decls.push(`        <service android:name=".VeyraFirebaseMessagingService" android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
-        </service>
-        <receiver android:name=".CallActionReceiver" android:exported="false" />
-        <activity
+        </service>`);
+  changes.push('firebase messaging service');
+}
+if (!manifest.includes('android:name=".CallActionReceiver"')) {
+  decls.push('        <receiver android:name=".CallActionReceiver" android:exported="false" />');
+  changes.push('call action receiver');
+}
+if (!manifest.includes('android:name=".IncomingCallActivity"')) {
+  decls.push(`        <activity
             android:name=".IncomingCallActivity"
             android:exported="false"
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
             android:showWhenLocked="true"
             android:turnScreenOn="true"
-            android:theme="@style/AppTheme.NoActionBarLaunch" />`;
-  manifest = manifest.replace('</application>', `${serviceDecl}\n    </application>`);
-  // The plugin manifest still declares its service; strip it at merge time.
-  manifest = manifest.replace('</application>', `${removeMarker}\n    </application>`);
-  changes.push('call service/receiver/activity');
-} else {
-  // Manifest already has the FCM service from an earlier run — make sure the
-  // receiver/activity declarations are present too.
-  const missing = ['CallActionReceiver', 'IncomingCallActivity', 'com.capacitorjs.plugins.pushnotifications.MessagingService'].filter((n) => !manifest.includes(n));
-  if (missing.length) {
-    const decl = `
-        <receiver android:name=".CallActionReceiver" android:exported="false" />
-        <activity
-            android:name=".IncomingCallActivity"
-            android:exported="false"
-            android:launchMode="singleInstance"
-            android:excludeFromRecents="true"
-            android:showWhenLocked="true"
-            android:turnScreenOn="true"
-            android:theme="@style/AppTheme.NoActionBarLaunch" />
-    <service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />`;
-    manifest = manifest.replace('</application>', `${decl}\n    </application>`);
-    changes.push('call receiver/activity declarations');
-  }
+            android:theme="@style/AppTheme.NoActionBarLaunch" />`);
+  changes.push('incoming call activity');
+}
+if (decls.length) {
+  manifest = manifest.replace('</application>', `${decls.join('\n')}\n    </application>`);
+}
+
+// Exactly one FCM service: ours. The Capacitor push plugin's service is
+// removed via manifest merger; our service delegates non-call messages to
+// PushNotificationsPlugin.sendRemoteMessage(). firebase-messaging also
+// ships a base-class MESSAGING_EVENT service as a fallback (priority -500)
+// — removing it guarantees call data messages can only reach our service.
+const pluginMarker = '<service android:name="com.capacitorjs.plugins.pushnotifications.MessagingService" tools:node="remove" />';
+const libMarker = '<service android:name="com.google.firebase.messaging.FirebaseMessagingService" tools:node="remove" />';
+const markers = [
+  manifest.includes(pluginMarker) ? null : pluginMarker,
+  manifest.includes(libMarker) ? null : libMarker,
+].filter(Boolean);
+if (markers.length) {
+  manifest = manifest.replace('</application>', `    ${markers.join('\n    ')}\n    </application>`);
+  changes.push('messaging service merge markers');
 }
 
 if (manifest !== originalManifest) {
