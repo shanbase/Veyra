@@ -2352,11 +2352,6 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
               || !Number.isFinite(nextGap)
               || nextGap < 0
               || nextGap > 5 * 60 * 1000;
-            const hoverTime = !isChainStart ? (
-              <span className="hidden group-hover:inline text-[10px] text-muted-foreground/60 ml-1.5 whitespace-nowrap align-middle">
-                {formatMessageTime(message.created_at)}
-              </span>
-            ) : null;
             const isEditing = editingMessageId === message.id;
             const groupedReactions = groupReactions(message.reactions || []);
             const senderRoleInfo = message.sender_id ? serverMemberInfo[message.sender_id] : undefined;
@@ -2559,7 +2554,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                 )}
 
                 {!isChainStart ? (
-                  <div className="w-7 sm:w-8 flex-shrink-0" />
+                  <div className="relative w-7 sm:w-8 flex-shrink-0">
+                    <span className="absolute inset-x-0 top-1 hidden group-hover:block text-center text-[9px] leading-tight text-muted-foreground/60 whitespace-nowrap">
+                      {formatMessageTime(message.created_at)}
+                    </span>
+                  </div>
                 ) : message.sender_id && message.sender_id !== user?.id ? (
 
                   <Popover>
@@ -2864,12 +2863,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                               </div>
                             );
                           })()}
-                          {message.content && !isGifOnlyMessage(message) && renderMessageBody(message, hoverTime)}
-                          {!isChainStart && (!message.content || message.content.startsWith("[[poll:")) && (
-                            <span className={`absolute bottom-1 ${isOwn && isChainEnd ? "right-10" : "right-2"} text-[10px] text-muted-foreground/60 opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none`}>
-                              {formatMessageTime(message.created_at)}
-                            </span>
-                          )}
+                          {message.content && !isGifOnlyMessage(message) && renderMessageBody(message)}
 
                         </div>
 

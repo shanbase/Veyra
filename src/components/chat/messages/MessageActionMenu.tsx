@@ -104,12 +104,16 @@ export function MessageActionMenu({
 
   useEffect(() => {
     if (!state) return;
+    let scrollTimer: number | null = null;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") onClose();
     };
     const onScroll = (event: Event) => {
       if (menuRef.current?.contains(event.target as Node)) return;
-      onClose();
+      // One-frame scroll anchoring from layout shifts near the cursor must
+      // not instantly dismiss the menu; only sustained scrolling closes it.
+      if (scrollTimer) window.clearTimeout(scrollTimer);
+      scrollTimer = window.setTimeout(onClose, 120);
     };
     window.addEventListener("keydown", onKey);
     window.addEventListener("scroll", onScroll, { capture: true, passive: true });
@@ -118,6 +122,7 @@ export function MessageActionMenu({
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("scroll", onScroll, { capture: true });
       window.removeEventListener("resize", onClose);
+      if (scrollTimer) window.clearTimeout(scrollTimer);
     };
   }, [state, onClose]);
 
