@@ -8,7 +8,7 @@ import {
   Select, SelectContent, SelectItem, SelectTrigger, SelectValue,
 } from "@/components/ui/select";
 import { toast } from "@/hooks/use-toast";
-import { Loader2, ImagePlus, Trash2, CalendarDays } from "lucide-react";
+import { Loader2, ImagePlus, Trash2, CalendarDays, Tag } from "lucide-react";
 import {
   updateServer, bannerGradientCss, type ServerDetail, type ServerChannel,
 } from "@/lib/chat/servers";
@@ -525,27 +525,45 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
             </div>
           </div>
 
-          <div className="space-y-3 border-t border-border pt-5">
-            <div>
-              <h3 className="font-semibold">Server Tag</h3>
-              <p className="mt-0.5 text-sm text-muted-foreground">
-                A tag your members can display next to their name — free for every server.
-                Members pick which server&apos;s tag to show from their settings.
-              </p>
+          <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4">
+            <div className="flex items-start gap-3">
+              <span className="grid h-9 w-9 flex-shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <Tag className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 className="font-semibold">Server Tag</h3>
+                <p className="mt-0.5 text-sm text-muted-foreground">
+                  A tag members can display next to their name — in chat, member lists, and on their
+                  profile. Members choose which server&apos;s tag to show from their settings.
+                </p>
+              </div>
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="server-tag-name">Name (up to 4 characters)</Label>
-              <Input
-                id="server-tag-name"
-                value={tagName}
-                disabled={!canEdit}
-                maxLength={4}
-                placeholder="WUMP"
-                className="h-10 w-32 uppercase tracking-widest"
-                onChange={(e) =>
-                  setTagName(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4))
-                }
-              />
+            <div className="grid items-end gap-3 sm:grid-cols-[auto_1fr]">
+              <div className="space-y-1.5">
+                <Label htmlFor="server-tag-name">Name (up to 4 characters)</Label>
+                <Input
+                  id="server-tag-name"
+                  value={tagName}
+                  disabled={!canEdit}
+                  maxLength={4}
+                  placeholder="WUMP"
+                  className="h-10 w-32 uppercase tracking-widest"
+                  onChange={(e) =>
+                    setTagName(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 4))
+                  }
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Preview — exactly as members see it</Label>
+                <div className="flex h-10 items-center gap-2 rounded-lg border border-dashed border-border bg-background/60 px-3">
+                  <span className="text-sm text-muted-foreground">you</span>
+                  {tagName ? (
+                    <ServerTagPill badge={tagBadge} name={tagName.toUpperCase()} color={tagColor} />
+                  ) : (
+                    <span className="text-xs italic text-muted-foreground">Type a name to preview the pill…</span>
+                  )}
+                </div>
+              </div>
             </div>
             <div className="space-y-1.5">
               <Label>Badge</Label>
@@ -602,6 +620,28 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
                     )}
                   </button>
                 ))}
+                <label
+                  title="Custom color"
+                  aria-label="Custom tag color"
+                  className={`relative flex h-9 w-10 cursor-pointer items-center justify-center overflow-hidden rounded-lg border border-dashed border-border bg-muted/40 text-[11px] text-muted-foreground transition-all hover:scale-105 ${
+                    tagColor && !TAG_COLORS.includes(tagColor) ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""
+                  }`}
+                  style={
+                    tagColor && !TAG_COLORS.includes(tagColor)
+                      ? { color: tagColor, backgroundColor: `color-mix(in srgb, ${tagColor} 18%, transparent)` }
+                      : undefined
+                  }
+                >
+                  +
+                  <input
+                    type="color"
+                    value={tagColor && /^#[0-9a-fA-F]{6}$/.test(tagColor) ? tagColor : "#5865F2"}
+                    disabled={!canEdit}
+                    onChange={(e) => setTagColor(e.target.value.toUpperCase())}
+                    className="absolute inset-0 cursor-pointer opacity-0"
+                    aria-label="Custom tag color"
+                  />
+                </label>
               </div>
             </div>
             {tagName && canEdit && (

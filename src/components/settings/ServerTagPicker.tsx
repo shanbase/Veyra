@@ -7,7 +7,8 @@ import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { listMyServers, type ServerSummary } from "@/lib/chat/servers";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
 import { toast } from "@/hooks/use-toast";
-import { Check, Loader2, Tag } from "lucide-react";
+import { Check, Loader2, Search, Tag } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
 
 function ServerIcon({ server }: { server: ServerSummary }) {
@@ -27,6 +28,7 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
   const { user } = useAuth();
   const [servers, setServers] = useState<ServerSummary[]>([]);
   const [tagServerId, setTagServerId] = useState<string | null>(null);
+  const [tagQuery, setTagQuery] = useState("");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -93,6 +95,35 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
             You&apos;re not in any servers yet.
           </p>
         ) : (
+          <div className="space-y-3">
+            {(() => {
+              const current = servers.find((s) => s.id === tagServerId);
+              return (
+                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2.5">
+                  <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Currently showing</span>
+                  {current?.tag_name ? (
+                    <>
+                      <ServerTagPill badge={current.tag_badge} name={current.tag_name} color={current.tag_color} />
+                      <span className="text-sm text-muted-foreground">from {current.name}</span>
+                    </>
+                  ) : (
+                    <span className="text-sm text-muted-foreground">No tag — your name shows plain.</span>
+                  )}
+                </div>
+              );
+            })()}
+            {servers.length > 3 && (
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={tagQuery}
+                  onChange={(e) => setTagQuery(e.target.value)}
+                  placeholder="Search your servers…"
+                  className="pl-9"
+                  aria-label="Search servers for a tag"
+                />
+              </div>
+            )}
           <div className="space-y-1.5">
             <button
               type="button"
@@ -106,7 +137,9 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
               <span className="flex-1 text-sm font-medium">No tag</span>
               {!tagServerId && <Check className="h-4 w-4 text-primary" />}
             </button>
-            {servers.map((server) => {
+            {servers
+              .filter((server) => !tagQuery.trim() || server.name.toLowerCase().includes(tagQuery.trim().toLowerCase()))
+              .map((server) => {
               const selected = tagServerId === server.id;
               const hasTag = !!server.tag_name;
               return (
@@ -137,6 +170,7 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
                 </button>
               );
             })}
+          </div>
           </div>
         )}
       </CardContent>

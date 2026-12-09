@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Link2, Music } from "lucide-react";
+import { ExternalLink, Music } from "lucide-react";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { SignedChatImage } from "@/components/chat/media/SignedChatImage";
 import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
@@ -17,6 +17,7 @@ import { BadgeBar } from "@/components/profile/BadgeBar";
 import { ProfileSongDisc } from "@/components/profile/ProfileSongDisc";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
 import { hexLuminance, hexToRgba, mixHex } from "@/lib/chat/profileGradient";
+import { linkIconForUrl } from "@/lib/chat/profileLinks";
 import type { ProfileGradient } from "@/components/settings/GradientCard";
 
 export interface ProfilePreviewLink {
@@ -101,17 +102,20 @@ export function ProfileCardPreview({ data }: { data: ProfilePreviewData }) {
       case "links":
         return data.links.length ? (
           <div key="links" className="mt-4 w-full space-y-1.5">
-            {data.links.map((link) => (
-              <span
-                key={link.id}
-                className="flex items-center gap-2 text-sm text-primary break-all"
-                style={mutedTextColor ? { color: mutedTextColor } : undefined}
-              >
-                <Link2 className="h-3.5 w-3.5 flex-shrink-0" />
-                <span className="font-medium">{link.label}</span>
-                <span className="truncate text-xs opacity-70">{link.url.replace(/^https?:\/\//, "")}</span>
-              </span>
-            ))}
+            {data.links.map((link) => {
+              const Icon = linkIconForUrl(link.url);
+              return (
+                <span
+                  key={link.id}
+                  className="flex items-center gap-2.5 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-sm"
+                  style={baseStyle}
+                >
+                  <Icon className="h-4 w-4 flex-shrink-0" />
+                  <span className="min-w-0 flex-1 truncate font-medium">{link.label}</span>
+                  <ExternalLink className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
+                </span>
+              );
+            })}
           </div>
         ) : null;
       case "interests":

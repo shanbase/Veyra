@@ -13,7 +13,7 @@ export function ServerTagPill({ badge, name, color, className }: ServerTagPillPr
   return (
     <span
       title={`Server tag ${name}`}
-      className={`inline-flex max-w-[120px] flex-shrink-0 items-center gap-1 rounded px-1.5 py-px text-[10px] font-bold leading-tight ${
+      className={`inline-flex max-w-[140px] flex-shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold leading-tight shadow-sm ${
         color ? "" : "bg-muted/70 text-muted-foreground"
       } ${className ?? ""}`}
       style={
@@ -21,6 +21,7 @@ export function ServerTagPill({ badge, name, color, className }: ServerTagPillPr
           ? {
               color,
               backgroundColor: `color-mix(in srgb, ${color} 18%, transparent)`,
+              border: `1px solid color-mix(in srgb, ${color} 38%, transparent)`,
             }
           : undefined
       }

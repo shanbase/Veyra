@@ -63,6 +63,15 @@ export function registerAccountAuthRoutes(app) {
     const passwordOk = await passwordMatches(String(req.body?.password || ''), user?.password_hash || DUMMY_PASSWORD_HASH);
     if (!user || !passwordOk) return res.status(401).json({ error: 'Email or password is incorrect.' });
     if (!user.email_verified_at) return res.status(403).json({ error: 'Please confirm your email before signing in.' });
+    const [profileRows] = await pool.execute('SELECT status FROM profiles WHERE id = ? LIMIT 1', [user.id]);
+    const accountStatus = profileRows[0]?.status || null;
+    if (accountStatus === 'deleted' || accountStatus === 'blocked' || accountStatus === 'suspended') {
+      return res.status(403).json({ error: 'This account is unavailable.' });
+    }
+    // Self-disabled accounts reactivate simply by signing in again.
+    if (accountStatus === 'disabled') {
+      await pool.execute('UPDATE profiles SET status = NULL WHERE id = ?', [user.id]);
+    }
     await createSession(user.id, res);
     res.json({ ok: true });
   });
@@ -186,5 +195,135 @@ export function registerAccountAuthRoutes(app) {
       res.clearCookie(COOKIE, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
     }
     res.json({ ok: true });
+  });
+
+  app.post('/api/auth/change-email', authenticateRequest, async (req, res) => {
+    if (!await allowRequest(req, res, 'change-email', 5, 60 * 60 * 1000)) return;
+    const email = normalizeEmail(req.body?.email);
+    if (!email.includes('@') || email.length > 320) return res.status(400).json({ error: 'Enter a valid email address.' });
+    const [rows] = await pool.execute('SELECT email, password_hash FROM auth_users WHERE id = ? LIMIT 1', [req.user.id]);
+    const current = rows[0];
+    if (!current) return res.status(404).json({ error: 'Account not found.' });
+    if (email === current.email) return res.status(400).json({ error: 'That is already the email on this account.' });
+    if (!(await passwordMatches(String(req.body?.current_password || ''), current.password_hash || ''))) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+    const [dup] = await pool.execute('SELECT id FROM auth_users WHERE email = ? AND id <> ? LIMIT 1', [email, req.user.id]);
+    if (dup.length) return res.status(409).json({ error: 'That email is already in use.' });
+    // Send the confirmation before swapping the address: if mail fails the
+    // account stays on the old email instead of ending up unverified.
+    try { await createEmailToken(req.user.id, email, 'confirm'); }
+    catch (error) {
+      console.error('Change-email confirmation failed:', error);
+      return res.status(502).json({ error: 'Could not send a confirmation email to the new address. Nothing was changed.' });
+    }
+    await pool.execute('UPDATE auth_users SET email = ?, email_verified_at = NULL WHERE id = ?', [email, req.user.id]);
+    const [stale] = await pool.execute('SELECT token_hash FROM auth_sessions WHERE user_id = ?', [req.user.id]);
+    await pool.execute('DELETE FROM auth_sessions WHERE user_id = ?', [req.user.id]);
+    await invalidateSessionHashes(...stale.map((row) => row.token_hash));
+    res.clearCookie(COOKIE, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
+    res.json({ ok: true, message: 'Confirmation sent to your new email. Verify it, then sign in.' });
+  });
+
+  const revokeAllSessions = async (userId) => {
+    const [stale] = await pool.execute('SELECT token_hash FROM auth_sessions WHERE user_id = ?', [userId]);
+    await pool.execute('DELETE FROM auth_sessions WHERE user_id = ?', [userId]);
+    await invalidateSessionHashes(...stale.map((row) => row.token_hash));
+  };
+
+  app.post('/api/auth/account/disable', authenticateRequest, async (req, res) => {
+    if (!await allowRequest(req, res, 'account-disable', 5, 60 * 60 * 1000)) return;
+    const [rows] = await pool.execute('SELECT password_hash FROM auth_users WHERE id = ? LIMIT 1', [req.user.id]);
+    if (!(await passwordMatches(String(req.body?.current_password || ''), rows[0]?.password_hash || ''))) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+    await pool.execute("UPDATE profiles SET status = 'disabled' WHERE id = ?", [req.user.id]);
+    await revokeAllSessions(req.user.id);
+    res.clearCookie(COOKIE, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
+    res.json({ ok: true, message: 'Account disabled. Sign in with your password any time to reactivate it.' });
+  });
+
+  app.post('/api/auth/account/delete', authenticateRequest, async (req, res) => {
+    if (!await allowRequest(req, res, 'account-delete', 3, 60 * 60 * 1000)) return;
+    if (String(req.body?.confirmation || '') !== 'DELETE') {
+      return res.status(400).json({ error: 'Type DELETE to confirm account deletion.' });
+    }
+    const [rows] = await pool.execute('SELECT password_hash FROM auth_users WHERE id = ? LIMIT 1', [req.user.id]);
+    if (!(await passwordMatches(String(req.body?.current_password || ''), rows[0]?.password_hash || ''))) {
+      return res.status(400).json({ error: 'Current password is incorrect.' });
+    }
+    const userId = req.user.id;
+    const shortId = userId.replace(/-/g, '').slice(0, 8);
+    const connection = await pool.getConnection();
+    let staleHashes = [];
+    try {
+      await connection.beginTransaction();
+      const [stale] = await connection.execute('SELECT token_hash FROM auth_sessions WHERE user_id = ?', [userId]);
+      staleHashes = stale.map((row) => row.token_hash);
+      // Tombstone the profile instead of hard-deleting rows: messages and
+      // DM history keep a stable author that renders as "Deleted User",
+      // and no FK cascades take other people's data with them.
+      await connection.execute(
+        `UPDATE profiles SET
+           status = 'deleted',
+           username = ?,
+           display_name = 'Deleted User',
+           avatar_url = NULL,
+           banner_url = NULL,
+           banner_gradient = NULL,
+           banner_media_kind = 'image',
+           banner_media_duration_ms = NULL,
+           bio = NULL,
+           pronouns = NULL,
+           custom_status_text = NULL,
+           custom_status_emoji = NULL,
+           custom_status_set_at = NULL,
+           custom_status_expires_at = NULL,
+           interests = NULL,
+           languages_spoken = NULL,
+           profile_song = NULL,
+           profile_layout = NULL,
+           badges = NULL,
+           tag_server_id = NULL,
+           allow_friend_requests = FALSE,
+           allow_message_requests = FALSE
+         WHERE id = ?`,
+        [`deleted-${shortId}`, userId],
+      );
+      await connection.execute(
+        'UPDATE auth_users SET email = ?, password_hash = ?, email_verified_at = NULL WHERE id = ?',
+        [`deleted-${shortId}@deleted.invalid`, DUMMY_PASSWORD_HASH, userId],
+      );
+      const deletes = [
+        ['DELETE FROM auth_sessions WHERE user_id = ?', [userId]],
+        ['DELETE FROM auth_native_codes WHERE user_id = ?', [userId]],
+        ['DELETE FROM auth_email_tokens WHERE user_id = ?', [userId]],
+        ['DELETE FROM auth_identities WHERE user_id = ?', [userId]],
+        ['DELETE FROM native_push_tokens WHERE user_id = ?', [userId]],
+        ['DELETE FROM profile_links WHERE user_id = ?', [userId]],
+        ['DELETE FROM profile_friend_codes WHERE user_id = ?', [userId]],
+        ['DELETE FROM notification_preferences WHERE user_id = ?', [userId]],
+        ['DELETE FROM notification_digest_state WHERE user_id = ?', [userId]],
+        ['DELETE FROM user_notifications WHERE user_id = ?', [userId]],
+        ['DELETE FROM pinned_conversations WHERE user_id = ?', [userId]],
+        ['DELETE FROM user_server_state WHERE user_id = ?', [userId]],
+        ['DELETE FROM user_roles WHERE user_id = ?', [userId]],
+        ['DELETE FROM server_members WHERE user_id = ?', [userId]],
+        ['DELETE FROM conversation_members WHERE user_id = ? AND conversation_id IN (SELECT id FROM conversations WHERE server_id IS NOT NULL)', [userId]],
+        ['DELETE FROM friend_requests WHERE sender_id = ? OR receiver_id = ?', [userId, userId]],
+        ['DELETE FROM blocked_users WHERE blocker_id = ? OR blocked_id = ?', [userId, userId]],
+        ['DELETE FROM ignored_users WHERE ignorer_id = ? OR ignored_id = ?', [userId, userId]],
+      ];
+      for (const [sql, args] of deletes) await connection.execute(sql, args);
+      await connection.commit();
+    } catch (error) {
+      await connection.rollback();
+      throw error;
+    } finally {
+      connection.release();
+    }
+    await invalidateSessionHashes(...staleHashes);
+    res.clearCookie(COOKIE, { httpOnly: true, secure: process.env.NODE_ENV === 'production', sameSite: 'lax', path: '/' });
+    res.json({ ok: true, message: 'Account deleted.' });
   });
 }

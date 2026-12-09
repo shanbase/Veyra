@@ -15,7 +15,7 @@ import { CustomStatusBubble } from "@/components/chat/CustomStatusBubble";
 import { stripBioHeadings } from "@/lib/chat/bio";
 import { useAuth } from "@/hooks/useAuth";
 import { toast } from "sonner";
-import { Loader2, MessageSquare, UserPlus, UserCheck, UserX, Clock, Check, Ban, ShieldOff, Link2, Music, Bell, BellOff } from "lucide-react";
+import { Loader2, MessageSquare, UserPlus, UserCheck, UserX, Clock, Check, Ban, ShieldOff, ExternalLink, Music, Bell, BellOff } from "lucide-react";
 import {
   parseLanguages,
   parseProfileLayout,
@@ -30,6 +30,7 @@ import { ProfileDialogSkeleton } from "@/components/Skeletons";
 import { resolveProfileBadges } from "@/lib/chat/badges";
 import { BadgeBar } from "@/components/profile/BadgeBar";
 import { ServerTagPill } from "@/components/chat/ServerTagPill";
+import { linkIconForUrl } from "@/lib/chat/profileLinks";
 import { hexLuminance, hexToRgb, hexToRgba, mixHex } from "@/lib/chat/profileGradient";
 
 interface UserProfileDialogProps {
@@ -366,20 +367,23 @@ export function UserProfileDialog({ userId, onOpenChange }: UserProfileDialogPro
       case "links":
         return links.length ? (
           <div key="links" className="mt-4 w-full space-y-1.5">
-            {links.map((link) => (
-              <a
-                key={link.id}
-                href={link.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="flex items-center gap-2 text-sm text-primary hover:underline break-all"
-                style={mutedTextColor ? { color: mutedTextColor } : undefined}
-              >
-                <Link2 className="h-3.5 w-3.5 flex-shrink-0" />
-                <span className="font-medium">{link.label}</span>
-                <span className="truncate text-xs opacity-70">{link.url.replace(/^https?:\/\//, "")}</span>
-              </a>
-            ))}
+            {links.map((link) => {
+              const Icon = linkIconForUrl(link.url);
+              return (
+                <a
+                  key={link.id}
+                  href={link.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center gap-2.5 rounded-lg border border-border/60 bg-muted/40 px-3 py-2 text-sm transition-colors hover:bg-muted/70"
+                  style={baseStyle}
+                >
+                  <Icon className="h-4 w-4 flex-shrink-0" />
+                  <span className="min-w-0 flex-1 truncate font-medium">{link.label}</span>
+                  <ExternalLink className="h-3.5 w-3.5 flex-shrink-0 opacity-50" />
+                </a>
+              );
+            })}
           </div>
         ) : null;
       case "interests":

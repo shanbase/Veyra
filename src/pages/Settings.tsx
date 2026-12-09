@@ -10,9 +10,9 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, Camera, Eye, SlidersHorizontal, Sparkles, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search, Bell } from "lucide-react";
-import PasswordSettings from "@/components/settings/PasswordSettings";
+import { ArrowLeft, Camera, Eye, KeyRound, SlidersHorizontal, Sparkles, User, Palette, Shield, Settings2, Search, Bell } from "lucide-react";
 import PrivacySettings from "@/components/settings/PrivacySettings";
+import { AccountSettings } from "@/components/settings/AccountSettings";
 import { ProfileDetailsEditor, type ProfileDetailsPreview } from "@/components/settings/ProfileDetailsEditor";
 import { ProfileCardPreview, type ProfilePreviewData } from "@/components/profile/ProfileCardPreview";
 import {
@@ -159,8 +159,11 @@ export default function Settings() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [activeSection, setActiveSectionState] = useState(() => {
     const fromUrl = searchParams.get("section");
-    const valid = ["profile", "username", "about", "appearance", "notifications", "privacy", "session"];
-    return fromUrl && valid.includes(fromUrl) ? fromUrl : "profile";
+    // Legacy deep links: About folded into Profile; Username/Session into Account.
+    const legacy: Record<string, string> = { about: "profile", username: "account", session: "account" };
+    const section = fromUrl ? legacy[fromUrl] ?? fromUrl : null;
+    const valid = ["profile", "account", "appearance", "notifications", "privacy"];
+    return section && valid.includes(section) ? section : "profile";
   });
   const setActiveSection = (sectionId: string) => {
     setActiveSectionState(sectionId);
@@ -638,14 +641,15 @@ export default function Settings() {
     { section: "profile", anchor: "settings-server-tag", label: "Server tags", keywords: "server tag tags badge altr display name pill" },
     { section: "profile", anchor: "settings-friend-code", label: "Friend code", keywords: "friend code add friend qr link" },
     { section: "profile", anchor: "settings-gradient", label: "Profile gradient", keywords: "gradient color colors profile card" },
-    { section: "username", anchor: "settings-username", label: "Username", keywords: "username name change handle" },
-    { section: "about", anchor: "settings-about", label: "Bio & pronouns", keywords: "bio about pronouns about me description" },
+    { section: "account", anchor: "settings-username", label: "Username", keywords: "username name change handle" },
+    { section: "account", anchor: "settings-email", label: "Email address", keywords: "email change email address account login" },
+    { section: "profile", anchor: "settings-about", label: "Bio & pronouns", keywords: "bio about pronouns about me description" },
     { section: "appearance", anchor: "settings-appearance", label: "Appearance", keywords: "theme appearance dark light color font mode" },
     { section: "notifications", anchor: "settings-notifications", label: "Notifications", keywords: "notifications push alerts digest mentions desktop mobile ping firebase" },
-    { section: "privacy", anchor: "settings-password", label: "Password", keywords: "password change security login credential" },
+    { section: "account", anchor: "settings-password", label: "Password", keywords: "password change security login credential" },
     { section: "privacy", anchor: "settings-requests", label: "Friend & message requests", keywords: "friend requests message requests privacy allow who can contact" },
     { section: "privacy", anchor: "settings-blocked", label: "Blocked & ignored users", keywords: "block ignored unblock unignore banned mute people" },
-    { section: "session", anchor: "settings-session", label: "Session & sign out", keywords: "session sign out logout devices updates app version" },
+    { section: "account", anchor: "settings-sessions", label: "Active sessions & sign out", keywords: "session sign out logout devices updates app version reactivate disable delete account" },
   ];
 
   const settingsSearchResults = (() => {
@@ -669,6 +673,7 @@ export default function Settings() {
     { anchor: "settings-avatar", label: "Avatar" },
     { anchor: "settings-details", label: "Details & music" },
     { anchor: "settings-banner", label: "Banner" },
+    { anchor: "settings-about", label: "About" },
     { anchor: "settings-server-tag", label: "Server tags" },
     { anchor: "settings-friend-code", label: "Friend code" },
     { anchor: "settings-gradient", label: "Gradient" },
@@ -730,6 +735,21 @@ export default function Settings() {
             <ProfileDetailsEditor onPreviewChange={setDetailsPreview} />
           </div>
 
+          <div id="settings-about" className="scroll-mt-4">
+            <AboutCard
+              bio={bio}
+              pronouns={pronouns}
+              currentBio={currentBio}
+              currentPronouns={currentPronouns}
+              saving={savingAbout}
+              showPreview={showBioPreview}
+              onBioChange={setBio}
+              onPronounsChange={setPronouns}
+              onTogglePreview={() => setShowBioPreview((v) => !v)}
+              onSave={handleAboutSave}
+            />
+          </div>
+
           <GroupLabel icon={Sparkles} label="Extras" />
           <div className="grid items-stretch gap-6 lg:grid-cols-2">
             <div id="settings-gradient" className="scroll-mt-4 min-w-0">
@@ -755,44 +775,31 @@ export default function Settings() {
       ),
     },
     {
-      id: "username",
-      label: "Username",
-      icon: AtSign,
+      id: "account",
+      label: "Account",
+      icon: KeyRound,
       content: (
         <div className="space-y-6">
           <div id="settings-username" className="scroll-mt-4">
-          <UsernameCard
-            username={username}
-            currentUsername={currentUsername}
-            saving={loading}
-            cooldownLabel={usernameRemaining > 0 ? formatRemaining(usernameRemaining) : null}
-            cooldownHint="Can be changed once every 5 minutes."
-            onUsernameChange={setUsername}
-            onSave={handleUsernameChange}
-          />
+            <UsernameCard
+              username={username}
+              currentUsername={currentUsername}
+              saving={loading}
+              cooldownLabel={usernameRemaining > 0 ? formatRemaining(usernameRemaining) : null}
+              cooldownHint="Can be changed once every 5 minutes."
+              onUsernameChange={setUsername}
+              onSave={handleUsernameChange}
+            />
           </div>
-        </div>
-      ),
-    },
-    {
-      id: "about",
-      label: "About",
-      icon: PenLine,
-      content: (
-        <div className="space-y-6">
-          <div id="settings-about" className="scroll-mt-4">
-          <AboutCard
-            bio={bio}
-            pronouns={pronouns}
-            currentBio={currentBio}
-            currentPronouns={currentPronouns}
-            saving={savingAbout}
-            showPreview={showBioPreview}
-            onBioChange={setBio}
-            onPronounsChange={setPronouns}
-            onTogglePreview={() => setShowBioPreview((v) => !v)}
-            onSave={handleAboutSave}
-          />
+          <AccountSettings />
+          <div id="settings-session" className="scroll-mt-4 space-y-6">
+            <SessionCard
+              showUpdates={isNativeVeyraApp()}
+              shellVersion={shellVersion}
+              checkingUpdates={checkingUpdates}
+              onCheckUpdates={handleCheckUpdates}
+              onSignOut={handleSignOut}
+            />
           </div>
         </div>
       ),
@@ -827,34 +834,13 @@ export default function Settings() {
       icon: Shield,
       content: (
         <div className="space-y-6">
-          <div id="settings-password" className="scroll-mt-4">
-            <PasswordSettings />
-          </div>
           <PrivacySettings />
-        </div>
-      ),
-    },
-    {
-      id: "session",
-      label: "Session",
-      icon: MonitorSmartphone,
-      content: (
-        <div className="space-y-6">
-          <div id="settings-session" className="scroll-mt-4">
-          <SessionCard
-            showUpdates={isNativeVeyraApp()}
-            shellVersion={shellVersion}
-            checkingUpdates={checkingUpdates}
-            onCheckUpdates={handleCheckUpdates}
-            onSignOut={handleSignOut}
-          />
-          </div>
         </div>
       ),
     },
   ];
 
-  const showPreviewRail = ["profile", "username", "about"].includes(activeSection);
+  const showPreviewRail = ["profile", "account"].includes(activeSection);
   const previewData: ProfilePreviewData = {
     username: username || currentUsername,
     displayName: username || previewMeta.displayName,

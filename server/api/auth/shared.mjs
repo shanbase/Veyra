@@ -159,13 +159,18 @@ export async function authenticateRequest(req, res, next) {
       return next();
     }
     const [rows] = await pool.execute(
-      `SELECT u.id, u.email, u.email_verified_at, p.username, p.display_name, p.avatar_url, s.expires_at
+      `SELECT u.id, u.email, u.email_verified_at, p.username, p.display_name, p.avatar_url, p.status AS account_status, s.expires_at
        FROM auth_sessions s JOIN auth_users u ON u.id = s.user_id
        JOIN profiles p ON p.id = u.id
        WHERE s.token_hash = ? AND s.expires_at > UTC_TIMESTAMP(3) AND u.email_verified_at IS NOT NULL LIMIT 1`,
       [tokenHash],
     );
     if (!rows.length) return res.status(401).json({ error: 'Invalid or expired session.' });
+    // Disabled/deleted accounts lose API access everywhere, even with a
+    // live session row (disable/delete also revoke sessions outright).
+    if (rows[0].account_status && rows[0].account_status !== 'active') {
+      return res.status(401).json({ error: 'This account is unavailable.' });
+    }
     await cacheSessionRow(tokenHash, rows[0]);
     req.user = { ...rows[0], user_metadata: { username: rows[0].username, display_name: rows[0].display_name } };
     next();

@@ -8,6 +8,7 @@ import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
 
 const BIO_MAX = 500;
 const PRONOUNS_MAX = 30;
+const PRONOUN_PRESETS = ["he/him", "she/her", "they/them", "he/they", "she/they", "they/he", "any pronouns", "it/its"];
 
 interface AboutCardProps {
   bio: string;
@@ -39,10 +40,30 @@ export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, 
       <CardContent className="space-y-5">
         <div className="space-y-2">
           <label className="text-sm font-medium">Pronouns</label>
+          <div className="flex flex-wrap gap-1.5">
+            {PRONOUN_PRESETS.map((preset) => {
+              const active = pronouns === preset;
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  onClick={() => onPronounsChange(active ? "" : preset)}
+                  aria-pressed={active}
+                  className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${
+                    active
+                      ? "border-primary bg-primary text-primary-foreground"
+                      : "border-border bg-background hover:border-primary/60 hover:text-primary"
+                  }`}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+          </div>
           <Input
             value={pronouns}
             onChange={(e) => onPronounsChange(e.target.value.slice(0, PRONOUNS_MAX))}
-            placeholder="e.g. she/her, he/him, they/them"
+            placeholder="…or type your own, e.g. xe/xem"
             maxLength={PRONOUNS_MAX}
           />
           <p className="text-xs text-muted-foreground text-right">

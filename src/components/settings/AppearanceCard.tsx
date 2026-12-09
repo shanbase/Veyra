@@ -28,14 +28,30 @@ export function AppearanceCard() {
                 key={option.value}
                 type="button"
                 onClick={() => setTheme(option.value)}
-                className={`flex flex-col items-center gap-2 rounded-lg border p-4 transition-colors ${
+                aria-pressed={active}
+                className={`flex flex-col items-stretch gap-2.5 rounded-lg border p-3 transition-colors ${
                   active
                     ? "border-primary bg-primary/10 text-primary"
                     : "border-border hover:bg-muted/50"
                 }`}
               >
-                <Icon className="h-5 w-5" />
-                <span className="text-sm font-medium">{option.label}</span>
+                <span
+                  aria-hidden="true"
+                  className={`flex h-12 w-full flex-col justify-end gap-1 overflow-hidden rounded-md border p-1.5 ${
+                    option.value === "light"
+                      ? "border-black/10 bg-zinc-100"
+                      : option.value === "dark"
+                        ? "border-white/10 bg-zinc-900"
+                        : "border-border bg-gradient-to-r from-zinc-100 to-zinc-900"
+                  }`}
+                >
+                  <span className={`h-1.5 w-3/4 rounded-full ${option.value === "light" ? "bg-zinc-800/70" : "bg-white/70"}`} />
+                  <span className={`h-1.5 w-1/2 rounded-full ${option.value === "light" ? "bg-zinc-800/40" : "bg-white/40"}`} />
+                </span>
+                <span className="flex items-center justify-center gap-1.5 text-sm font-medium">
+                  <Icon className="h-4 w-4" />
+                  {option.label}
+                </span>
               </button>
             );
           })}
