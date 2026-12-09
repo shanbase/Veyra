@@ -91,9 +91,14 @@ export default function FriendsPage({ onBack }: { onBack?: () => void }) {
     const map = new Map<string, FriendProfile>();
     for (const p of (profiles ?? []) as FriendProfile[]) map.set(p.id, p);
     setProfilesById(map);
+    // Dedupe by friend id: reciprocal accepted rows (both directions stored
+    // as separate accepted requests) would otherwise render the same person
+    // twice in the Online list and Active Now.
+    const friendIds = new Set<string>();
+    for (const r of accepted) friendIds.add(r.sender_id === user.id ? r.receiver_id : r.sender_id);
     setFriends(
-      accepted
-        .map((r) => map.get(r.sender_id === user.id ? r.receiver_id : r.sender_id))
+      [...friendIds]
+        .map((id) => map.get(id))
         .filter((p): p is FriendProfile => Boolean(p)),
     );
     setLoading(false);
