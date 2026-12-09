@@ -18,7 +18,7 @@ interface BannerCardProps {
 export function BannerCard({ bannerUrl, mediaKind, uploading, cooldownLabel, cooldownHint, inputRef, onFileChange, onPick }: BannerCardProps) {
   const locked = !!cooldownLabel;
   return (
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <ImageIcon className="h-5 w-5" />
@@ -26,7 +26,7 @@ export function BannerCard({ bannerUrl, mediaKind, uploading, cooldownLabel, coo
         </CardTitle>
         <CardDescription>Shown at the top of your profile</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-1 flex-col">
         <div
           className={`relative w-full aspect-[2/1] rounded-lg overflow-hidden border border-border bg-muted transition-opacity ${
             locked ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:opacity-90"
@@ -56,11 +56,10 @@ export function BannerCard({ bannerUrl, mediaKind, uploading, cooldownLabel, coo
             className="hidden"
           />
         </div>
-        <div className="text-sm text-muted-foreground mt-3">
-          <p>Recommended ratio 2:1. Images can be cropped and zoomed (GIFs stay animated); MP4/WebM videos up to 5 seconds play muted on your profile.</p>
-          <p>Max file size: {MAX_UPLOAD_SIZE_LABEL}</p>
+        <div className="mt-3 text-xs leading-relaxed text-muted-foreground">
+          <p>2:1 crop · GIFs stay animated · MP4/WebM up to 5s, muted · max {MAX_UPLOAD_SIZE_LABEL}</p>
           {cooldownLabel ? (
-            <p className="text-amber-500 mt-1">Available again in {cooldownLabel}</p>
+            <p className="mt-1 text-amber-500">Available again in {cooldownLabel}</p>
           ) : (
             <p className="mt-1">{cooldownHint}</p>
           )}

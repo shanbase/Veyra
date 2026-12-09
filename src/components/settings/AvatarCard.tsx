@@ -19,15 +19,15 @@ interface AvatarCardProps {
 export function AvatarCard({ avatarUrl, username, uploading, cooldownLabel, cooldownHint, inputRef, onFileChange, onPick }: AvatarCardProps) {
   const locked = !!cooldownLabel;
   return (
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Camera className="h-5 w-5" />
           Profile Picture
         </CardTitle>
-        <CardDescription>Click on your avatar to change it</CardDescription>
+        <CardDescription>Click your avatar to change it</CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-1 flex-col justify-center">
         <div className="flex items-center gap-6">
           <div className="relative">
             <Avatar
@@ -55,8 +55,7 @@ export function AvatarCard({ avatarUrl, username, uploading, cooldownLabel, cool
             />
           </div>
           <div className="text-sm text-muted-foreground">
-            <p>You'll be able to crop and zoom before saving</p>
-            <p>Max file size: {MAX_UPLOAD_SIZE_LABEL}</p>
+            <p>Crop &amp; zoom before saving · max {MAX_UPLOAD_SIZE_LABEL}</p>
             {cooldownLabel ? (
               <p className="text-amber-500 mt-1">Available again in {cooldownLabel}</p>
             ) : (

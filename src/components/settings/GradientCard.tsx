@@ -49,7 +49,7 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
 
   return (
     <>
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Palette className="h-5 w-5" />
@@ -59,7 +59,7 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
           Adds a gradient color to your profile card. Off by default.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="flex flex-1 flex-col space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <p className="text-sm font-medium">Enable gradient</p>
@@ -119,7 +119,7 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
           </div>
         </div>
 
-        <div className={`grid grid-cols-2 gap-3 ${gradient.enabled ? "" : "opacity-50 pointer-events-none"}`}>
+        <div className={`mt-auto grid grid-cols-2 gap-3 ${gradient.enabled ? "" : "opacity-50 pointer-events-none"}`}>
           <div className="space-y-2">
             <label className="text-sm font-medium">First color</label>
             <div className="flex items-center gap-2">

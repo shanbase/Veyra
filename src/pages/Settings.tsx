@@ -10,7 +10,7 @@ import { Button } from "@/components/ui/button";
 import { toast } from "@/hooks/use-toast";
 import { exceedsMaxUploadSize, MAX_UPLOAD_SIZE_BYTES, MAX_UPLOAD_SIZE_LABEL } from "@/lib/media/uploadLimits";
 import { cn } from "@/lib/utils";
-import { ArrowLeft, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search, Bell } from "lucide-react";
+import { ArrowLeft, Camera, Eye, SlidersHorizontal, Sparkles, User, AtSign, PenLine, Palette, Shield, MonitorSmartphone, Settings2, Search, Bell } from "lucide-react";
 import PasswordSettings from "@/components/settings/PasswordSettings";
 import PrivacySettings from "@/components/settings/PrivacySettings";
 import { ProfileDetailsEditor, type ProfileDetailsPreview } from "@/components/settings/ProfileDetailsEditor";
@@ -114,6 +114,18 @@ const formatRemaining = (ms: number) => {
   const r = s % 60;
   return m > 0 ? `${m}m ${r}s` : `${r}s`;
 };
+
+function GroupLabel({ icon: Icon, label }: { icon: typeof Camera; label: string }) {
+  return (
+    <div className="flex items-center gap-3 pt-2">
+      <span className="grid h-7 w-7 flex-shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+        <Icon className="h-4 w-4" />
+      </span>
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <span className="h-px flex-1 bg-border/60" />
+    </div>
+  );
+}
 
 export default function Settings() {
   const navigate = useNavigate();
@@ -671,7 +683,7 @@ export default function Settings() {
         profileSkeleton
       ) : (
         <div className="space-y-6">
-          <div className="flex flex-wrap gap-1.5">
+          <div className="sticky top-0 z-10 -mx-1 flex flex-wrap gap-1.5 bg-background/85 px-1 py-2 backdrop-blur-sm">
             {PROFILE_JUMPS.map((jump) => (
               <button
                 key={jump.anchor}
@@ -684,8 +696,8 @@ export default function Settings() {
             ))}
           </div>
 
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Media</p>
-          <div className="grid items-start gap-6 lg:grid-cols-2">
+          <GroupLabel icon={Camera} label="Media" />
+          <div className="grid items-stretch gap-6 lg:grid-cols-2">
             <div id="settings-avatar" className="scroll-mt-4 min-w-0">
               <AvatarCard
                 avatarUrl={avatarUrl}
@@ -713,13 +725,13 @@ export default function Settings() {
             </div>
           </div>
 
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Profile details</p>
+          <GroupLabel icon={SlidersHorizontal} label="Profile details" />
           <div id="settings-details" className="scroll-mt-4">
             <ProfileDetailsEditor onPreviewChange={setDetailsPreview} />
           </div>
 
-          <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Extras</p>
-          <div className="grid items-start gap-6 lg:grid-cols-2">
+          <GroupLabel icon={Sparkles} label="Extras" />
+          <div className="grid items-stretch gap-6 lg:grid-cols-2">
             <div id="settings-gradient" className="scroll-mt-4 min-w-0">
               <GradientCard
                 gradient={gradient}
@@ -983,20 +995,32 @@ export default function Settings() {
       {/* Content pane */}
       <div className="flex-1 min-w-0 min-h-0 overflow-y-auto">
         {showPreviewRail ? (
-          <div className="mx-auto flex w-full max-w-[1500px] items-start gap-6 px-4 py-6 sm:px-6 sm:py-8">
-            <div className="min-w-0 flex-1">
+          <div className="mx-auto flex w-full max-w-[1400px] items-start gap-8 px-4 py-6 sm:px-6">
+            <div className="settings-pane min-w-0 w-full max-w-[920px] flex-1 [&_h3]:text-lg [&_h3_svg]:h-[18px] [&_h3_svg]:w-[18px]">
               {SECTIONS.find((section) => section.id === activeSection)?.content}
             </div>
             <aside className="sticky top-6 hidden w-[320px] flex-shrink-0 xl:block 2xl:w-[360px]" aria-label="Profile preview">
-              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live preview</p>
-              <ProfileCardPreview data={previewData} />
+              <div className="mb-2 flex items-center gap-2">
+                <Eye className="h-4 w-4 text-muted-foreground" />
+                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Live preview</p>
+                <span className="ml-auto flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                  <span className="relative flex h-2 w-2">
+                    <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-emerald-400 opacity-60" />
+                    <span className="relative inline-flex h-2 w-2 rounded-full bg-emerald-500" />
+                  </span>
+                  Live
+                </span>
+              </div>
+              <div className="rounded-2xl shadow-2xl shadow-black/50">
+                <ProfileCardPreview data={previewData} />
+              </div>
               <p className="mt-2 text-xs text-muted-foreground">
                 Updates as you edit — this is exactly what visitors see. It stays here while you scroll.
               </p>
             </aside>
           </div>
         ) : (
-          <div className="max-w-3xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
+          <div className="settings-pane mx-auto max-w-3xl px-4 py-6 sm:px-6 [&_h3]:text-lg [&_h3_svg]:h-[18px] [&_h3_svg]:w-[18px]">
             {SECTIONS.find((section) => section.id === activeSection)?.content}
           </div>
         )}

@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
-import { AlignLeft, ArrowDown, ArrowUp, AtSign, Award, Disc3, Facebook, Gamepad2, Github, Globe, GripVertical, Instagram, Languages as LanguagesIcon, Link2, Linkedin, ListMusic, Loader2, MessageCircle, MessageSquare, Music, Music2, Plus, Search, Sparkles, Tags, Trash2, Twitch, Twitter, Users, X, Youtube, type LucideIcon } from "lucide-react";
+import { AlignLeft, ArrowDown, ArrowUp, AtSign, Award, Check, Disc3, Facebook, Gamepad2, Github, Globe, GripVertical, Instagram, Languages as LanguagesIcon, Link2, Linkedin, ListMusic, Loader2, MessageCircle, MessageSquare, Music, Music2, Plus, Search, Sparkles, Tags, Trash2, Twitch, Twitter, Users, X, Youtube, type LucideIcon } from "lucide-react";
 import {
   PROFILE_LAYOUT_SECTIONS,
   STATUS_MODES,
@@ -545,23 +545,33 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
           <CardTitle className="flex items-center gap-2"><Users className="h-5 w-5" />Presence mode</CardTitle>
           <CardDescription>Manually set how you appear to friends. Do not disturb also silences notifications (mentions still get through).</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="flex flex-1 flex-col space-y-3">
           <div className="grid gap-2 sm:grid-cols-3">
-            {STATUS_MODES.map((mode) => (
-              <button
-                key={mode.value}
-                type="button"
-                onClick={() => setStatusMode(mode.value)}
-                className={`rounded-lg border px-3 py-2 text-left transition-colors ${
-                  statusMode === mode.value ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50"
-                }`}
-              >
-                <p className="text-sm font-medium">{mode.label}</p>
-                <p className="text-xs text-muted-foreground">{mode.description}</p>
-              </button>
-            ))}
+            {STATUS_MODES.map((mode) => {
+              const dotColor =
+                mode.value === "online" ? "bg-emerald-500" : mode.value === "idle" ? "bg-amber-500" : "bg-red-500";
+              const selected = statusMode === mode.value;
+              return (
+                <button
+                  key={mode.value}
+                  type="button"
+                  onClick={() => setStatusMode(mode.value)}
+                  aria-pressed={selected}
+                  className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                    selected ? "border-primary bg-primary/10" : "border-border hover:bg-muted/50"
+                  }`}
+                >
+                  <p className="flex items-center gap-2 text-sm font-medium">
+                    <span className={`h-2 w-2 flex-shrink-0 rounded-full ${dotColor}`} />
+                    <span className="flex-1">{mode.label}</span>
+                    {selected && <Check className="h-4 w-4 flex-shrink-0 text-primary" />}
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">{mode.description}</p>
+                </button>
+              );
+            })}
           </div>
-          <div className="flex justify-end">
+          <div className="mt-auto flex justify-end pt-3">
             <Button onClick={saveStatusMode} disabled={savingStatus || statusMode === savedStatusMode}>
               {savingStatus ? "Saving…" : "Save"}
             </Button>
@@ -570,14 +580,14 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
       </Card>
 
       {/* Interests + Languages sit side-by-side to cut the scroll. */}
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div className="grid items-stretch gap-6 lg:grid-cols-2">
       {/* Interests */}
-      <Card className="min-w-0">
+      <Card className="flex h-full min-w-0 flex-col">
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Tags className="h-5 w-5" />Interests</CardTitle>
           <CardDescription>Tap suggestions to add or remove them — or add your own. Shown on your profile (max {MAX_INTERESTS}).</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="flex flex-1 flex-col space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             {interests.length === 0 && (
               <span className="text-xs text-muted-foreground">No interests yet — pick a few below.</span>
@@ -638,7 +648,7 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
               <Plus className="h-4 w-4" />
             </Button>
           </div>
-          <div className="flex justify-end">
+          <div className="mt-auto flex justify-end pt-3">
             <Button onClick={saveInterests} disabled={savingInterests || !interestsDirty}>
               {savingInterests ? "Saving…" : "Save"}
             </Button>
@@ -647,12 +657,12 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
       </Card>
 
       {/* Languages */}
-      <Card className="min-w-0">
+      <Card className="flex h-full min-w-0 flex-col">
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><LanguagesIcon className="h-5 w-5" />Languages</CardTitle>
           <CardDescription>Pick the languages you speak — tap again to remove. Shown on your profile (max {MAX_LANGUAGES}).</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="flex flex-1 flex-col space-y-3">
           <div className="flex flex-wrap items-center gap-2">
             {languages.length === 0 && (
               <span className="text-xs text-muted-foreground">No languages yet — pick a few below.</span>
@@ -723,7 +733,7 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
               );
             })}
           </div>
-          <div className="flex justify-end">
+          <div className="mt-auto flex justify-end pt-3">
             <Button onClick={saveLanguages} disabled={savingLanguages || !languagesDirty}>
               {savingLanguages ? "Saving…" : "Save"}
             </Button>
@@ -733,14 +743,14 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
       </div>
 
       {/* Links + Layout share a row; the song card spans full width below them. */}
-      <div className="grid items-start gap-6 lg:grid-cols-2">
+      <div className="grid items-stretch gap-6 lg:grid-cols-2">
       {/* Social links */}
-      <Card className="min-w-0 lg:order-1">
+      <Card className="flex h-full min-w-0 flex-col lg:order-1">
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><Link2 className="h-5 w-5" />Links</CardTitle>
           <CardDescription>Pick a platform, paste your link — <span className="font-mono text-xs">https://</span> is added automatically. Shown on your profile (max {MAX_LINKS}).</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="flex flex-1 flex-col space-y-3">
           {links.length === 0 && (
             <p className="text-xs text-muted-foreground">No links yet — add your first one below.</p>
           )}
@@ -827,7 +837,7 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
           <CardTitle className="flex items-center gap-2"><Music className="h-5 w-5" />Profile song</CardTitle>
           <CardDescription>Search for a song — others hear a ~30s preview on your profile.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="flex flex-1 flex-col space-y-3">
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             <Input
@@ -926,12 +936,12 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
       </Card>
 
       {/* Layout order */}
-      <Card className="min-w-0 lg:order-2">
+      <Card className="flex h-full min-w-0 flex-col lg:order-2">
         <CardHeader>
           <CardTitle className="flex items-center gap-2"><ListMusic className="h-5 w-5" />Profile layout</CardTitle>
           <CardDescription>Drag sections into the order people see them on your profile — the preview updates as you go.</CardDescription>
         </CardHeader>
-        <CardContent className="space-y-2">
+        <CardContent className="flex flex-1 flex-col space-y-2">
           {layout.map((section, index) => {
             const meta = PROFILE_LAYOUT_SECTIONS.find((entry) => entry.key === section);
             if (!meta) return null;
@@ -986,7 +996,7 @@ export function ProfileDetailsEditor({ onPreviewChange }: { onPreviewChange?: (p
               </div>
             );
           })}
-          <div className="flex justify-end">
+          <div className="mt-auto flex justify-end pt-3">
             <Button onClick={saveLayout} disabled={savingLayout || !layoutDirty}>
               {savingLayout ? "Saving…" : "Save"}
             </Button>

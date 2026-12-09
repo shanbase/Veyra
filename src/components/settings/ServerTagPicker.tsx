@@ -72,7 +72,7 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
   };
 
   return (
-    <Card>
+    <Card className="flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Tag className="h-5 w-5" />
@@ -83,7 +83,7 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
           lists, and your profile. Servers without a tag yet can add one in Server Settings.
         </CardDescription>
       </CardHeader>
-      <CardContent>
+      <CardContent className="flex flex-1 flex-col">
         {loading ? (
           <div className="flex items-center justify-center py-6 text-muted-foreground">
             <Loader2 className="h-5 w-5 animate-spin" />
