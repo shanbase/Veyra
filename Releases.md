@@ -4,6 +4,35 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.5
+
+The follow-up calling release: 1.3.4's Telecom incoming calls could ring invisibly on some phones and kept vibrating after answer/decline. This release fixes the native incoming-call experience end to end — guaranteed Answer/Decline UI, a ring that actually stops, caller photos on the native call screen — plus 1:1 hangup that ends the call for both sides, profile photos on camera-off call tiles, and a security-hardening pass on the call endpoints.
+
+### Android incoming calls
+
+- **Answer/Decline always reachable:** every invite now presents both surfaces — our own full-screen native call screen (CallStyle notification + full-screen intent) and the Telecom connection — instead of 1.3.4's Telecom-only path, which on many OEM dialers rang with no UI anywhere. The Telecom phone account also registers the tel scheme, address, and video capability several dialers require to present the call at all.
+- **Vibration stops when the call settles:** exactly one component owns the ringtone/vibration per call, and every answer, decline, expiry, remote update, and in-app hangup now stops both — previously the Telecom disconnect path never stopped the repeating vibration, so phones kept buzzing after decline and even after accepting.
+- **No resurrected rings:** async Telecom binds and service starts for a call already answered or declined elsewhere now disconnect silently instead of ringing again.
+- **Caller photo:** the native call screen and notification show the caller's profile picture (fetched safely off the main thread: https-only, size-capped, sampled decode), with the initial-letter fallback.
+- **Android 14+ full-screen grant:** sideloaded apps are denied full-screen call presentation by default; Veyra now detects this once and nudges you to enable full-screen calls in system settings so the call screen can cover the lock screen.
+
+### Call behavior & tiles
+
+- **1:1 hangup ends the call for both:** hanging up a direct call now ends the session server-side, so the other person disconnects automatically instead of sitting alone in the call. Group calls are unchanged — leaving just removes you.
+- **Profile photos when camera is off:** call tiles (grid, self-view, minimized card) and the waiting screen show the participant's profile photo, carried in the LiveKit token metadata, falling back to initials. A tile is never blank.
+
+### Security hardening
+
+- LiveKit webhook JWTs now enforce expiry (replay guard), and call action tokens, the webhook signature, and the cron/queue secret gates use constant-time comparisons.
+
+`minAppVersion` is bumped to 1.3.5 because the native shell changed (incoming-call presentation, ring ownership, new bridge methods) — existing installs are prompted to update.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.5.exe`
+- Android: `AndroidVeyra1.3.5.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.4
 
 The calling fix release: incoming calls on Android now use the same mechanism as Messenger and WhatsApp — a self-managed Telecom `ConnectionService` — so the system itself shows the real native incoming-call screen with Answer/Decline over the lock screen, on top of other apps, with the app fully closed. The previous CallStyle notification + full-screen intent path is kept as the fallback for devices where Telecom refuses the call.
