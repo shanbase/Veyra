@@ -9,6 +9,7 @@ import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
+import org.json.JSONException;
 import org.json.JSONObject;
 
 // Bridge between the React call layer and native Android: media permissions,
@@ -80,8 +81,11 @@ public class VeyraCallBridgePlugin extends Plugin {
             call.resolve();
             return;
         }
-        JSObject result = JSObject.fromJSONObject(accepted);
-        call.resolve(result);
+        try {
+            call.resolve(JSObject.fromJSONObject(accepted));
+        } catch (JSONException e) {
+            call.reject("Failed to serialize accepted call", e);
+        }
     }
 
     @PluginMethod
