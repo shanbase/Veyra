@@ -7,6 +7,7 @@ import {
   MonitorUp,
   PhoneOff,
   PictureInPicture2,
+  RefreshCw,
   RotateCcw,
   Users,
   Video,
@@ -133,8 +134,10 @@ export interface CallViewProps {
   camOn: boolean;
   sharing: boolean;
   hasRemote: boolean;
+  hasCameraChoice?: boolean;
   toggleMic: () => void;
   toggleCam: () => void;
+  switchCamera?: () => void;
   toggleScreen: () => void;
   title: string;
   waitingLabel?: string;
@@ -154,8 +157,10 @@ export function CallView({
   camOn,
   sharing,
   hasRemote,
+  hasCameraChoice = false,
   toggleMic,
   toggleCam,
+  switchCamera,
   toggleScreen,
   title,
   waitingLabel,
@@ -356,6 +361,17 @@ export function CallView({
             >
               {camOn ? <Video className="h-5 w-5" /> : <VideoOff className="h-5 w-5" />}
             </button>
+            {camOn && hasCameraChoice && switchCamera && (
+              <button
+                type="button"
+                onClick={switchCamera}
+                aria-label="Switch camera"
+                title="Switch camera"
+                className={cn(controlBtn, "bg-white/15 text-white hover:bg-white/25")}
+              >
+                <RefreshCw className="h-5 w-5" />
+              </button>
+            )}
             <button
               type="button"
               onClick={toggleScreen}

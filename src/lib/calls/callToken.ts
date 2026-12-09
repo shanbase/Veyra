@@ -10,7 +10,9 @@ export interface CallTokenRequest {
   conversation_id?: string;
   channel_id?: string;
   video: boolean;
-  /** True only for the caller starting a DM/group call — triggers an FCM ring to the other members. */
+  /** Authoritative call session id — links the LiveKit join to call state. */
+  call_id?: string;
+  /** True only for the caller starting a DM/group call — legacy FCM ring when no call_id is given. */
   initiator?: boolean;
 }
 
@@ -28,6 +30,7 @@ export async function fetchCallToken(req: CallTokenRequest): Promise<CallTokenRe
       conversation_id: req.conversation_id,
       channel_id: req.channel_id,
       video: req.video,
+      call_id: req.call_id,
       initiator: !!req.initiator,
     }),
   });

@@ -15,6 +15,9 @@ Veyra notifications have three layers, all driven from
    `type`, `notification_id`, `conversation_id`, `server_id`, `channel_id`,
    `friend_request_id`, and `sender_id`; the Android app deep-links taps via
    `pushNotificationActionPerformed` → `veyra:push-open` → ChatLayout router.
+   Call signaling uses dedicated data-only payloads (`type=veyra_call` /
+   `veyra_call_update`) handled by the native incoming-call layer before the
+   Capacitor plugin sees them — see `docs/calls.md`.
 3. **Desktop OS toasts** — while the Electron app is open, message and social
    notifications fire through `window.veyraDesktop.showNotification`.
 

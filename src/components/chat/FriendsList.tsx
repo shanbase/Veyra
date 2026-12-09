@@ -22,7 +22,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell, Hand, Mail, X } from "lucide-react";
+import { Settings, Globe, Megaphone, MoreVertical, UserMinus, Loader2, Shield, ShieldAlert, Pin, PinOff, Users, Plus, BellOff, Bell, Hand, Mail, X, PhoneMissed } from "lucide-react";
+import { getRecentCallOutcomes, type RecentCallOutcome } from "@/lib/calls/callApi";
 import { useNavigate, useLocation } from "react-router-dom";
 import { Badge } from "@/components/ui/badge";
 import { UserProfileDialog } from "@/components/profile/UserProfileDialog";
@@ -138,6 +139,35 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
   const [profileOpenUserId, setProfileOpenUserId] = useState<string | null>(null);
   const [showCreateGroup, setShowCreateGroup] = useState(false);
   const [listLoaded, setListLoaded] = useState(false);
+  // Latest call outcome per conversation — powers the missed-call indicator.
+  const [callOutcomes, setCallOutcomes] = useState<Map<string, RecentCallOutcome>>(new Map());
+
+  useEffect(() => {
+    if (!user?.id) {
+      setCallOutcomes(new Map());
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      void getRecentCallOutcomes()
+        .then((calls) => {
+          if (cancelled) return;
+          const map = new Map<string, RecentCallOutcome>();
+          for (const c of calls) if (!map.has(c.conversation_id)) map.set(c.conversation_id, c);
+          setCallOutcomes(map);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const channel = supabase
+      .channel(`call-recents:${user.id}`)
+      .on("postgres_changes", { event: "*", schema: "public", table: "call_sessions" }, load)
+      .subscribe();
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [user?.id]);
 
   useEffect(() => {
     if (!user) return;
@@ -679,6 +709,8 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                         .map((m) => m.display_name || m.username || "Member")
                         .slice(0, 3)
                         .join(", ");
+                const missedCall = callOutcomes.get(g.id);
+                const showMissed = missedCall?.outcome === "missed";
                 return (
                   <button
                     key={g.id}
@@ -705,6 +737,9 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                         {g.muted && (
                           <BellOff className="h-3 w-3 text-muted-foreground flex-shrink-0" />
                         )}
+                        {showMissed && (
+                          <PhoneMissed className="h-3 w-3 text-red-500 flex-shrink-0" />
+                        )}
                       </div>
                       <p className="text-xs leading-tight text-muted-foreground flex items-center gap-1">
                         <Users className="h-3 w-3" />
@@ -728,6 +763,8 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
             )}
             {conversations.map((conv) => {
               const isOnline = conv.other_user && isUserOnline(conv.other_user.id);
+              const missedCall = callOutcomes.get(conv.id);
+              const showMissed = missedCall?.outcome === "missed";
               return (
                 <div
                   key={conv.id}
@@ -761,8 +798,19 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                       <p className="text-[15px] font-medium leading-tight text-sidebar-foreground truncate">
                         {conv.other_user?.display_name || conv.other_user?.username || "Unknown"}
                       </p>
-                      <p className="text-xs leading-tight text-muted-foreground">
-                        {isOnline ? "Online" : "Offline"}
+                      <p className="text-xs leading-tight text-muted-foreground flex items-center gap-1">
+                        {showMissed ? (
+                          <>
+                            <PhoneMissed className="h-3 w-3 text-red-500" />
+                            <span className="text-red-500">
+                              Missed {missedCall.video ? "video" : "voice"} call
+                            </span>
+                          </>
+                        ) : isOnline ? (
+                          "Online"
+                        ) : (
+                          "Offline"
+                        )}
                       </p>
                     </div>
                   </button>

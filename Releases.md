@@ -4,6 +4,42 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.3
+
+The native-calls release: incoming calls now arrive as a real Android calling experience — full-screen Accept/Decline over the lock screen, even with Veyra swiped away — plus a server-authoritative call lifecycle, persistent call history with missed calls, synchronized hang-up across every device, and working mobile camera permissions and switching.
+
+### Native Android incoming calls (new)
+
+- **True closed-app ringing:** call invites are now data-only, high-priority FCM messages handled by a dedicated native `FirebaseMessagingService` — no WebView, React, or WebSocket required. The app posts a `Notification.CallStyle` incoming-call notification with native Accept and Decline actions, looping ringtone, vibration, and a full-screen intent into a native call screen that appears over the lock screen where Android permits.
+- **Accept opens straight into the call:** the native layer records acceptance with a short-lived HMAC token (`POST /api/calls/native-action` — no session needed), persists the pending call, and hands it to the app on cold start; CallProvider resumes the LiveKit room automatically. Decline works entirely without opening Veyra.
+- **Call-state pushes:** every call transition (answered, declined, cancelled, missed, ended) sends a `veyra_call_update` data message so native rings and the ongoing-call notification stop even if the app never opened. Stale rings die with a 45-second FCM TTL plus a local ring timeout.
+- **Ongoing-call notification:** while a call is live, Android shows a persistent low-importance "Ongoing call" notification that returns you to the call — cleared the moment the call ends.
+
+### Call lifecycle & synchronization
+
+- **Backend-authoritative calls:** new `call_sessions`, `call_participants`, and `call_history` tables. The server owns ring → active → ended/declined/missed/cancelled transitions; every change fans out over realtime so web, desktop, and all of a user's devices agree — hanging up on mobile now ends the call on PC instead of leaving it stuck.
+- **LiveKit webhook sync:** `POST /api/calls/webhook` reconciles session state with real media presence, so crashed or killed clients still end calls for everyone; the last participant leaving finalizes the call.
+- **Idempotent transitions:** simultaneous accept/decline, duplicate signals, retries, and multi-device joins all converge to one state; one live call per conversation is enforced.
+
+### Call history & missed calls
+
+- **Persistent call log:** every call writes a `call_history` row (incoming, outgoing, missed, declined, cancelled, completed — with video flag, timestamps, and duration). Open chats render call entries inline in the message timeline, and `call_history` changes stream in live.
+- **Missed-call indicators:** the conversation list shows a red missed-call marker per conversation, fed by `GET /api/calls/recents`.
+
+### Camera, microphone & call UX
+
+- **Android permissions fixed:** CAMERA and RECORD_AUDIO are declared and requested at runtime through a new `VeyraCallBridge` Capacitor plugin — scoped so voice calls only ask for the microphone. Denied/permanently-denied states surface as readable call errors.
+- **Camera switching:** a switch-camera control cycles front/rear cameras via LiveKit's active-device API on mobile and desktop, in both the full call view and the minimized card.
+- **Ongoing-call card:** the minimized card keeps its live duration, controls, and reconnecting state; the native ongoing-call notification mirrors it on Android.
+
+`minAppVersion` is bumped to 1.3.3 because the native shells changed (new FCM service, call permissions, bridge plugin, manifest entries) — existing installs are prompted to update.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.3.exe`
+- Android: `AndroidVeyra1.3.3.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.2
 
 The calls release: real-time voice and video calling arrives — direct calls, group calls, and Discord-style voice channels, powered by a self-hosted LiveKit SFU, with a rebuilt call experience (full-screen incoming-call screen, a persistent minimized call card, and hardened mobile camera support).

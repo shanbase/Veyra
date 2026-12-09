@@ -8,6 +8,7 @@ import { useUserRole } from "@/hooks/useUserRole";
 import { hasPerm, permBits, PERMISSIONS } from "@/lib/chat/permissions";
 import { usePresence, type CallSignal } from "@/hooks/usePresence";
 import { useCall } from "./calls/CallProvider";
+import { getCallHistory, type CallHistoryEntry } from "@/lib/calls/callApi";
 import { useBlockedUsers } from "@/hooks/useBlockedUsers";
 import { useVoiceRecorder } from "@/hooks/useVoiceRecorder";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -41,6 +42,7 @@ import {
   Check, CheckCheck, Clock, MoreHorizontal, X,
   Smile, ArrowDown, Reply, MessageSquare,
   Forward, Crown, Star, Phone, PhoneOff, Video, Volume2,
+  PhoneIncoming, PhoneOutgoing, PhoneMissed,
 } from "lucide-react";
 import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls, firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
@@ -178,6 +180,51 @@ interface ChatViewProps {
   isActive?: boolean;
 }
 
+type CallTimelineMessage = Message & { call_entry?: CallHistoryEntry };
+
+function formatCallDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.floor(totalSeconds));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+// Centered call-log row rendered inside the message timeline — missed,
+// declined, cancelled and completed calls are visually distinct from chat.
+function CallHistoryRow({ entry }: { entry: CallHistoryEntry }) {
+  const kind = entry.video ? "video" : "voice";
+  const missed = entry.outcome === "missed";
+  const declined = entry.outcome === "declined";
+  const cancelled = entry.outcome === "cancelled";
+  const duration = entry.duration_seconds > 0 ? ` · ${formatCallDuration(entry.duration_seconds)}` : "";
+  let label: string;
+  let icon: typeof Phone;
+  let tone = "text-muted-foreground";
+  if (missed) {
+    label = `Missed ${kind} call`;
+    icon = PhoneMissed;
+    tone = "text-red-500";
+  } else if (declined) {
+    label = `Declined ${kind} call`;
+    icon = PhoneIncoming;
+  } else if (cancelled) {
+    label = `Cancelled ${kind} call`;
+    icon = PhoneOutgoing;
+  } else {
+    label = `${kind === "video" ? "Video" : "Voice"} call${duration}`;
+    icon = entry.video ? Video : Phone;
+  }
+  const Icon = icon;
+  return (
+    <div className="flex justify-center px-4 py-1">
+      <div className={`flex items-center gap-1.5 rounded-full border border-border/60 bg-muted/40 px-3 py-1 text-xs ${tone}`}>
+        <Icon className="h-3.5 w-3.5" />
+        <span>{label}</span>
+      </div>
+    </div>
+  );
+}
+
 const SPAM_WINDOW_MS = 10_000;
 const SPAM_MAX_MESSAGES = 8;
 const MAX_ATTACHMENTS_PER_MESSAGE = 10;
@@ -313,7 +360,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
   // Voice/video calls: state lives in CallProvider (app-level) so the call
   // survives navigation — this view only signals + starts/joins.
-  const { activeCall, setMinimized, startConversationCall, joinVoice, handleSignal } = useCall();
+  const { activeCall, setMinimized, startConversationCall, joinVoice, handleSignal, refreshCallState } = useCall();
   const activeCallRef = useRef(activeCall);
   useEffect(() => {
     activeCallRef.current = activeCall;
@@ -924,6 +971,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       fetchMessages();
       if (isDM) fetchOtherUser();
       if (supportsPinning) fetchPinnedMessages();
+      // Re-sync authoritative call state so a ring/active call resumes even
+      // if this device missed the realtime broadcast.
+      if (conversationIdProp) refreshCallState(conversationIdProp);
 
       const subFilter = isDM
         ? { event: "*" as const, schema: "public", table: messagesTable, filter: `conversation_id=eq.${conversationIdProp}` }
@@ -990,7 +1040,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         supabase.removeChannel(reactionsChannel);
       };
     }
-  }, [conversationId, conversationIdProp, isDM, supportsPinning, messagesTable, showReceipts, user, isActive, ownSenderProfile, reconcileLiveMessage]);
+  }, [conversationId, conversationIdProp, isDM, supportsPinning, messagesTable, showReceipts, user, isActive, ownSenderProfile, reconcileLiveMessage, refreshCallState]);
 
   useEffect(() => onMariaDbRealtimeReconnect(() => {
     if (!isActive || !conversationId) return;
@@ -1146,6 +1196,33 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       clearTimeout(settleTimer);
     };
   }, [conversationId]);
+
+  // Persistent call history for this conversation (DMs and groups). New rows
+  // arrive via the call_history realtime broadcast published on call end.
+  const [callEntries, setCallEntries] = useState<CallHistoryEntry[]>([]);
+  useEffect(() => {
+    setCallEntries([]);
+    if (!isDM || !conversationIdProp || channelInfo) return;
+    let cancelled = false;
+    const load = () => {
+      void getCallHistory(conversationIdProp)
+        .then((calls) => { if (!cancelled) setCallEntries(calls); })
+        .catch(() => undefined);
+    };
+    load();
+    const channel = supabase
+      .channel(`call-history:${conversationIdProp}`)
+      .on(
+        "postgres_changes",
+        { event: "INSERT", schema: "public", table: "call_history", filter: `conversation_id=eq.${conversationIdProp}` },
+        load,
+      )
+      .subscribe();
+    return () => {
+      cancelled = true;
+      void supabase.removeChannel(channel);
+    };
+  }, [isDM, conversationIdProp, channelInfo]);
 
   useEffect(() => {
     if (!conversationId) return;
@@ -2148,6 +2225,27 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
+  // Timeline = chat messages + persisted call-history rows, merged by time.
+  const renderItems = useMemo<CallTimelineMessage[]>(() => {
+    if (!callEntries.length) return messages;
+    const extras: CallTimelineMessage[] = callEntries.map((entry) => ({
+      id: `call:${entry.id}`,
+      conversation_id: entry.conversation_id,
+      sender_id: entry.caller_id,
+      content: "",
+      created_at: entry.rang_at || entry.answered_at || entry.ended_at || "",
+      edited_at: null,
+      delivered_at: null,
+      read_at: null,
+      image_url: null,
+      reply_to_id: null,
+      call_entry: entry,
+    }));
+    return [...messages, ...extras].sort(
+      (a, b) => serverDateMs(a.created_at) - serverDateMs(b.created_at),
+    );
+  }, [messages, callEntries]);
+
   const getDateLabel = (dateString: string) => {
     const date = parseServerDate(dateString);
     if (!date) return "";
@@ -2163,8 +2261,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
   const shouldShowDateLabel = (index: number) => {
     if (index === 0) return true;
-    const current = serverDateMs(messages[index].created_at);
-    const previous = serverDateMs(messages[index - 1].created_at);
+    const current = serverDateMs(renderItems[index].created_at);
+    const previous = serverDateMs(renderItems[index - 1].created_at);
     if (Number.isNaN(current) || Number.isNaN(previous)) return false;
     return new Date(current).toDateString() !== new Date(previous).toDateString();
   };
@@ -2358,7 +2456,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
           )}
           {!hasMore && (
             <div className="text-center text-muted-foreground text-xs py-2">
-              {messages.length === 0
+              {renderItems.length === 0
                 ? `This is the beginning of your conversation${
                     isDM && isGroupConv && groupInfo.name
                       ? ` in ${groupInfo.name}`
@@ -2369,11 +2467,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                 : "Beginning of conversation"}
             </div>
           )}
-          {messagesLoading && messages.length === 0 && <MessageListSkeleton />}
-          {(() => messages.map((message, index) => {
+          {messagesLoading && renderItems.length === 0 && <MessageListSkeleton />}
+          {(() => renderItems.map((message, index) => {
             const isOwn = message.sender_id === user?.id;
-            const nextMessage = messages[index + 1];
-            const prevMessage = index > 0 ? messages[index - 1] : null;
+            const nextMessage = renderItems[index + 1];
+            const prevMessage = index > 0 ? renderItems[index - 1] : null;
             const continuesReadChain = message._status === "read"
               && nextMessage?.sender_id === message.sender_id
               && nextMessage._status === "read"
@@ -2393,7 +2491,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
               : NaN;
             const isChainEnd = !nextMessage
               || nextMessage.sender_id !== message.sender_id
-              || (index + 1 < messages.length && shouldShowDateLabel(index + 1))
+              || (index + 1 < renderItems.length && shouldShowDateLabel(index + 1))
               || !Number.isFinite(nextGap)
               || nextGap < 0
               || nextGap > 5 * 60 * 1000;
@@ -2401,6 +2499,24 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
             const groupedReactions = groupReactions(message.reactions || []);
             const senderRoleInfo = message.sender_id ? serverMemberInfo[message.sender_id] : undefined;
             const senderDisplayName = senderRoleInfo?.nickname || message.sender?.display_name || message.sender?.username || "Unknown";
+
+            const callEntry = (message as CallTimelineMessage).call_entry;
+            if (callEntry) {
+              return (
+                <div key={message.id} className="relative">
+                  {shouldShowDateLabel(index) && (
+                    <div className="flex items-center gap-3 my-3 px-2">
+                      <div className="flex-1 h-px bg-muted-foreground/30" />
+                      <span className="text-xs text-muted-foreground whitespace-nowrap">
+                        {getDateLabel(message.created_at)}
+                      </span>
+                      <div className="flex-1 h-px bg-muted-foreground/30" />
+                    </div>
+                  )}
+                  <CallHistoryRow entry={callEntry} />
+                </div>
+              );
+            }
 
             const senderBlocked = !isDM && !isOwn && isBlocked(message.sender_id);
             if (senderBlocked && !revealedBlocked.has(message.id)) {

@@ -8,6 +8,7 @@ import {
   type Track as TrackType,
 } from "livekit-client";
 import { fetchCallToken } from "@/lib/calls/callToken";
+import { ensureCallMediaPermissions } from "@/lib/calls/nativeCallBridge";
 
 export interface CallTileParticipant {
   identity: string;
@@ -22,7 +23,7 @@ export interface CallTileParticipant {
 export type CallStatus = "connecting" | "connected" | "error";
 
 interface UseCallRoomOptions {
-  tokenRequest: { conversation_id?: string; channel_id?: string };
+  tokenRequest: { conversation_id?: string; channel_id?: string; call_id?: string };
   startWithVideo: boolean;
   /** True only for the caller starting a DM/group call (triggers FCM ring). */
   initiator?: boolean;
@@ -168,6 +169,11 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
           initiator: initiatorRef.current,
         });
         if (cancelled) return;
+        // Android: getUserMedia in the WebView can only succeed after the
+        // runtime CAMERA/RECORD_AUDIO prompts are granted natively. Voice
+        // calls only need the microphone.
+        await ensureCallMediaPermissions(startWithVideoRef.current ? "both" : "microphone").catch(() => null);
+        if (cancelled) return;
         await room.connect(url, token, {
           autoSubscribe: true,
           maxRetries: 2,
@@ -192,6 +198,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
         if (cancelled) return;
         setStatus("connected");
         sync();
+        void refreshCameraDevices();
         if (room.remoteParticipants.size > 0 && !joinedOnceRef.current) {
           joinedOnceRef.current = true;
           onRemoteJoinedRef.current?.();
@@ -216,7 +223,25 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
     // Reconnect only when the target room actually changes (tokenRequest is
     // a fresh object every render; keying on the id strings keeps this stable).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tokenRequest.conversation_id, tokenRequest.channel_id]);
+  }, [tokenRequest.conversation_id, tokenRequest.channel_id, tokenRequest.call_id]);
+
+  // Front/rear camera switching: cycle through enumerated video inputs via
+  // LiveKit's active-device API (works on Android WebView and desktop).
+  const cameraDevicesRef = useRef<MediaDeviceInfo[]>([]);
+  const [hasCameraChoice, setHasCameraChoice] = useState(false);
+
+  const refreshCameraDevices = useCallback(async () => {
+    try {
+      const devices = (await navigator.mediaDevices.enumerateDevices()).filter(
+        (d) => d.kind === "videoinput" && !!d.deviceId,
+      );
+      cameraDevicesRef.current = devices;
+      setHasCameraChoice(devices.length > 1);
+    } catch {
+      cameraDevicesRef.current = [];
+      setHasCameraChoice(false);
+    }
+  }, []);
 
   const toggleMic = useCallback(() => {
     const room = roomRef.current;
@@ -225,6 +250,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
     setMicOn(next);
     void enqueue(async () => {
       try {
+        if (next) await ensureCallMediaPermissions("microphone").catch(() => null);
         await room.localParticipant.setMicrophoneEnabled(next, MIC_OPTIONS as never);
         setPublishNotice(null);
       } catch (e) {
@@ -243,7 +269,9 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
     void enqueue(async () => {
       try {
         if (next) {
+          await ensureCallMediaPermissions("camera").catch(() => null);
           await room.localParticipant.setCameraEnabled(true, cameraOptions() as never);
+          void refreshCameraDevices();
         } else {
           await room.localParticipant.setCameraEnabled(false);
         }
@@ -254,7 +282,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
         setPublishNotice(friendlyError(e, "camera"));
       }
     });
-  }, [camOn, enqueue]);
+  }, [camOn, enqueue, refreshCameraDevices]);
 
   const toggleScreen = useCallback(() => {
     const room = roomRef.current;
@@ -280,6 +308,28 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
     });
   }, [enqueue]);
 
+  const switchCamera = useCallback(() => {
+    const room = roomRef.current;
+    if (!room || !room.localParticipant.isCameraEnabled) return;
+    void enqueue(async () => {
+      try {
+        if (!cameraDevicesRef.current.length) await refreshCameraDevices();
+        const cameras = cameraDevicesRef.current;
+        if (cameras.length < 2) return;
+        // The published track's settings carry the active deviceId — more
+        // reliable than Room.getActiveDevice across livekit-client versions.
+        const track = room.localParticipant.getTrackPublication(Track.Source.Camera)?.track?.mediaStreamTrack;
+        const currentId = track?.getSettings?.().deviceId || "";
+        const idx = cameras.findIndex((d) => d.deviceId === currentId);
+        const next = cameras[(idx + 1) % cameras.length];
+        await room.switchActiveDevice("videoinput", next.deviceId);
+        setPublishNotice(null);
+      } catch {
+        // Device switch unsupported — ignore silently.
+      }
+    });
+  }, [enqueue, refreshCameraDevices]);
+
   const hasRemote = participants.some((p) => !p.isLocal);
 
   return {
@@ -293,8 +343,10 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
     camOn,
     sharing,
     hasRemote,
+    hasCameraChoice,
     toggleMic,
     toggleCam,
+    switchCamera,
     toggleScreen,
     leave,
   };

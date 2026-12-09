@@ -14,6 +14,7 @@ import {
   MicOff,
   Phone,
   PhoneOff,
+  RefreshCw,
   Video,
   VideoOff,
 } from "lucide-react";
@@ -24,6 +25,19 @@ import { startRingtone, startRingback } from "@/lib/media/callTones";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { cn } from "@/lib/utils";
 import type { CallSignal } from "@/hooks/usePresence";
+import {
+  callAction,
+  getCallState,
+  startCallSession,
+  type CallSessionInfo,
+} from "@/lib/calls/callApi";
+import {
+  consumeAcceptedNativeCall,
+  dismissNativeCallRing,
+  nativeCallBridgeAvailable,
+  setNativeOngoingCall,
+  clearNativeOngoingCall,
+} from "@/lib/calls/nativeCallBridge";
 import { AttachedTrack, CallView, formatDuration } from "./CallView";
 import { useCallRoom } from "./useCallRoom";
 
@@ -32,6 +46,8 @@ export interface ActiveCall {
   video: boolean;
   conversationId?: string;
   channelId?: string;
+  /** Authoritative call_sessions id — present for DM/group calls. */
+  callId?: string | null;
   title: string;
   initiator: boolean;
 }
@@ -41,6 +57,7 @@ export interface IncomingCallState {
   video: boolean;
   name?: string;
   callerId?: string;
+  callId?: string;
 }
 
 interface CallContextValue {
@@ -54,6 +71,8 @@ interface CallContextValue {
   acceptIncoming: () => void;
   declineIncoming: () => void;
   handleSignal: (conversationId: string, signal: CallSignal) => void;
+  /** Pull the authoritative call state for a conversation (resume/rejoin). */
+  refreshCallState: (conversationId: string) => void;
 }
 
 const CallContext = createContext<CallContextValue | null>(null);
@@ -158,6 +177,17 @@ function MinimizedCallCard({
         >
           {room.camOn ? <Video className="h-4 w-4" /> : <VideoOff className="h-4 w-4" />}
         </button>
+        {room.camOn && room.hasCameraChoice && (
+          <button
+            type="button"
+            onClick={room.switchCamera}
+            aria-label="Switch camera"
+            title="Switch camera"
+            className={cn(smallBtn, "bg-white/15 hover:bg-white/25")}
+          >
+            <RefreshCw className="h-4 w-4" />
+          </button>
+        )}
         <button
           type="button"
           onClick={onExpand}
@@ -294,16 +324,19 @@ function ActiveCallSession({
   onRetry: () => void;
 }) {
   const room = useCallRoom({
-    tokenRequest: call.channelId ? { channel_id: call.channelId } : { conversation_id: call.conversationId },
+    tokenRequest: call.channelId
+      ? { channel_id: call.channelId }
+      : { conversation_id: call.conversationId, call_id: call.callId || undefined },
     startWithVideo: call.video,
     initiator: call.initiator,
     onRemoteJoined,
   });
 
+  const leaveRoom = room.leave;
   const handleEnd = useCallback(() => {
-    room.leave();
+    leaveRoom();
     onEnd();
-  }, [room.leave, onEnd]);
+  }, [leaveRoom, onEnd]);
 
   if (minimized) {
     return <MinimizedCallCard room={room} title={call.title} onExpand={onExpand} onEnd={handleEnd} />;
@@ -321,8 +354,10 @@ function ActiveCallSession({
       camOn={room.camOn}
       sharing={room.sharing}
       hasRemote={room.hasRemote}
+      hasCameraChoice={room.hasCameraChoice}
       toggleMic={room.toggleMic}
       toggleCam={room.toggleCam}
+      switchCamera={room.switchCamera}
       toggleScreen={room.toggleScreen}
       title={call.title}
       waitingLabel={call.channelId ? "Waiting for others to join…" : undefined}
@@ -332,6 +367,8 @@ function ActiveCallSession({
     />
   );
 }
+
+const RING_TIMEOUT_MS = 45_000;
 
 export function CallProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -345,10 +382,13 @@ export function CallProvider({ children }: { children: ReactNode }) {
   activeCallRef.current = activeCall;
   const incomingRef = useRef(incomingCall);
   incomingRef.current = incomingCall;
+  const startingCallRef = useRef(false);
+  const meId = (user as { id?: string } | null)?.id || "";
 
   const ringtoneStopRef = useRef<(() => void) | null>(null);
   const ringbackStopRef = useRef<(() => void) | null>(null);
   const incomingTimerRef = useRef<number | null>(null);
+  const ringExpireTimerRef = useRef<number | null>(null);
 
   const stopTones = useCallback(() => {
     ringtoneStopRef.current?.();
@@ -364,17 +404,39 @@ export function CallProvider({ children }: { children: ReactNode }) {
     ringbackStopRef.current = null;
   }, []);
 
+  const clearRingExpire = useCallback(() => {
+    if (ringExpireTimerRef.current) {
+      window.clearTimeout(ringExpireTimerRef.current);
+      ringExpireTimerRef.current = null;
+    }
+  }, []);
+
   const raiseIncoming = useCallback(
     (inc: IncomingCallState) => {
       if (activeCallRef.current) return;
-      if (incomingRef.current?.conversationId === inc.conversationId) return;
+      const cur = incomingRef.current;
+      if (cur?.conversationId === inc.conversationId) {
+        // Same conversation: a duplicate is ignored, but a session-backed
+        // callId upgrades a signal-raised ring and a *different* callId means
+        // a new call superseded the old one.
+        if (!inc.callId || cur.callId === inc.callId || !cur.callId) {
+          if (inc.callId && !cur.callId) setIncomingCall({ ...cur, callId: inc.callId });
+          return;
+        }
+      }
       stopTones();
       setIncomingCall(inc);
-      ringtoneStopRef.current = startRingtone();
       incomingTimerRef.current = window.setTimeout(() => {
         stopTones();
         setIncomingCall(null);
       }, 30_000);
+      // When the native Android ring is already sounding (app backgrounded),
+      // don't double the ringtone — the native service owns it until the
+      // call resolves.
+      void nativeCallBridgeAvailable().then((info) => {
+        if (info?.nativeCallActive) return;
+        ringtoneStopRef.current = startRingtone();
+      });
       try {
         navigator.vibrate?.([250, 120, 250]);
       } catch {
@@ -442,6 +504,99 @@ export function CallProvider({ children }: { children: ReactNode }) {
     [raiseIncoming, stopTones, stopRingback, toast],
   );
 
+  // Authoritative call state: call_sessions changes fan out to every
+  // conversation member's realtime topic, so all devices converge on the
+  // same ring/answer/end outcome — this is what fixes hang-up desync.
+  const applySessionChange = useCallback(
+    (call: CallSessionInfo) => {
+      const state = String(call.state || "");
+      const mine = incomingRef.current;
+      const active = activeCallRef.current;
+      if (state === "ringing") {
+        if (call.caller_id === meId) return;
+        if (active?.callId === call.id) return;
+        raiseIncoming({
+          conversationId: call.conversation_id,
+          video: !!call.video,
+          callerId: call.caller_id,
+          callId: call.id,
+        });
+        return;
+      }
+      if (state === "active") {
+        // Someone answered — stop ringing locally and cancel the ring timeout.
+        clearRingExpire();
+        if (mine?.callId === call.id || mine?.conversationId === call.conversation_id) {
+          stopTones();
+          setIncomingCall(null);
+        }
+        return;
+      }
+      if (["ended", "declined", "missed", "cancelled"].includes(state)) {
+        const wasIncoming = mine && (mine.callId === call.id || mine.conversationId === call.conversation_id);
+        const wasActive = active && (active.callId === call.id || (!active.channelId && active.conversationId === call.conversation_id));
+        if (wasIncoming) {
+          stopTones();
+          setIncomingCall(null);
+          if (state === "missed") toast({ title: "Missed call" });
+          else if (state === "declined") toast({ title: "Call declined" });
+        }
+        if (wasActive) {
+          stopTones();
+          stopRingback();
+          setActiveCall(null);
+          clearRingExpire();
+          clearNativeOngoingCall();
+          if (state === "missed") toast({ title: "Missed call" });
+          else toast({ title: "Call ended" });
+        }
+      }
+    },
+    [meId, raiseIncoming, stopTones, stopRingback, toast, clearRingExpire],
+  );
+
+  useEffect(() => {
+    if (!user?.id) return;
+    const channel = supabase.channel(`call-sessions:${user.id}`);
+    channel
+      .on("postgres_changes", { event: "*", schema: "public", table: "call_sessions" }, (payload) => {
+        const record = (payload.new || payload.old) as CallSessionInfo | undefined;
+        if (record?.id && record?.conversation_id) applySessionChange(record);
+      })
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [user?.id, applySessionChange]);
+
+  // Cold-start handoff: the user accepted the call from the native Android
+  // incoming-call UI before React existed.
+  useEffect(() => {
+    if (!meId) return;
+    let cancelled = false;
+    void consumeAcceptedNativeCall().then(async (accepted) => {
+      if (cancelled || !accepted?.call_id || !accepted.conversation_id) return;
+      try {
+        const state = await getCallState(accepted.conversation_id);
+        if (cancelled) return;
+        if (state && state.state === "active") {
+          setActiveCall({
+            key: `conv:${accepted.conversation_id}`,
+            video: !!accepted.video,
+            conversationId: accepted.conversation_id,
+            callId: accepted.call_id,
+            initiator: false,
+            title: accepted.caller_name || "Call",
+          });
+          setMinimized(false);
+        }
+      } catch { void 0; }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meId]);
+
   // FCM push taps (app closed/backgrounded): "veyra:incoming-call-push" is
   // dispatched by pushNotifications.ts when the user taps a call push.
   useEffect(() => {
@@ -453,6 +608,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
         conversationId,
         video: detail.video === true,
         name: typeof detail.callerName === "string" && detail.callerName ? detail.callerName : undefined,
+        callId: typeof detail.callId === "string" && detail.callId ? detail.callId : undefined,
       });
     };
     window.addEventListener("veyra:incoming-call-push", onPush);
@@ -461,14 +617,45 @@ export function CallProvider({ children }: { children: ReactNode }) {
 
   const startConversationCall = useCallback(
     ({ conversationId, video, title }: { conversationId: string; video: boolean; title: string }) => {
-      if (activeCallRef.current) return;
+      if (activeCallRef.current || startingCallRef.current) return;
+      startingCallRef.current = true;
       stopTones();
       setIncomingCall(null);
-      setActiveCall({ key: `conv:${conversationId}`, video, conversationId, initiator: true, title });
-      setMinimized(false);
       ringbackStopRef.current = startRingback();
+      void (async () => {
+        let callId: string | null = null;
+        try {
+          const session = await startCallSession(conversationId, video);
+          callId = session.call_id || null;
+        } catch {
+          callId = null; // legacy path still works without a session
+        } finally {
+          startingCallRef.current = false;
+        }
+        if (!callId) {
+          // No session (older server or failure): fall back to the previous
+          // direct LiveKit + broadcast flow.
+          setActiveCall({ key: `conv:${conversationId}`, video, conversationId, initiator: true, title });
+          return;
+        }
+        setActiveCall({
+          key: `conv:${conversationId}`,
+          video,
+          conversationId,
+          callId,
+          initiator: true,
+          title,
+        });
+        // If nobody answers, expire the ring server-side.
+        const expireCallId = callId;
+        clearRingExpire();
+        ringExpireTimerRef.current = window.setTimeout(() => {
+          void callAction(expireCallId, "expire").catch(() => undefined);
+        }, RING_TIMEOUT_MS);
+      })();
+      setMinimized(false);
     },
-    [stopTones],
+    [stopTones, clearRingExpire],
   );
 
   const joinVoice = useCallback(
@@ -487,21 +674,28 @@ export function CallProvider({ children }: { children: ReactNode }) {
   );
 
   const endCall = useCallback(() => {
+    const call = activeCallRef.current;
     stopTones();
     stopRingback();
+    clearRingExpire();
     setIncomingCall(null);
     setActiveCall(null);
-  }, [stopTones, stopRingback]);
+    clearNativeOngoingCall();
+    if (call?.callId) void callAction(call.callId, "end").catch(() => undefined);
+  }, [stopTones, stopRingback, clearRingExpire]);
 
   const acceptIncoming = useCallback(() => {
     const inc = incomingRef.current;
     if (!inc) return;
     stopTones();
+    void dismissNativeCallRing();
     setIncomingCall(null);
+    if (inc.callId) void callAction(inc.callId, "accept").catch(() => undefined);
     setActiveCall({
       key: `conv:${inc.conversationId}`,
       video: inc.video,
       conversationId: inc.conversationId,
+      callId: inc.callId || null,
       initiator: false,
       title: inc.name || "Someone",
     });
@@ -511,9 +705,55 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const declineIncoming = useCallback(() => {
     const inc = incomingRef.current;
     stopTones();
+    void dismissNativeCallRing();
     setIncomingCall(null);
+    if (inc?.callId) void callAction(inc.callId, "decline").catch(() => undefined);
     if (inc) void sendSignalDirect(inc.conversationId, "declined");
   }, [stopTones, sendSignalDirect]);
+
+  // Re-sync a conversation's call state — used when opening a chat so a
+  // ringing/active call resumes even if this device missed the broadcast.
+  const refreshCallState = useCallback(
+    (conversationId: string) => {
+      void getCallState(conversationId)
+        .then((call) => {
+          if (!call) return;
+          if (call.state === "ringing" && call.caller_id !== meId) {
+            raiseIncoming({
+              conversationId: call.conversation_id,
+              video: !!call.video,
+              callerId: call.caller_id,
+              callId: call.id,
+            });
+          } else if (call.state === "active" && !activeCallRef.current) {
+            setActiveCall({
+              key: `conv:${call.conversation_id}`,
+              video: !!call.video,
+              conversationId: call.conversation_id,
+              callId: call.id,
+              initiator: call.caller_id === meId,
+              title: "Call",
+            });
+            setMinimized(false);
+          }
+        })
+        .catch(() => undefined);
+    },
+    [meId, raiseIncoming],
+  );
+
+  // Persistent ongoing-call card: keep the native notification in sync while
+  // a call is live (Android background), clear it the moment it ends.
+  useEffect(() => {
+    if (!activeCall) {
+      void clearNativeOngoingCall();
+      return;
+    }
+    void setNativeOngoingCall(activeCall.title, activeCall.video);
+    return () => {
+      void clearNativeOngoingCall();
+    };
+  }, [activeCall]);
 
   const value: CallContextValue = {
     activeCall,
@@ -526,6 +766,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
     acceptIncoming,
     declineIncoming,
     handleSignal,
+    refreshCallState,
   };
 
   return (
