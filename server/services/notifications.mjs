@@ -232,14 +232,12 @@ export async function sendFcmDataMessage(token, data = {}, android = {}) {
 
 export async function sendCallRingToUsers(tokens, data) {
   const list = Array.isArray(tokens) ? tokens : [tokens];
-  let sent = false;
-  for (const token of list.filter(Boolean)) {
-    if (await sendFcmDataMessage(token, data, {
+  const results = await Promise.all(list.filter(Boolean).map((token) =>
+    sendFcmDataMessage(token, data, {
       ttl: '45s',
       collapseKey: `veyra-call-${data.call_id || 'ring'}`,
-    })) sent = true;
-  }
-  return sent;
+    })));
+  return results.some(Boolean);
 }
 
 // Call-state updates (answered/declined/cancelled/missed/ended) — tells native
@@ -254,11 +252,9 @@ export async function sendCallUpdateToUsers(userIds, data) {
     ids,
   );
   const tokens = rows.map((r) => r.token).filter(Boolean);
-  let sent = false;
-  for (const token of tokens) {
-    if (await sendFcmDataMessage(token, { type: 'veyra_call_update', ...data }, { ttl: '30s' })) sent = true;
-  }
-  return sent;
+  const results = await Promise.all(tokens.map((token) =>
+    sendFcmDataMessage(token, { type: 'veyra_call_update', ...data }, { ttl: '30s' })));
+  return results.some(Boolean);
 }
 
 export async function sendTestNotification(userId) {

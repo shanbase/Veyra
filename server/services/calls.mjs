@@ -199,8 +199,8 @@ export async function ringCallMembers({ call, caller, apiUrl }) {
     }
     const callerName = caller?.display_name || caller?.username || 'Someone';
     const avatarUrl = caller?.avatar_url || '';
-    for (const [userId, tokens] of byUser) {
-      await sendCallRingToUsers(tokens, {
+    await Promise.all([...byUser].map(([userId, tokens]) =>
+      sendCallRingToUsers(tokens, {
         type: 'veyra_call',
         call_id: call.id,
         conversation_id: call.conversation_id,
@@ -211,8 +211,7 @@ export async function ringCallMembers({ call, caller, apiUrl }) {
         avatar_url: avatarUrl,
         action_token: signCallAction(call.id, userId),
         api_url: apiUrl || '',
-      });
-    }
+      })));
   } catch { void 0; }
 }
 

@@ -585,23 +585,29 @@ export function createApp() {
       if (!/^[0-9a-fA-F-]{36}$/.test(conversationId)) return res.status(400).json({ error: 'Invalid conversation.' });
       const result = await createCallSession({ callerId: req.user.id, conversationId, video });
       if (result.error) return res.status(result.status || 400).json({ error: result.error, call_id: result.callId, state: result.state });
-      void publishCallRinging({
-        id: result.callId,
-        conversation_id: conversationId,
-        caller_id: req.user.id,
-        video,
-        state: 'ringing',
-      });
       const caller = {
         display_name: req.user.display_name || req.user.username || 'Someone',
         username: req.user.username || '',
         avatar_url: req.user.avatar_url || '',
       };
-      void ringCallMembers({
-        call: { id: result.callId, conversation_id: conversationId, caller_id: req.user.id, video },
-        caller,
-        apiUrl: process.env.APP_URL || process.env.VITE_APP_URL || 'https://veyra-pink-mu.vercel.app',
-      });
+      // Awaited, not fire-and-forget: on serverless the invocation freezes
+      // after res.json(), which would silently drop the realtime broadcast
+      // and the FCM ring — the callee would only see the call after opening
+      // the app and re-fetching state.
+      await Promise.all([
+        publishCallRinging({
+          id: result.callId,
+          conversation_id: conversationId,
+          caller_id: req.user.id,
+          video,
+          state: 'ringing',
+        }),
+        ringCallMembers({
+          call: { id: result.callId, conversation_id: conversationId, caller_id: req.user.id, video },
+          caller,
+          apiUrl: process.env.APP_URL || process.env.VITE_APP_URL || 'https://veyra-pink-mu.vercel.app',
+        }),
+      ]);
       res.json({ call_id: result.callId, room: result.room });
     } catch {
       res.status(500).json({ error: 'Could not start the call.' });
