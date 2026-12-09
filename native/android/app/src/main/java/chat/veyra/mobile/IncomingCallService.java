@@ -309,7 +309,7 @@ public class IncomingCallService extends Service {
             PendingIntent pi = PendingIntent.getActivity(context, 1005, open,
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
             Notification n = new NotificationCompat.Builder(context, CHANNEL_ONGOING)
-                .setSmallIcon(android.R.drawable.sym_call)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
                 .setContentTitle("Ongoing call")
                 .setContentText(title)
                 .setCategory(NotificationCompat.CATEGORY_CALL)

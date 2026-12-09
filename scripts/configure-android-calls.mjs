@@ -136,6 +136,20 @@ if (!activity.includes('VeyraCallBridgePlugin')) {
   changes.push('MainActivity plugin registration');
 }
 
+// 4. firebase-messaging on the app module's compile classpath. The
+// Capacitor push plugin declares it as `implementation`, which is not
+// transitive to the app module, so our FCM service needs it explicitly.
+const appGradlePath = 'android/app/build.gradle';
+const appGradle = await readFile(appGradlePath, 'utf8');
+if (!appGradle.includes('firebase-messaging')) {
+  const depsAnchor = appGradle.match(/dependencies\s*\{/);
+  if (!depsAnchor) throw new Error(`Could not find dependencies block in ${appGradlePath}.`);
+  // Matches the default firebaseMessagingVersion used by @capacitor/push-notifications.
+  const dep = '    implementation "com.google.firebase:firebase-messaging:24.1.0"';
+  await writeFile(appGradlePath, appGradle.replace(depsAnchor[0], `${depsAnchor[0]}\n${dep}`));
+  changes.push('firebase-messaging dependency');
+}
+
 console.log(changes.length
   ? `Native call layer installed: ${changes.join(', ')}.`
   : 'Native call layer already installed.');
