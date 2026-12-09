@@ -101,6 +101,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, onRemoteJoined }: Us
         if (cancelled) return;
         await room.connect(url, token, {
           autoSubscribe: true,
+          maxRetries: 2,
           ...(turn ? { rtcConfig: { iceServers: [turn] } } : {}),
         });
         if (cancelled) return;

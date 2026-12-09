@@ -424,7 +424,9 @@ export function createApp() {
       if (limited && !limited.allowed) return res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
       const apiKey = process.env.LIVEKIT_API_KEY;
       const apiSecret = process.env.LIVEKIT_API_SECRET;
-      const lkUrl = process.env.LIVEKIT_URL;
+      // Browsers on https pages require wss:// signaling (mixed content).
+      // LIVEKIT_WSS_URL (tunnel/domain in front of the SFU) wins when set.
+      const lkUrl = process.env.LIVEKIT_WSS_URL || process.env.LIVEKIT_URL;
       if (!apiKey || !apiSecret || !lkUrl) return res.status(503).json({ error: 'Calls are not configured.' });
       const body = req.body || {};
       const channelId = String(body.channel_id || '');
