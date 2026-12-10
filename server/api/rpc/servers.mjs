@@ -203,6 +203,9 @@ const SERVER_TEMPLATES = {
 };
 
 export async function createServer(userId, name, iconUrl = null, templateKey = null) {
+  // Servers parked (see SERVERS_ENABLED in src/lib/chat/servers.ts) — keep
+  // in sync: flip both to re-enable.
+  throw new Error('Servers are temporarily disabled.');
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new Error('Server name is required.');
   if (cleanName.length > 100) throw new Error('Server name is too long.');
@@ -1111,6 +1114,8 @@ async function assertJoinVerification(userId, serverId) {
 }
 
 export async function joinServerByCode(userId, code, channelId = null) {
+  // Servers parked (see SERVERS_ENABLED in src/lib/chat/servers.ts).
+  throw new Error('Servers are temporarily disabled.');
   const clean = String(code || '').trim();
   if (!clean) throw new Error('Invite code is required.');
   const [invites] = await pool.execute('SELECT * FROM server_invites WHERE code = ?', [clean]);

@@ -5,6 +5,7 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { FriendsList } from "@/components/chat/FriendsList";
 import { ServerRail } from "@/components/chat/ServerRail";
 import { ServerSidebar } from "@/components/chat/ServerSidebar";
+import { SERVERS_ENABLED } from "@/lib/chat/servers";
 import { ServerMembersPanel } from "@/components/chat/ServerMembersPanel";
 import { ChatView } from "@/components/chat/ChatView";
 import FriendsPage from "@/pages/Friends";
@@ -238,14 +239,14 @@ export default function ChatLayout() {
             isActive={active === "server"}
             isMobile={isMobile}
             onBack={isMobile ? handleBack : undefined}
-            onOpenServerNav={isMobile ? () => setMobileNavOpen(true) : undefined}
+            onOpenServerNav={isMobile && SERVERS_ENABLED ? () => setMobileNavOpen(true) : undefined}
           />
         </div>
       )}
     </>
   );
 
-  const sidebar = serverId ? (
+  const sidebar = serverId && SERVERS_ENABLED ? (
     <ServerSidebar
       serverId={serverId}
       selectedChannelId={channelId}
@@ -276,11 +277,13 @@ export default function ChatLayout() {
             </div>
           ) : active === "list" ? (
             <div className="flex-1 min-h-0 flex">
-              <div className="w-[72px] flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border pt-[env(safe-area-inset-top)]">
-                <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
-              </div>
+              {SERVERS_ENABLED && (
+                <div className="w-[72px] flex-shrink-0 overflow-hidden bg-sidebar border-r border-sidebar-border pt-[env(safe-area-inset-top)]">
+                  <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
+                </div>
+              )}
               <div className="flex-1 min-w-0">
-                {serverId ? (
+                {serverId && SERVERS_ENABLED ? (
                   <ServerSidebar serverId={serverId} selectedChannelId={channelId} onSelectChannel={handleSelectChannel} />
                 ) : (
                   sidebar
@@ -290,7 +293,7 @@ export default function ChatLayout() {
           ) : (
             <div className="flex-1 min-h-0 relative">
               {channelPanes}
-              {serverId && channelId && mobileNavOpen && (
+              {SERVERS_ENABLED && serverId && channelId && mobileNavOpen && (
                 <>
                   <div
                     className="fixed inset-0 z-40 bg-black/60 animate-in fade-in-0 duration-200"
@@ -316,9 +319,11 @@ export default function ChatLayout() {
         </div>
       ) : (
         <div className="flex h-[100dvh] gap-3 p-3 bg-background">
-          <div className="w-[72px] flex-shrink-0 float-panel overflow-hidden">
-            <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
-          </div>
+          {SERVERS_ENABLED && (
+            <div className="w-[72px] flex-shrink-0 float-panel overflow-hidden">
+              <ServerRail selectedServerId={serverId} onSelectServer={() => {}} />
+            </div>
+          )}
           <div className="w-60 flex-shrink-0 float-panel overflow-hidden">
             {sidebar}
           </div>
@@ -335,7 +340,7 @@ export default function ChatLayout() {
               )}
               {channelPanes}
             </div>
-            {serverId && (
+            {SERVERS_ENABLED && serverId && (
               <div className="float-panel overflow-hidden flex-shrink-0">
                 <ServerMembersPanel serverId={serverId} />
               </div>

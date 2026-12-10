@@ -3,7 +3,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { BrowserRouter, Routes, Route } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
 import { ThemeProvider } from "@/components/ThemeProvider";
 import { AndroidUpdateCheck } from "@/components/AndroidUpdateCheck";
 import { MaintenanceGate } from "@/components/MaintenanceGate";
@@ -12,6 +12,7 @@ import { Analytics } from "@vercel/analytics/react";
 import { SpeedInsights } from "@vercel/speed-insights/react";
 import { useGlobalPresence } from "@/hooks/usePresence";
 import { CallProvider } from "@/components/chat/calls/CallProvider";
+import { SERVERS_ENABLED } from "@/lib/chat/servers";
 
 const Index = lazy(() => import("./pages/Index"));
 const Auth = lazy(() => import("./pages/Auth"));
@@ -115,10 +116,10 @@ const App = () => (
               <Route path="/message-requests" element={<ChatLayout />} />
               <Route path="/global-chat" element={<ChatLayout />} />
               <Route path="/announcements" element={<ChatLayout />} />
-              <Route path="/s/:serverId" element={<ChatLayout />} />
-              <Route path="/s/:serverId/settings" element={<ServerSettings />} />
-              <Route path="/invite/:code" element={<InvitePage />} />
-              <Route path="/discover" element={<DiscoverPage />} />
+              <Route path="/s/:serverId" element={SERVERS_ENABLED ? <ChatLayout /> : <Navigate to="/chat" replace />} />
+              <Route path="/s/:serverId/settings" element={SERVERS_ENABLED ? <ServerSettings /> : <Navigate to="/chat" replace />} />
+              <Route path="/invite/:code" element={SERVERS_ENABLED ? <InvitePage /> : <Navigate to="/chat" replace />} />
+              <Route path="/discover" element={SERVERS_ENABLED ? <DiscoverPage /> : <Navigate to="/chat" replace />} />
               <Route path="/terms" element={<Terms />} />
               <Route path="/privacy" element={<Privacy />} />
               <Route path="/settings" element={<Settings />} />
