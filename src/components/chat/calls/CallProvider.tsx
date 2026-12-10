@@ -35,6 +35,7 @@ import {
   canUseFullScreenIntent,
   consumeAcceptedNativeCall,
   dismissNativeCallRing,
+  getNativeCrashReport,
   nativeCallBridgeAvailable,
   setNativeOngoingCall,
   clearNativeOngoingCall,
@@ -398,6 +399,7 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [incomingCall, setIncomingCall] = useState<IncomingCallState | null>(null);
   const [minimized, setMinimized] = useState(false);
+  const [crashReport, setCrashReport] = useState<string | null>(null);
   const [sessionNonce, setSessionNonce] = useState(0);
 
   const activeCallRef = useRef(activeCall);
@@ -795,6 +797,19 @@ export function CallProvider({ children }: { children: ReactNode }) {
     [meId, raiseIncoming],
   );
 
+  // Surface the last native crash (captured by VeyraApp's logger) once —
+  // copyable so it can be pasted into a bug report without adb/logcat.
+  useEffect(() => {
+    if (!meId) return;
+    let cancelled = false;
+    void getNativeCrashReport().then((report) => {
+      if (!cancelled && report) setCrashReport(report);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [meId]);
+
   // Persistent ongoing-call card: keep the native notification in sync while
   // a call is live (Android background), clear it the moment it ends.
   useEffect(() => {
@@ -867,6 +882,44 @@ export function CallProvider({ children }: { children: ReactNode }) {
       )}
       {incomingCall && !activeCall && (
         <IncomingCallScreen incoming={incomingCall} onAccept={acceptIncoming} onDecline={declineIncoming} />
+      )}
+      {crashReport && (
+        <div className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-4">
+          <div className="max-h-[80vh] w-full max-w-lg overflow-hidden rounded-3xl bg-zinc-950 text-white shadow-2xl ring-1 ring-white/15">
+            <div className="px-5 pb-2 pt-5">
+              <p className="text-base font-semibold">Last crash report</p>
+              <p className="mt-1 text-sm text-white/60">
+                Veyra captured this crash on Android. Copy it and send it to the developer.
+              </p>
+            </div>
+            <pre className="mx-5 max-h-[45vh] overflow-auto whitespace-pre-wrap rounded-xl bg-white/5 p-3 text-[10px] leading-relaxed text-white/80">
+              {crashReport}
+            </pre>
+            <div className="flex justify-end gap-2 px-5 py-4">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(crashReport);
+                    toast({ title: "Crash report copied" });
+                  } catch {
+                    toast({ title: "Copy failed — screenshot the report instead" });
+                  }
+                }}
+                className="rounded-full bg-white px-4 py-2 text-sm font-medium text-zinc-900 transition-colors hover:bg-zinc-200"
+              >
+                Copy report
+              </button>
+              <button
+                type="button"
+                onClick={() => setCrashReport(null)}
+                className="rounded-full bg-white/10 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-white/20"
+              >
+                Dismiss
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </CallContext.Provider>
   );

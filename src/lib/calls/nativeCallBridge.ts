@@ -23,6 +23,7 @@ interface VeyraCallBridgePlugin {
   dismissNativeCall(): Promise<void>;
   canUseFullScreenIntent(): Promise<{ granted: boolean }>;
   openFullScreenIntentSettings(): Promise<void>;
+  getCrashReport(): Promise<{ report?: string }>;
 }
 
 const bridge = registerPlugin<VeyraCallBridgePlugin>("VeyraCallBridge");
@@ -123,4 +124,16 @@ export async function openFullScreenIntentSettings(): Promise<void> {
   try {
     await bridge.openFullScreenIntentSettings();
   } catch { void 0; }
+}
+
+// Last native crash captured by VeyraApp's logger (cold-start ring crashes
+// included), exactly once. Null off Android / when none pending.
+export async function getNativeCrashReport(): Promise<string | null> {
+  if (!nativeCallBridgeSupported()) return null;
+  try {
+    const info = await bridge.getCrashReport();
+    return typeof info?.report === "string" && info.report ? info.report : null;
+  } catch {
+    return null;
+  }
 }

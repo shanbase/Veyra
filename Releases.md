@@ -4,6 +4,18 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.8
+
+Diagnostics release for the remaining closed-app incoming-call crash ("Veyra has stopped" when calling an account with the app fully closed, reported on 1.3.7): the app now captures its own native crash stack trace on-device and shows a copyable report on next launch, so the exact failing frame can be identified and fixed directly. The avatar fetch thread is also fully Throwable-guarded.
+
+`minAppVersion` is bumped to 1.3.8 because the native shell changed (crash logger + bridge method).
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.8.exe`
+- Android: `AndroidVeyra1.3.8.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.7
 
 Messenger-style calls: the in-call screen is rebuilt around full-screen remote video with floating circular controls (the old Discord-style layout is gone), accepting a call from the background now actually brings the app forward, and the remaining cold-start crash paths in the native ring layer are armored so failures degrade instead of showing "Veyra has stopped".

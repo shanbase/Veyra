@@ -166,12 +166,17 @@ public class IncomingCallService extends Service {
         final JSONObject avatarCall = call;
         final String avatarCallId = callId;
         new Thread(() -> {
-            Bitmap avatar = fetchAvatar(avatarCall.optString("avatar_url", ""));
-            if (avatar == null || !ringing || avatarCallId == null || !avatarCallId.equals(callId)) return;
             try {
-                NotificationManagerCompat.from(this).notify(NOTIFICATION_ID,
-                    buildIncomingNotification(avatarCall, avatar));
-            } catch (Exception ignored) {}
+                Bitmap avatar = fetchAvatar(avatarCall.optString("avatar_url", ""));
+                if (avatar == null || !ringing || avatarCallId == null || !avatarCallId.equals(callId)) return;
+                try {
+                    NotificationManagerCompat.from(this).notify(NOTIFICATION_ID,
+                        buildIncomingNotification(avatarCall, avatar));
+                } catch (Exception ignored) {}
+            } catch (Throwable t) {
+                // Errors (OOM etc.) in a bare thread still crash the process.
+                Log.e("VeyraCall", "avatar fetch failed", t);
+            }
         }).start();
         } catch (Throwable t) {
             // Armor: any failure in START processing degrades to the

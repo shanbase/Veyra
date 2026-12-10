@@ -116,6 +116,23 @@ public class VeyraCallBridgePlugin extends Plugin {
         call.resolve();
     }
 
+    // Returns the last captured uncaught-crash report (written by
+    // VeyraApp's crash logger) exactly once, then clears it.
+    @PluginMethod
+    public void getCrashReport(PluginCall call) {
+        JSObject result = new JSObject();
+        try {
+            android.content.SharedPreferences prefs = getContext()
+                .getSharedPreferences("veyra_crash", android.content.Context.MODE_PRIVATE);
+            String report = prefs.getString("report", null);
+            if (report != null) {
+                result.put("report", report);
+                prefs.edit().remove("report").apply();
+            }
+        } catch (Exception ignored) {}
+        call.resolve(result);
+    }
+
     // Android 14+ denies USE_FULL_SCREEN_INTENT by default to sideloaded
     // apps; without the grant our IncomingCallActivity cannot cover the
     // lockscreen (Telecom system UI may still show on some OEMs). JS checks
