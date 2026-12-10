@@ -114,6 +114,7 @@ public class IncomingCallService extends Service {
         }
         if (!ACTION_START.equals(action)) { emergencyForegroundAndStop(); return START_NOT_STICKY; }
 
+        try {
         stopRinging();
         String json = intent.getStringExtra(EXTRA_CALL_JSON);
         try { call = new JSONObject(json == null ? "{}" : json); }
@@ -172,6 +173,12 @@ public class IncomingCallService extends Service {
                     buildIncomingNotification(avatarCall, avatar));
             } catch (Exception ignored) {}
         }).start();
+        } catch (Throwable t) {
+            // Armor: any failure in START processing degrades to the
+            // emergency foreground-then-stop path, never a process crash.
+            Log.e("VeyraCall", "onStartCommand START failed", t);
+            emergencyForegroundAndStop();
+        }
         return START_NOT_STICKY;
     }
 
@@ -235,8 +242,17 @@ public class IncomingCallService extends Service {
     // Post a minimal foreground notification, then tear down immediately.
     private void emergencyForegroundAndStop() {
         try {
-            JSONObject safeCall = call != null ? call : new JSONObject();
-            startForeground(NOTIFICATION_ID, buildIncomingNotification(safeCall, null));
+            // Bare notification (no CallStyle/Person/PendingIntents): the
+            // smallest possible throw surface on the failure path itself.
+            Notification emergency = new NotificationCompat.Builder(this, CHANNEL_CALLS)
+                .setSmallIcon(android.R.drawable.sym_call_incoming)
+                .setContentTitle("Incoming call")
+                .setContentText("Tap to answer")
+                .setCategory(NotificationCompat.CATEGORY_CALL)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build();
+            startForeground(NOTIFICATION_ID, emergency);
         } catch (Throwable t) {
             Log.e("VeyraCall", "emergencyForegroundAndStop failed", t);
         }
@@ -330,16 +346,18 @@ public class IncomingCallService extends Service {
         PendingIntent fullScreenPi = PendingIntent.getActivity(this, 1001, fullscreen,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Intent declineIntent = new Intent(this, CallActionReceiver.class)
-            .setAction(CallActionReceiver.ACTION_DECLINE)
-            .putExtra(CallActionReceiver.EXTRA_CALL_JSON, json);
-        PendingIntent declinePi = PendingIntent.getBroadcast(this, 1002, declineIntent,
+        Intent declineIntent = new Intent(this, IncomingCallActivity.class)
+            .putExtra(IncomingCallActivity.EXTRA_CALL_JSON, json)
+            .putExtra(IncomingCallActivity.EXTRA_ACTION, "decline")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent declinePi = PendingIntent.getActivity(this, 1002, declineIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Intent answerIntent = new Intent(this, CallActionReceiver.class)
-            .setAction(CallActionReceiver.ACTION_ANSWER)
-            .putExtra(CallActionReceiver.EXTRA_CALL_JSON, json);
-        PendingIntent answerPi = PendingIntent.getBroadcast(this, 1003, answerIntent,
+        Intent answerIntent = new Intent(this, IncomingCallActivity.class)
+            .putExtra(IncomingCallActivity.EXTRA_CALL_JSON, json)
+            .putExtra(IncomingCallActivity.EXTRA_ACTION, "accept")
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent answerPi = PendingIntent.getActivity(this, 1003, answerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
         Person.Builder personBuilder = new Person.Builder()

@@ -4,6 +4,24 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.7
+
+Messenger-style calls: the in-call screen is rebuilt around full-screen remote video with floating circular controls (the old Discord-style layout is gone), accepting a call from the background now actually brings the app forward, and the remaining cold-start crash paths in the native ring layer are armored so failures degrade instead of showing "Veyra has stopped".
+
+### What changed
+
+- **Messenger call UI:** remote video fills the screen with your own video as a small PiP in the top-right; controls are floating 56px circles centered at the bottom (mute/camera state shown by fill, camera flip on mobile, screen share, and a large red end-call button); name and timer float at the top with a minimize button. Camera-off and waiting states center a large circular avatar over a blurred copy of the photo. Group calls use a full-height grid with the same floating chrome. The native lock-screen call screen gets circular Accept/Decline buttons and the caller photo.
+- **Accept brings the app forward:** notification Answer/Decline now route through the native call activity (system-mediated launch) which accepts and then opens the app from the foreground — background `startActivity` is silently blocked on Android 10+, which previously stranded users on the home screen after accepting.
+- **Crash hardening:** the incoming-call service's start processing is fully catch-guarded with a bare-notification emergency path, and the FCM handler, Telecom connection creation, and call activity log and degrade instead of crashing the process.
+
+`minAppVersion` is bumped to 1.3.7 because the native shell changed.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.7.exe`
+- Android: `AndroidVeyra1.3.7.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.6
 
 Urgent follow-up to 1.3.5: calling an Android account with the app fully closed crashed with "Veyra has stopped" instead of ringing. The stale-call guard introduced in 1.3.5 could stop the foreground service before it called `startForeground()`, which Android treats as a fatal crash, and a stray dismiss intent could clear the new call's pending state so both ring surfaces bailed. Both are fixed, and every native ring entry point (FCM handler, incoming-call service, Telecom connection creation, call activity) is now crash-armored so a failure degrades to the fallback surface instead of taking the app down.

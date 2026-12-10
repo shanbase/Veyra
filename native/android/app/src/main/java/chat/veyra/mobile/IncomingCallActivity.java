@@ -21,6 +21,10 @@ import android.graphics.Typeface;
 // system grants the full-screen intent. Accept/Decline never touch React.
 public class IncomingCallActivity extends Activity {
     public static final String EXTRA_CALL_JSON = "call_json";
+    // Set by notification Answer/Decline actions: the activity performs the
+    // action itself (foreground launches are BAL-exempt, unlike receiver
+    // starts) and then brings the app forward on accept.
+    public static final String EXTRA_ACTION = "veyra_action";
 
     private JSONObject call;
 
@@ -54,6 +58,16 @@ public class IncomingCallActivity extends Activity {
         // Register so a Telecom/UI settle from elsewhere (system answer,
         // decline on another device, call update) can close this screen.
         manager.setActiveCallUi(this);
+
+        // Notification Answer/Decline route here (PendingIntent.getActivity
+        // is system-mediated and BAL-exempt): act, then finish. Accept also
+        // launches MainActivity from this foreground activity context —
+        // background-context startActivity is silently blocked on
+        // Android 10+, which stranded users after accepting.
+        String autoAction = getIntent().getStringExtra(EXTRA_ACTION);
+        if ("accept".equals(autoAction)) { acceptCall(); finish(); return; }
+        if ("decline".equals(autoAction)) { declineCall(); finish(); return; }
+
         // Armor: a UI failure must never crash the process — finish quietly
         // and let the CallStyle notification remain the answer surface.
         try {
@@ -62,6 +76,24 @@ public class IncomingCallActivity extends Activity {
             Log.e("VeyraCall", "IncomingCallActivity buildUi failed", t);
             finish();
         }
+    }
+
+    private void acceptCall() {
+        if (!VeyraConnectionService.answerActive()) CallActions.answer(this, call);
+        launchMain();
+    }
+
+    private void declineCall() {
+        if (!VeyraConnectionService.rejectActive()) CallActions.decline(this, call);
+    }
+
+    private void launchMain() {
+        try {
+            Intent intent = new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            startActivity(intent);
+        } catch (Exception ignored) {}
     }
 
     @Override
@@ -169,27 +201,20 @@ public class IncomingCallActivity extends Activity {
         Button decline = new Button(this);
         decline.setText("Decline");
         decline.setTextColor(Color.WHITE);
-        decline.setBackgroundColor(Color.rgb(220, 38, 38));
+        decline.setTypeface(Typeface.DEFAULT_BOLD);
+        decline.setBackground(ovalBg(Color.rgb(220, 38, 38)));
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(dp(140), dp(140));
         dLp.setMargins(dp(28), 0, dp(28), 0);
         decline.setLayoutParams(dLp);
-        // Route through the live Telecom connection when one exists so the
-        // system UI, this activity, and the backend all settle together
-        // (and the ring stops immediately); otherwise the direct action.
-        decline.setOnClickListener(v -> {
-            if (!VeyraConnectionService.rejectActive()) CallActions.decline(this, call);
-            finish();
-        });
+        decline.setOnClickListener(v -> { declineCall(); finish(); });
 
         Button answer = new Button(this);
-        answer.setText(video ? "Video" : "Answer");
+        answer.setText("Accept");
         answer.setTextColor(Color.WHITE);
-        answer.setBackgroundColor(Color.rgb(5, 150, 105));
+        answer.setTypeface(Typeface.DEFAULT_BOLD);
+        answer.setBackground(ovalBg(Color.rgb(5, 150, 105)));
         answer.setLayoutParams(new LinearLayout.LayoutParams(dp(140), dp(140)));
-        answer.setOnClickListener(v -> {
-            if (!VeyraConnectionService.answerActive()) CallActions.answer(this, call);
-            finish();
-        });
+        answer.setOnClickListener(v -> { acceptCall(); finish(); });
 
         buttons.addView(decline);
         buttons.addView(answer);
@@ -203,5 +228,13 @@ public class IncomingCallActivity extends Activity {
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density);
+    }
+
+    // Circular Messenger-style action buttons.
+    private android.graphics.drawable.GradientDrawable ovalBg(int color) {
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        bg.setColor(color);
+        return bg;
     }
 }

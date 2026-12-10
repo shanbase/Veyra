@@ -98,8 +98,10 @@ public class CallActions {
     }
 
     private static void launchMain(Context context) {
-        Intent intent = new Intent(context, MainActivity.class)
+        // Application context: safe to call from receiver/service threads
+        // after the originating activity has finished.
+        Intent intent = new Intent(context.getApplicationContext(), MainActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-        context.startActivity(intent);
+        context.getApplicationContext().startActivity(intent);
     }
 }

@@ -127,7 +127,7 @@ function MinimizedCallCard({
   const smallBtn = "flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-full transition-all active:scale-95";
 
   return (
-    <div className="fixed bottom-[4.75rem] right-3 z-[65] w-[18.5rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-2xl border border-white/10 bg-zinc-950/95 text-white shadow-2xl backdrop-blur sm:bottom-4 sm:right-4">
+    <div className="fixed bottom-[4.75rem] right-3 z-[65] w-[18.5rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-[1.75rem] border border-white/10 bg-zinc-950/95 text-white shadow-2xl backdrop-blur sm:bottom-4 sm:right-4">
       <button type="button" onClick={onExpand} className="relative block h-36 w-full bg-zinc-900" aria-label="Open call">
         {room.status === "error" ? (
           <span className="flex h-full items-center justify-center px-4 text-center text-xs text-red-300">
@@ -284,7 +284,7 @@ function IncomingCallScreen({
         />
       )}
       <div className="relative flex flex-col items-center pt-[16vh]">
-        <div className="relative h-36 w-36">
+        <div className="relative h-40 w-40">
           <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/30 [animation-duration:1.6s]" />
           <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/20 [animation-delay:0.5s] [animation-duration:1.6s]" />
           <Avatar className="relative h-full w-full ring-4 ring-white/20">
@@ -292,7 +292,7 @@ function IncomingCallScreen({
             <AvatarFallback className="bg-primary/30 text-5xl font-bold text-white">{initial}</AvatarFallback>
           </Avatar>
         </div>
-        <p className="mt-6 max-w-[85vw] truncate text-3xl font-bold">{displayName}</p>
+        <p className="mt-6 max-w-[85vw] truncate text-4xl font-bold">{displayName}</p>
         <p className="mt-1.5 flex items-center gap-2 text-sm text-white/60">
           {incoming.video ? <Video className="h-4 w-4" /> : <Phone className="h-4 w-4" />}
           Incoming {incoming.video ? "video" : "voice"} call…
@@ -305,7 +305,7 @@ function IncomingCallScreen({
             type="button"
             onClick={onDecline}
             aria-label="Decline call"
-            className="flex h-16 w-16 items-center justify-center rounded-full bg-red-500 shadow-lg transition-all hover:bg-red-400 active:scale-95"
+            className="flex h-[4.5rem] w-[4.5rem] items-center justify-center rounded-full bg-red-500 shadow-lg transition-all hover:bg-red-400 active:scale-95"
           >
             <Phone className="h-7 w-7 rotate-[135deg]" />
           </button>
@@ -316,7 +316,7 @@ function IncomingCallScreen({
             type="button"
             onClick={onAccept}
             aria-label="Answer call"
-            className="flex h-16 w-16 animate-pulse items-center justify-center rounded-full bg-emerald-500 shadow-lg transition-all [animation-duration:1.6s] hover:bg-emerald-400 active:scale-95"
+            className="flex h-[4.5rem] w-[4.5rem] animate-pulse items-center justify-center rounded-full bg-emerald-500 shadow-lg transition-all [animation-duration:1.6s] hover:bg-emerald-400 active:scale-95"
           >
             {incoming.video ? <Video className="h-7 w-7" /> : <Phone className="h-7 w-7" />}
           </button>
