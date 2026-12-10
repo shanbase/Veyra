@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ChevronDown,
   Loader2,
@@ -226,6 +226,34 @@ export function CallView({
   const showPip = !!local && hasRemote && !screenSharer;
   const singleRemote = !screenSharer && remotes.length === 1 ? remotes[0] : null;
 
+  // Messenger behavior: in a 1:1 video call the chrome (header/controls)
+  // auto-hides after a few seconds; any pointer activity brings it back.
+  const [chromeVisible, setChromeVisible] = useState(true);
+  const chromeTimerRef = useRef<number | null>(null);
+  const pokeChrome = useCallback(() => {
+    setChromeVisible(true);
+    if (chromeTimerRef.current) window.clearTimeout(chromeTimerRef.current);
+    chromeTimerRef.current = window.setTimeout(() => setChromeVisible(false), 3500);
+  }, []);
+  const singleVideoActive = !!singleRemote?.cameraTrack && status === "connected";
+  useEffect(() => {
+    if (singleVideoActive) {
+      pokeChrome();
+    } else {
+      setChromeVisible(true);
+      if (chromeTimerRef.current) window.clearTimeout(chromeTimerRef.current);
+    }
+    return () => {
+      if (chromeTimerRef.current) window.clearTimeout(chromeTimerRef.current);
+    };
+  }, [singleVideoActive, pokeChrome]);
+
+  // Draggable self-view PiP (Messenger-style): free positioning clamped to
+  // the stage, below the header and above the control bar.
+  const pipRef = useRef<HTMLDivElement | null>(null);
+  const [pipPos, setPipPos] = useState<{ x: number; y: number } | null>(null);
+  const pipDragRef = useRef<{ dx: number; dy: number } | null>(null);
+
   const circleBtn =
     "flex h-14 w-14 items-center justify-center rounded-full shadow-lg backdrop-blur-md transition-all active:scale-95";
   const btnOn = "bg-white/20 text-white hover:bg-white/30";
@@ -250,7 +278,11 @@ export function CallView({
   );
 
   return (
-    <div className="fixed inset-0 z-[70] overflow-hidden bg-black text-white">
+    <div
+      className="fixed inset-0 z-[70] overflow-hidden bg-black text-white"
+      onPointerDown={pokeChrome}
+      onPointerMove={pokeChrome}
+    >
       {/* Stage fills the whole screen; header/controls float above it. */}
       <div className="absolute inset-0">
         {status === "error" ? (
@@ -295,6 +327,19 @@ export function CallView({
               {speakingIds.has(singleRemote.identity) && (
                 <div className="pointer-events-none absolute inset-0 ring-4 ring-inset ring-emerald-400/60" />
               )}
+              <div
+                className={cn(
+                  "absolute bottom-24 left-3 z-10 flex max-w-[70%] items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 text-sm font-medium text-white backdrop-blur-sm transition-opacity duration-300",
+                  chromeVisible ? "opacity-100" : "opacity-0",
+                )}
+              >
+                <span className="truncate">{singleRemote.name}</span>
+                {singleRemote.micEnabled ? (
+                  <Mic className="h-3.5 w-3.5 flex-shrink-0 text-emerald-300" />
+                ) : (
+                  <MicOff className="h-3.5 w-3.5 flex-shrink-0 text-red-400" />
+                )}
+              </div>
             </div>
           ) : (
             <div className="relative flex h-full w-full items-center justify-center">
@@ -364,7 +409,39 @@ export function CallView({
 
         {/* Self-view PiP, top-right under the header (Messenger placement). */}
         {showPip && local && (
-          <div className="absolute right-3 top-[4.25rem] z-10 aspect-video w-24 overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/25 sm:right-4 sm:w-36">
+          <div
+            ref={pipRef}
+            onPointerDown={(e) => {
+              const el = pipRef.current;
+              if (!el) return;
+              const r = el.getBoundingClientRect();
+              pipDragRef.current = { dx: e.clientX - r.left, dy: e.clientY - r.top };
+              el.setPointerCapture(e.pointerId);
+            }}
+            onPointerMove={(e) => {
+              const drag = pipDragRef.current;
+              const el = pipRef.current;
+              if (!drag || !el) return;
+              const r = el.getBoundingClientRect();
+              const maxX = Math.max(8, window.innerWidth - r.width - 8);
+              const maxY = Math.max(56, window.innerHeight - r.height - 96);
+              setPipPos({
+                x: Math.min(Math.max(8, e.clientX - drag.dx), maxX),
+                y: Math.min(Math.max(56, e.clientY - drag.dy), maxY),
+              });
+            }}
+            onPointerUp={() => {
+              pipDragRef.current = null;
+            }}
+            onPointerCancel={() => {
+              pipDragRef.current = null;
+            }}
+            style={pipPos ? { left: pipPos.x, top: pipPos.y } : undefined}
+            className={cn(
+              "absolute z-10 aspect-video w-24 cursor-grab touch-none select-none overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/25 active:cursor-grabbing sm:w-36",
+              pipPos ? "" : "right-3 top-[4.25rem] sm:right-4",
+            )}
+          >
             {local.cameraTrack ? (
               <AttachedTrack track={local.cameraTrack} kind="video" mirror />
             ) : (
@@ -382,12 +459,20 @@ export function CallView({
       </div>
 
       {/* Floating header: minimize left, name + status center, count right. */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:px-4">
+      <div
+        className={cn(
+          "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] transition-opacity duration-300 sm:px-4",
+          chromeVisible ? "opacity-100" : "opacity-0",
+        )}
+      >
         <button
           type="button"
           onClick={onMinimize}
           aria-label="Minimize call"
-          className="pointer-events-auto flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55"
+          className={cn(
+            "pointer-events-auto flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55",
+            !chromeVisible && "pointer-events-none",
+          )}
         >
           <ChevronDown className="h-5 w-5" />
         </button>
@@ -415,7 +500,12 @@ export function CallView({
 
       {/* Floating circular controls, centered at the bottom. */}
       {status !== "error" && (
-        <div className="absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+        <div
+          className={cn(
+            "absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] transition-opacity duration-300",
+            chromeVisible ? "opacity-100" : "pointer-events-none opacity-0",
+          )}
+        >
           {publishNotice && (
             <p className="max-w-md rounded-full bg-amber-500/15 px-3.5 py-1.5 text-center text-xs font-medium text-amber-300 backdrop-blur-sm">
               {publishNotice}

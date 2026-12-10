@@ -147,6 +147,13 @@ Android blocks FCM delivery until the user launches the app again.
   subscription, native accept handoff, ongoing-call native notification sync.
 - `src/components/chat/calls/useCallRoom.ts` — LiveKit room lifecycle, device
   toggles, camera switching (`switchActiveDevice`), permission preflight.
+  Quality defaults (Room-level): speech audio preset + DTX/RED, simulcast,
+  maintain-framerate degradation, capped video/screen-share encodings, and
+  flat capture options (echo cancellation/noise suppression/AGC; 640×360@15
+  on coarse pointers, 720p@30 on desktop) — nested `{audio:{...}}` shapes
+  are silently ignored by the SDK. Call UI is Messenger-style: remote video
+  fills the screen, self-view is a draggable top-right PiP, header/controls
+  float and auto-hide during 1:1 video (tap to bring back).
   Tiles carry `avatarUrl` parsed from token metadata
   (`src/lib/calls/callMetadata.ts`) so camera-off participants show their
   profile photo (initial fallback), in the full view, self-view PiP, and

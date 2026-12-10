@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AudioPresets,
   Room,
   RoomEvent,
   Track,
   ConnectionState,
+  type AudioCaptureOptions,
   type Participant,
   type Track as TrackType,
+  type VideoCaptureOptions,
 } from "livekit-client";
 import { fetchCallToken } from "@/lib/calls/callToken";
 import { parseCallParticipantMetadata } from "@/lib/calls/callMetadata";
@@ -69,21 +72,27 @@ function friendlyError(err: unknown, kind: "camera" | "microphone" | "screen"): 
   return "Couldn't toggle screen share.";
 }
 
-// Mobile uplinks struggle with 720p: 640×360@15 looks fine in a tile and
-// keeps phones cool. Desktops get the SDK default (720p).
-function cameraOptions(): Record<string, unknown> {
-  const coarse = typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches;
-  return {
-    video: {
-      facingMode: "user",
-      ...(coarse ? { resolution: { width: 640, height: 360, frameRate: 15 } } : {}),
-    },
-  } as Record<string, unknown>;
+// Capture options are FLAT LiveKit shapes (AudioCaptureOptions /
+// VideoCaptureOptions) — wrapping them in {audio:{...}} / {video:{...}}
+// was silently ignored by the SDK (echo cancellation and the mobile
+// camera cap never applied). Mobile uplinks struggle with 720p:
+// 640×360@15 looks fine full-screen and keeps phones cool; desktops
+// get 720p@30.
+function isCoarsePointer(): boolean {
+  return typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 }
 
-const MIC_OPTIONS = {
-  audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-} as Record<string, unknown>;
+function cameraCaptureOptions(): VideoCaptureOptions {
+  return isCoarsePointer()
+    ? { facingMode: "user", resolution: { width: 640, height: 360 }, frameRate: { ideal: 15 } }
+    : { facingMode: "user", resolution: { width: 1280, height: 720 }, frameRate: { ideal: 30 } };
+}
+
+const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
 
 export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, onRemoteJoined }: UseCallRoomOptions) {
   const [status, setStatus] = useState<CallStatus>("connecting");
@@ -119,7 +128,24 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
 
   useEffect(() => {
     let cancelled = false;
-    const room = new Room({ adaptiveStream: true, dynacast: true });
+    const room = new Room({
+      adaptiveStream: true,
+      dynacast: true,
+      audioCaptureDefaults: MIC_CAPTURE_OPTIONS,
+      videoCaptureDefaults: cameraCaptureOptions(),
+      publishDefaults: {
+        simulcast: true,
+        dtx: true,
+        red: true,
+        audioPreset: AudioPresets.speech,
+        videoEncoding: {
+          maxBitrate: isCoarsePointer() ? 900_000 : 1_500_000,
+          maxFramerate: 30,
+        },
+        screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 30 },
+        degradationPreference: "maintain-framerate",
+      },
+    });
     roomRef.current = room;
 
     const sync = () => {
@@ -189,13 +215,13 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
         if (cancelled) return;
         await enqueue(async () => {
           try {
-            await room.localParticipant.setMicrophoneEnabled(true, MIC_OPTIONS as never);
+            await room.localParticipant.setMicrophoneEnabled(true, MIC_CAPTURE_OPTIONS);
           } catch {
             setMicOn(false);
           }
           if (startWithVideoRef.current) {
             try {
-              await room.localParticipant.setCameraEnabled(true, cameraOptions() as never);
+              await room.localParticipant.setCameraEnabled(true, cameraCaptureOptions());
             } catch (e) {
               setCamOn(false);
               if (!isCancelledPublication(e)) setPublishNotice(friendlyError(e, "camera"));
@@ -258,7 +284,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
     void enqueue(async () => {
       try {
         if (next) await ensureCallMediaPermissions("microphone").catch(() => null);
-        await room.localParticipant.setMicrophoneEnabled(next, MIC_OPTIONS as never);
+        await room.localParticipant.setMicrophoneEnabled(next, MIC_CAPTURE_OPTIONS);
         setPublishNotice(null);
       } catch (e) {
         if (isCancelledPublication(e)) return;
@@ -277,7 +303,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
       try {
         if (next) {
           await ensureCallMediaPermissions("camera").catch(() => null);
-          await room.localParticipant.setCameraEnabled(true, cameraOptions() as never);
+          await room.localParticipant.setCameraEnabled(true, cameraCaptureOptions());
           void refreshCameraDevices();
         } else {
           await room.localParticipant.setCameraEnabled(false);
