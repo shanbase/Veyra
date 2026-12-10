@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
-  AudioPresets,
   Room,
   RoomEvent,
   Track,
+  VideoPresets,
   ConnectionState,
   type AudioCaptureOptions,
   type Participant,
@@ -88,22 +88,20 @@ function friendlyError(err: unknown, kind: "camera" | "microphone" | "screen"): 
 // was silently ignored by the SDK (echo cancellation and the mobile
 // camera cap never applied).
 //
-// Phones capture landscape 720p@30 on purpose: Android WebView camera
-// HALs ignore portrait resolution requests and deliver landscape sensor
-// modes anyway (verified on-device), so requesting 720×1280 only buys a
+// Phones and desktops capture 1080p@60 (ideal — devices fall back to
+// whatever modes their HAL offers): Android WebView ignores portrait
+// resolution requests and delivers landscape sensor modes anyway
+// (verified on-device), so requesting 720×1280 only buys a
 // cropped/downscaled frame. Capture the sharpest landscape frame the
 // sensor offers; the Messenger-style "held at arm's length" framing is
 // then applied receiver-side in CallView (zoomed-out contain over a
-// blurred fill), which works for every source aspect. Desktops request
-// 1080p@30 and take whatever their camera actually offers.
+// blurred fill), which works for every source aspect.
 function isCoarsePointer(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 }
 
 function cameraCaptureOptions(): VideoCaptureOptions {
-  return isCoarsePointer()
-    ? { facingMode: "user", resolution: { width: 1280, height: 720 }, frameRate: { ideal: 30 } }
-    : { facingMode: "user", resolution: { width: 1920, height: 1080 }, frameRate: { ideal: 30 } };
+  return { facingMode: "user", resolution: { width: 1920, height: 1080 }, frameRate: { ideal: 60 } };
 }
 
 const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = {
@@ -155,13 +153,19 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
         simulcast: true,
         dtx: true,
         red: true,
-        audioPreset: AudioPresets.speech,
+        // 64kbps Opus voice — well above the 32kbps speech preset, still
+        // cheap next to video. DTX drops silence toward zero regardless.
+        audioPreset: { maxBitrate: 64_000 },
         videoEncoding: {
-          maxBitrate: isCoarsePointer() ? 2_200_000 : 2_500_000,
-          maxFramerate: 30,
+          maxBitrate: isCoarsePointer() ? 3_200_000 : 4_500_000,
+          maxFramerate: 60,
         },
-        screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 30 },
-        degradationPreference: "maintain-framerate",
+        videoSimulcastLayers: [VideoPresets.h720, VideoPresets.h360, VideoPresets.h180],
+        screenShareEncoding: { maxBitrate: 4_000_000, maxFramerate: 30 },
+        // Talking heads are mostly static: balanced degradation gives up
+        // a little frame rate before resolution, so faces stay sharp on
+        // constrained uplinks instead of going soft at full fps.
+        degradationPreference: "balanced",
       },
     });
     roomRef.current = room;

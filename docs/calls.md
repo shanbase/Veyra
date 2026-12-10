@@ -200,13 +200,13 @@ stop even when the app never opened.
   (mic/camera/screen toggles can't cancel each other), device switching,
   permission preflight, muted-publication filtering (a muted camera track
   counts as off, so peers see the avatar fallback — never a black frame),
-  and **quality defaults**: speech audio preset with DTX/RED, simulcast,
-  `maintain-framerate` degradation, capped encodings (video 2.2M mobile /
-  2.5M desktop, screen share 3M), and flat capture options — echo
-  cancellation/noise suppression/AGC, landscape 720p@30 capture on phones
-  and a 1080p@30 request on desktop (Android WebView HALs ignore portrait
-  resolution requests and deliver landscape sensor modes, verified
-  on-device). (Nested `{audio:{...}}`/`{video:{...}}` option shapes are
+  and **quality defaults**: 64kbps Opus voice (DTX/RED), simulcast
+  (720p/360p/180p layers), `balanced` degradation (faces stay sharp on
+  constrained uplinks), capped encodings (video 3.2M mobile / 4.5M desktop
+  at up to 60fps, screen share 4M), and flat capture options — echo
+  cancellation/noise suppression/AGC, 1080p@60 (ideal) capture on phones
+  and desktops (Android WebView HALs ignore portrait resolution requests
+  and deliver landscape sensor modes, verified on-device). (Nested `{audio:{...}}`/`{video:{...}}` option shapes are
   silently ignored by the SDK — a bug that disabled mic processing and the
   mobile camera cap until 1.3.9-era fixes.) Full-screen remote video is
   Messenger-framed receiver-side: a zoomed-out (0.68×) contained frame over
