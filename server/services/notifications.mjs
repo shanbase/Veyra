@@ -303,6 +303,56 @@ function mentionsUser(content, username, roleIds) {
   return false;
 }
 
+const MEDIA_PREVIEW_LABELS = {
+  image: ['an image', 'images'],
+  video: ['a video', 'videos'],
+  voice: ['a voice message', 'voice messages'],
+  music: ['a music file', 'music files'],
+  file: ['a file', 'files'],
+  sticker: ['a sticker', 'stickers'],
+};
+
+function mediaPreviewKind(ref) {
+  if (typeof ref !== 'string' || !ref.trim()) return null;
+  if (ref.startsWith('video:')) return 'video';
+  if (ref.startsWith('audio:')) return 'voice';
+  if (ref.startsWith('music:')) return 'music';
+  if (ref.startsWith('file:')) return 'file';
+  if (ref.startsWith('sticker:')) return 'sticker';
+  if (ref.startsWith('expired:')) return 'file';
+  // Plain URLs are images — GIFs included.
+  return 'image';
+}
+
+/**
+ * Push-body text for a message row: the text content when present, a
+ * "Sent a poll" line for poll markers, otherwise a media-aware summary
+ * ("Sent an image", "Sent a video", "Sent a voice message", …) derived
+ * from the typed media references in `image_url`.
+ */
+export function messageNotificationPreview(row) {
+  const content = typeof row?.content === 'string' ? row.content.trim() : '';
+  if (/^\[\[poll:[^\]]+\]\]/.test(content)) return 'Sent a poll';
+  if (content) return content;
+  let refs = [];
+  const raw = row?.image_url;
+  if (Array.isArray(raw)) {
+    refs = raw;
+  } else if (typeof raw === 'string' && raw.trim()) {
+    try {
+      const parsed = JSON.parse(raw);
+      refs = Array.isArray(parsed) ? parsed : [raw];
+    } catch {
+      refs = [raw];
+    }
+  }
+  const kinds = refs.map(mediaPreviewKind).filter(Boolean);
+  if (!kinds.length) return '(no text)';
+  if (kinds.length === 1) return `Sent ${MEDIA_PREVIEW_LABELS[kinds[0]][0]}`;
+  if (kinds.every((k) => k === kinds[0])) return `Sent ${kinds.length} ${MEDIA_PREVIEW_LABELS[kinds[0]][1]}`;
+  return `Sent ${kinds.length} attachments`;
+}
+
 export async function notifyNewMessage(table, row) {
   const channel = table === 'messages' ? 'dm' : table === 'global_messages' ? 'global' : table === 'announcement_messages' ? 'announcement' : null;
   if (!channel || !row?.sender_id) return;
@@ -316,6 +366,7 @@ export async function notifyNewMessage(table, row) {
     convServerId = kindRows[0]?.server_id || null;
   }
   const content = typeof row.content === 'string' ? row.content : '';
+  const preview = messageNotificationPreview(row);
   const [senderRows] = await pool.execute('SELECT username, display_name FROM profiles WHERE id = ? LIMIT 1', [row.sender_id]);
   const sender = senderRows[0]?.display_name || senderRows[0]?.username || 'Someone';
   const [recipients] = channel === 'dm'
@@ -431,8 +482,8 @@ export async function notifyNewMessage(table, row) {
       const custom = !!pref[`${channel}_custom_enabled`];
       const titleTemplate = custom ? pref[`${channel}_title_template`] : templates[channel].title;
       const bodyTemplate = custom ? pref[`${channel}_body_template`] : templates[channel].body;
-      title = render(titleTemplate, { user: sender, sender, username: sender, message: content || '(no text)', content: content || '(no text)' });
-      message = render(bodyTemplate, { user: sender, sender, username: sender, message: content || '(no text)', content: content || '(no text)' });
+      title = render(titleTemplate, { user: sender, sender, username: sender, message: preview, content: preview });
+      message = render(bodyTemplate, { user: sender, sender, username: sender, message: preview, content: preview });
     }
     const notifType = mentioned ? 'mention' : channel === 'announcement' ? 'announcement' : 'message';
     const notificationId = null;

@@ -120,7 +120,7 @@ function ParticipantTile({
       )}
     >
       {participant.cameraTrack ? (
-        <AttachedTrack track={participant.cameraTrack} kind="video" mirror={participant.isLocal} />
+        <AttachedTrack track={participant.cameraTrack} kind="video" mirror={participant.isLocal} className="object-contain" />
       ) : (
         <ParticipantAvatar
           name={participant.name}
@@ -319,8 +319,20 @@ export function CallView({
           </div>
         ) : singleRemote ? (
           singleRemote.cameraTrack ? (
-            <div className="relative h-full w-full">
-              <AttachedTrack track={singleRemote.cameraTrack} kind="video" />
+            <div className="relative h-full w-full bg-black">
+              {/* Blurred fill behind a fully-contained frame: landscape
+                  senders on portrait screens letterbox like Messenger
+                  instead of being center-cropped to a face. */}
+              <AttachedTrack
+                track={singleRemote.cameraTrack}
+                kind="video"
+                className="absolute inset-0 h-full w-full object-cover opacity-40 blur-2xl scale-110"
+              />
+              <AttachedTrack
+                track={singleRemote.cameraTrack}
+                kind="video"
+                className="absolute inset-0 h-full w-full object-contain"
+              />
               {singleRemote.audioTrack && (
                 <AttachedTrack track={singleRemote.audioTrack} kind="audio" />
               )}

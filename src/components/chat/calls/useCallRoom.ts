@@ -36,6 +36,17 @@ interface UseCallRoomOptions {
   onRemoteJoined?: () => void;
 }
 
+function liveVideoTrack(
+  p: Participant,
+  source: Track.Source.Camera | Track.Source.ScreenShare,
+): TrackType | undefined {
+  const track = p.getTrackPublication(source)?.track;
+  // A muted publication still carries a track object; rendering it shows
+  // a black frame instead of the avatar fallback, so muted counts as off.
+  if (!track || (track as { isMuted?: boolean }).isMuted) return undefined;
+  return track;
+}
+
 function buildTiles(room: Room): CallTileParticipant[] {
   const all: Participant[] = [room.localParticipant, ...Array.from(room.remoteParticipants.values())];
   return all.map((p) => {
@@ -46,8 +57,8 @@ function buildTiles(room: Room): CallTileParticipant[] {
       avatarUrl: meta.avatar_url || null,
       isLocal: p.isLocal,
       micEnabled: p.isMicrophoneEnabled,
-      cameraTrack: p.getTrackPublication(Track.Source.Camera)?.track,
-      screenTrack: p.getTrackPublication(Track.Source.ScreenShare)?.track,
+      cameraTrack: liveVideoTrack(p, Track.Source.Camera),
+      screenTrack: liveVideoTrack(p, Track.Source.ScreenShare),
       audioTrack: p.isLocal ? undefined : p.getTrackPublication(Track.Source.Microphone)?.track,
     };
   });
@@ -75,16 +86,19 @@ function friendlyError(err: unknown, kind: "camera" | "microphone" | "screen"): 
 // Capture options are FLAT LiveKit shapes (AudioCaptureOptions /
 // VideoCaptureOptions) — wrapping them in {audio:{...}} / {video:{...}}
 // was silently ignored by the SDK (echo cancellation and the mobile
-// camera cap never applied). Mobile uplinks struggle with 720p:
-// 640×360@15 looks fine full-screen and keeps phones cool; desktops
-// get 720p@30.
+// camera cap never applied).
+//
+// Phones capture PORTRAIT 720p: a landscape 640×360 frame center-cropped
+// onto a portrait screen shows only a face, while portrait capture uses
+// the sensor's width and frames head-and-chest like Messenger. Desktops
+// get landscape 720p@30 (their screens are landscape).
 function isCoarsePointer(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 }
 
 function cameraCaptureOptions(): VideoCaptureOptions {
   return isCoarsePointer()
-    ? { facingMode: "user", resolution: { width: 640, height: 360 }, frameRate: { ideal: 15 } }
+    ? { facingMode: "user", resolution: { width: 720, height: 1280 }, frameRate: { ideal: 30 } }
     : { facingMode: "user", resolution: { width: 1280, height: 720 }, frameRate: { ideal: 30 } };
 }
 
@@ -139,7 +153,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
         red: true,
         audioPreset: AudioPresets.speech,
         videoEncoding: {
-          maxBitrate: isCoarsePointer() ? 900_000 : 1_500_000,
+          maxBitrate: isCoarsePointer() ? 1_800_000 : 2_000_000,
           maxFramerate: 30,
         },
         screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 30 },

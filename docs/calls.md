@@ -198,13 +198,19 @@ stop even when the app never opened.
   ongoing-call notification sync, crash-report dialog.
 - `useCallRoom` — LiveKit room lifecycle with a serialized publish chain
   (mic/camera/screen toggles can't cancel each other), device switching,
-  permission preflight, and **quality defaults**: speech audio preset with
-  DTX/RED, simulcast, `maintain-framerate` degradation, capped encodings
-  (video 900k mobile / 1.5M desktop, screen share 2.5M), and flat capture
-  options — echo cancellation/noise suppression/AGC, 640×360@15 on coarse
-  pointers, 720p@30 on desktop. (Nested `{audio:{...}}`/`{video:{...}}`
-  option shapes are silently ignored by the SDK — a bug that disabled mic
-  processing and the mobile camera cap until 1.3.9-era fixes.)
+  permission preflight, muted-publication filtering (a muted camera track
+  counts as off, so peers see the avatar fallback — never a black frame),
+  and **quality defaults**: speech audio preset with DTX/RED, simulcast,
+  `maintain-framerate` degradation, capped encodings (video 1.8M mobile /
+  2M desktop, screen share 2.5M), and flat capture options — echo
+  cancellation/noise suppression/AGC, **portrait 720p@30 capture on phones**
+  (720×1280 frames head-and-chest like Messenger instead of a
+  landscape frame center-cropped to a face), landscape 720p@30 on desktop.
+  (Nested `{audio:{...}}`/`{video:{...}}` option shapes are silently
+  ignored by the SDK — a bug that disabled mic processing and the mobile
+  camera cap until 1.3.9-era fixes.) Full-screen remote video renders
+  `object-contain` over a blurred fill of the same frame, so landscape
+  senders letterbox gracefully on portrait screens.
 - **Messenger-style UI** (`CallView.tsx`): remote video fills the screen;
   self-view is a draggable PiP in the top-right; controls are floating
   circles centered at the bottom with a large red end button; header and

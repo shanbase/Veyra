@@ -30,7 +30,11 @@ data API / defaults):
 
 Fan-out (`notifyNewMessage`, on message-table inserts): DMs go to the other
 conversation members; global/announcements go to all users with
-preferences. Recipients who blocked **or ignored** the sender are excluded
+preferences. The push body is media-aware (`messageNotificationPreview`):
+text messages show their text, poll markers read "Sent a poll", and
+media-only messages read "Sent an image" / "Sent a video" / "Sent a voice
+message" (plain image URLs — GIFs included — count as images; multiples
+collapse to "Sent 3 images", mixed kinds to "Sent N attachments"). Recipients who blocked **or ignored** the sender are excluded
 (one union check over both tables) in every channel — blocking alone does
 not unfriend global-chat senders, so the check is explicit. For server
 channels, `@everyone` push gating uses the sender's computed
