@@ -1,88 +1,81 @@
 # Database replication & backup strategy
 
-Veyra runs on **PostgreSQL** in production (`USE_MARIADB=false`); the MariaDB
-dialect remains supported for self-hosting. `server/core/db.mjs` creates exactly
-one connection pool, selected by `USE_MARIADB`. There is no live replication,
-dual-write, or CDC between the two dialects, and the schemas are not identical
-(`database/schema.sql` vs `database/schema.postgres.sql`), so symmetric
-replication is not possible today.
+Veyra's production datastore is **PostgreSQL** (`USE_MARIADB=false`): one
+read-write primary in Singapore plus four physical streaming read replicas
+(2× Singapore, 2× Amsterdam) that serve geo-routed SELECTs. The MariaDB
+dialect in `database/schema.sql` remains supported for self-hosting only;
+there is no live replication or dual-write between dialects — cutover is a
+planned one-shot migration (`server/scripts/migrate-to-postgres.mjs`,
+already executed for production).
 
-## Decision for 1.2.8
+App-side read routing (which queries go to replicas, region selection, the
+kill switch) is covered in `docs/regional-database.md`; dialect selection
+and the SQL translation layer are in `docs/postgres.md`. This file covers
+the replication/backup contract itself.
 
-The actual requirement is **disaster recovery**, not a queryable live replica.
-For 1.2.8 we adopt:
+## Topology contract
 
-- **Option A — independent environments + planned cutover tooling**
-  (`server/scripts/migrate-to-postgres.mjs`, `npm run db:migrate:postgres`) for
-  MariaDB ↔ PostgreSQL migrations.
-- **Option D — managed backups / point-in-time recovery** for DR.
+- **Physical streaming replication.** Each replica is a copy of the entire
+  primary cluster (`pg_basebackup` + continuous WAL streaming) — every
+  database and role, no per-table filtering, no logical decoding slots to
+  manage per table.
+- **Replicas are read-only.** They accept no writes and run no side
+  services (in particular, no bucket API — object bytes live on the
+  primary host only; see `docs/storage.md`).
+- **Writes always go to the primary.** Reads that must observe their own
+  writes (post-write lookups, realtime recipient resolution, membership
+  checks inside write paths) run on the primary pool in `server/core/db.mjs`.
+  User-facing SELECTs in `server/api/data/queries.mjs` run through
+  `readPool()`. Replica lag is therefore only visible as briefly stale
+  reads (e.g. a just-sent message appearing a beat later from a replica
+  read), never as lost writes.
+- **Schema parity is mandatory.** Replicas must run the identical schema
+  (`npm run db:migrate` against the primary before replicas catch up, or
+  replicas will error on missing columns during the gap). Apply migrations
+  primary-first, verify replica replay, then ship code that uses new
+  columns.
 
-A live replica (dual-write shim or CDC) is explicitly **deferred**: it would
-need ciphertext-identical writes for encrypted message fields, conflict
-resolution for divergent writes, and roughly double pool pressure — none of
-which is justified by the current scale targets.
+## Backup & disaster recovery
 
-## What "backup" means per dialect
+Replication is availability/latency infrastructure, not backup: a dropped
+table or bad migration replicates faithfully. The backup contract is:
 
-### PostgreSQL
+- Regular `pg_dump` (or provider snapshots/PITR) of the primary, with
+  retention independent of replica lifecycle. Test restores — an untested
+  dump is a hope, not a backup.
+- **Back up object bytes too.** The bucket API keeps only an index in
+  Postgres (path/size/owner); the bytes are files under `BUCKET_DIR` on
+  the primary host. A database restore without the matching file tree
+  yields downloadable-nothing media references. Back up both, and keep
+  them point-in-time consistent enough for the index to match the files.
+- Encryption keys are part of the backup set: `MESSAGE_ENCRYPTION_KEY`
+  (and previous keys) must be recoverable or restored message content is
+  permanently unreadable ciphertext (see `docs/message-encryption.md`).
 
-- Enable WAL archiving or use a managed/self-hosted provider with
-  point-in-time recovery. Target RPO ≤ 5 minutes, RTO ≤ 1 hour.
-- `pg_dump` remains the portable fallback for planned snapshots.
+## Failure behavior
 
-### MariaDB (legacy dialect — not used in production)
+- **Replica lag/down:** reads routed to an unhealthy replica fail or stall
+  on that pool — there is no automatic per-query fallback to the primary
+  (pool selection happens at query time in `readPool()`). Remediation is
+  operational: fix/replace the replica, or set `DISABLE_REGIONAL_DB=true`
+  to bypass all replicas immediately. See `docs/regional-database.md`.
+- **Primary down:** the API's circuit breaker fails fast and, on
+  PostgreSQL, raises automatic maintenance mode (see `docs/services.md`).
+  Replicas cannot be promoted automatically by the app; promotion is a
+  manual operator action (promote a streaming replica, repoint
+  `POSTGRES_HOST` env, restart/redeploy). Writes are unavailable until
+  then by design — split-brain dual-primary is never attempted.
+- **Dialect cutover (legacy):** MariaDB ↔ PostgreSQL moves are one-shot
+  migrations (`migrate-to-postgres.mjs`, `db:import:legacy`), not a
+  standing sync. Encrypted fields must be copied byte-identical
+  (ciphertext) so the target's key decrypts them unchanged.
 
-- Use the host's snapshot/backup automation (e.g. managed MariaDB snapshots,
-  `mariabackup`, or `mysqldump` on a schedule). `mysqldump --single-transaction`
-  is consistent for InnoDB without locking writes.
-- Retain at least 7 daily + 4 weekly snapshots; verify one restore per quarter.
+## What not to do
 
-## Restore drill (run before relying on backups)
-
-1. Restore the latest dump/snapshot into a scratch database.
-2. `USE_MARIADB=<dialect> npm run db:migrate` — the schema files are
-   idempotent, so this is safe on a restored database.
-3. Point a staging API at the restored DB (`MARIADB_*`/`POSTGRES_*`) and run
-   `npm run dev`; verify login, DM history, and global chat load.
-4. Record the drill date and outcome in the release notes.
-
-## If a live replica is ever required
-
-Do **not** scatter second-pool calls through `server/*.mjs`. The only viable
-shape is a write fan-out inside the `pool` abstraction in `server/core/db.mjs`:
-
-- Route every write to both pools; read from primary.
-- Encrypt once in `server/api/data.mjs`/`server/services/encryption.mjs` before fan-out so
-  both sides store identical AES-256-GCM ciphertext (ciphertext is portable
-  across dialects — it is just bytes in a column).
-- Message IDs are client-generated UUIDs, so no sequence/ID synchronization is
-  needed; `ON DUPLICATE KEY UPDATE`/`ON CONFLICT` upserts already translate.
-- Define conflict resolution for direct writes to the secondary (recommend:
-  secondary is read-only replica, writes rejected at the DB role level).
-- Cover dual-write behavior with tests before enabling in production.
-
-Until then, treat the secondary database as a migration target and backup
-store, not a replica.
-
-## Live read replica (PostgreSQL, optional)
-
-
-When `POSTGRES_READ_URL` points at a streaming replica of the primary, `server/core/db.mjs` creates a second pool (`poolRead`) and `server/api/data.mjs` + `server/api/rpc.mjs` route user-facing SELECTs and read-only RPCs (DM/group lists, admin stats) to it. Writes, auth, membership checks, and receipt updates always use the primary pool. Replica lag is typically sub-second; clients still receive new rows instantly via Supabase Realtime broadcast, so brief replica lag does not lose messages.
-
-The replica itself is provisioned with `shanbase/postgresql` in replica mode (`PG_REPLICA_HOST` etc.) — see that repo for `pg_basebackup` bootstrap.
-
-## Regional read replicas
-
-**Reinstated 2026-12** — four physical streaming replicas serve user-facing
-SELECTs, two per region. See `docs/regional-database.md` for the full
-topology.
-
-`POSTGRES_READ_URL_SG` and `POSTGRES_READ_URL_AMS` each accept a
-comma-separated list of replica URLs. `server/core/app.mjs` maps the
-request's `x-vercel-ip-country` header to `sg` (Asia + Middle East +
-Oceania) or `ams` (everywhere else); `readPool()` picks the least-busy node
-in the region per query. Fallback order: region replica → sibling replicas
-→ `POSTGRES_READ_URL` → primary. Requests without a geo hint use the
-default pool. Writes, auth, and consistency-sensitive reads always use the
-primary.
-
+- Don't point `POSTGRES_READ_URL*` at a replica that isn't a physical
+  streaming replica of the same primary (stale-schema or divergent-data
+  reads will corrupt read paths silently).
+- Don't run two primaries hoping replicas reconcile divergence — the app
+  has no conflict resolution, and encrypted-content equality would break.
+- Don't treat the Redis cache/outbox as durable storage (see
+  `docs/redis.md`): the database is the only source of truth.

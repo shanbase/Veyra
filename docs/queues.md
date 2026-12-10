@@ -1,85 +1,68 @@
 # Altare Queues (optional)
 
-Veyra can offload suitable background work to Altare Queues — an external job
-queue — but **queues are optional and disabled by default**. With no
-`ALTARE_QUEUE_URL` configured, the API never opens a connection to a queue
-service and every supported operation runs inline exactly as before.
+Veyra can offload background work to Altare Queues, an external job queue,
+but **queues are optional and disabled by default**. With no
+`ALTARE_QUEUE_URL` configured, every supported operation runs inline
+exactly as before — the database remains the source of truth and no
+correctness path may depend on the queue being up.
 
-## How Altare Queues works
+Implementation: `server/services/queues.mjs` (`enqueueJob`) and the
+reference worker `scripts/altare-queue-worker.mjs`
+(`npm run queue:worker`).
 
-Altare Queues is a simple authenticated message queue per queue URL:
+## Contract
 
-- **Publish:** `POST {queue_url}/messages` with `{ "body": <job> }`.
+One authenticated message queue per URL:
+
+- **Publish:** `POST {queue_url}/messages` with `{ "body": <job> }` and
+  `Authorization: Bearer <ALTARE_QUEUE_TOKEN>`.
 - **Consume:** `POST {queue_url}/messages/receive` with
   `{ "max_messages": N, "wait_seconds": S }` — a long poll returning
-  `{ "messages": [{ "body": <job>, "receipt": "..." }] }`.
+  `{ "messages": [{ "body": <job>, "receipt": "…" }] }`.
 - **Settle:** `POST {queue_url}/messages/ack` or `/messages/retry` with
   `{ "receipts": [...] }` (retry accepts `delay_seconds`).
 
-All calls use `Authorization: Bearer <ALTARE_QUEUE_TOKEN>`.
+Timeouts: publish/config asserts fail fast on malformed queue config
+(`assertQueuesConfig`); individual calls time out via
+`ALTARE_QUEUE_TIMEOUT_MS` and fall back inline rather than failing the
+request that enqueued the job.
 
-Veyra only **publishes** jobs. Delivery requires a worker process —
-`scripts/altare-queue-worker.mjs` implements the receive/ack/retry loop and
-forwards jobs to the Veyra API.
-
-## Configuration (API)
+## Configuration
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `ALTARE_QUEUE_URL` | To enable | — | Queue endpoint, e.g. `https://kv-us.altare.global/v1/queues/q_xxx`. Empty/unset disables queues entirely. |
-| `ALTARE_QUEUE_TOKEN` | Recommended | — | Bearer token sent on every queue call. A warning is logged at startup if missing. |
-| `ALTARE_QUEUE_TIMEOUT_MS` | No | `5000` | Publish timeout in milliseconds (clamped 500–30000). |
-| `QUEUES_WORKER_SECRET` | For workers | — | Shared secret a worker sends as `x-queue-worker-secret` to `POST /api/queues/deliver`. Without it the endpoint rejects every request. |
+| `ALTARE_QUEUE_URL` | for queue mode | — | Queue base URL. Unset = inline execution. |
+| `ALTARE_QUEUE_TOKEN` | with URL | — | Bearer token for publish/receive/ack. |
+| `ALTARE_QUEUE_TIMEOUT_MS` | no | see `.env.example` | Per-call timeout before inline fallback. |
+| `QUEUES_WORKER_SECRET` | worker mode | — | Shared secret the worker sends as `x-queue-worker-secret` to `POST /api/queues/deliver`. |
 
-Implementation: `server/services/queues.mjs`.
+## How Veyra uses it
 
-## Configuration (worker)
+- **Publishing** (`enqueueJob(type, payload, { idempotencyKey, fallback })`):
+  currently used for `notifications.deliver` jobs (FCM fan-out from
+  `server/services/notifications.mjs`) with a random idempotency key. If
+  publishing throws or times out, `fallback` runs the same work inline in
+  the API process — users never see a difference.
+- **Worker:** `scripts/altare-queue-worker.mjs` long-polls the queue,
+  forwards each job to `{APP_URL}/api/queues/deliver` with the
+  `x-queue-worker-secret` header, acks on success, retries with delay on
+  failure. It is deliberately tiny and stateless; run it anywhere with
+  outbound network access (a spare sandbox is a fine home).
+- **Delivery endpoint:** `POST /api/queues/deliver` is registered before
+  the auth gate but only accepts requests carrying the matching
+  `QUEUES_WORKER_SECRET` (constant-time compare); it performs the actual
+  FCM send via the same code path as inline delivery. It is exempt from
+  the session gate only with that secret present — a wrong or missing
+  secret falls through to normal authentication and fails.
 
-`scripts/altare-queue-worker.mjs` needs the same `ALTARE_QUEUE_URL` /
-`ALTARE_QUEUE_TOKEN`, plus:
+## Semantics to preserve
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `APP_URL` | `http://localhost:3001` | Veyra API origin that hosts `/api/queues/deliver`. |
-| `QUEUES_WORKER_SECRET` | — | Must match the API value. |
-| `ALTARE_QUEUE_MAX_MESSAGES` | `10` | Batch size per receive call (max 100). |
-| `ALTARE_QUEUE_WAIT_SECONDS` | `20` | Long-poll wait per receive call (max 60). |
-| `ALTARE_QUEUE_RETRY_SECONDS` | `30` | Delay before failed jobs are retried. |
-| `ALTARE_QUEUE_IDLE_BACKOFF_MS` | `1000` | Pause after empty polls. |
-
-Run it with `npm run queue:worker` (or `node scripts/altare-queue-worker.mjs`).
-It stops cleanly on Ctrl+C/SIGTERM; unacknowledged in-flight messages are
-retried by the queue.
-
-## Behavior
-
-- **Disabled (default):** `enqueueJob()` runs the caller's inline fallback.
-  No sockets, no DNS lookups, no startup dependency.
-- **Enabled:** jobs publish as `POST {ALTARE_QUEUE_URL}/messages` with body
-  `{ "body": { "type", "payload", "idempotency_key", "source": "veyra" } }`.
-- **Publish failure:** the error is logged and the inline fallback runs, so a
-  job is never silently discarded.
-- **Startup validation:** `createApp()` throws a descriptive error when
-  `ALTARE_QUEUE_URL` is set but is not a valid http(s) URL.
-
-## Currently queued work
-
-- `notifications.deliver` — push notification delivery `{ tokens, title, message, data }` with a unique `veyra-notify-<uuid>` idempotency key. When queues are disabled this falls back to sending directly via FCM, preserving existing behavior. The worker forwards the payload verbatim to `/api/queues/deliver`.
-
-## Worker contract
-
-`POST {APP_URL}/api/queues/deliver` with header
-`x-queue-worker-secret: <QUEUES_WORKER_SECRET>` and the job payload as JSON
-(`{ server, topic, title, message }`). Responds `{ "ok": true|false }`; the
-worker acks on `ok: true` and retries otherwise. Workers should deduplicate on
-`idempotency_key`. Unknown job types are acked and dropped by the reference
-worker.
-
-## Reliability notes
-
-- Delivery is at-least-once; workers must be idempotent (use `idempotency_key`).
-- There is no built-in always-on worker — run `scripts/altare-queue-worker.mjs`
-  wherever suits your deployment (it is intentionally a plain Node script with
-  no dependencies).
-- Critical paths (message writes, auth, realtime) never depend on queue
-  availability; only notification fan-out is eligible for queuing.
+- Jobs are **at-least-once**: handlers must be idempotent (notification
+  delivery keys off the idempotency key / token set, not exactly-once
+  queue guarantees).
+- Inline fallback is the correctness path: if you add a new queued job
+  type, its inline fallback must be fully correct on its own; the queue
+  only moves work off the request path.
+- Never enqueue work that must complete before the enqueueing response
+  returns (e.g. call ring broadcasts are awaited inline — see
+  `docs/calls.md`).

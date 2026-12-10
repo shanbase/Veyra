@@ -1,218 +1,156 @@
 # Veyra
 
-Veyra is a real-time messaging app built with React, Vite, TypeScript, Tailwind CSS, and shadcn/ui. It supports private and group chats, global chat, announcements, profiles, moderation, media sharing, voice messages, polls, mentions, reactions, and notifications.
+Veyra is a real-time messaging application with web, Windows desktop, and Android clients — one deployed web app, three shells. It covers global chat, announcements, 1:1 DMs (including message requests), group chats, full Discord-style servers (categories, text/voice channels, threads, roles with permission bitfields, invites, custom emoji/stickers, audit log), polls, reactions, replies, pins, mentions, voice/video calls, presence/typing, media attachments, and Firebase push notifications.
 
-Desktop and Android installers are built and released through GitHub Actions. See [Releases.md](Releases.md) for versioning, publishing, signing, and update behavior.
+This README is written from the code as of the 1.3.9 release. Where older docs disagreed with the code, the code won. Historical release notes live in `Releases.md`; operational deep-dives live in `docs/`.
 
-## Architecture
+## Architecture at a glance
 
-- **PostgreSQL** stores the 19 messaging and product data tables plus the authentication tables for users, sessions, email tokens, and Google identities.
-- **PostgreSQL and the Node API** manage accounts, password hashes, sessions, email verification, and password recovery.
-- **Sequenzy** sends account verification and password reset emails through its transactional API.
-- **Self-hosted bucket API or Supabase Storage** stores avatars, banners, chat images, videos, and voice messages. Setting `BUCKET_API_URL` + `BUCKET_TOKEN` switches object storage to the homemade bucket service (files on disk + Postgres index, chat buckets stay private behind membership-checked presigned URLs); Supabase remains the fallback provider and is always required for Realtime and presence. See [docs/storage.md](docs/storage.md).
-- **Node.js** API and PostgreSQL power accounts and application data. The API can run on a server or as a Vercel Function.
-- **Supabase Realtime** carries presence and lightweight, member-scoped database change notices. Redis provides short-lived authenticated read caching, request coalescing, shared rate limiting, and a bounded retry queue for change notices; the database remains the permanent source of truth.
-- **Message content encryption:** sensitive message text (`messages`, `global_messages`, `announcement_messages` content and poll questions) is encrypted with AES-256-GCM on the server before reaching the database. This is encryption at rest, not end-to-end encryption — the API decrypts for authorized reads and moderation. See [docs/message-encryption.md](docs/message-encryption.md).
-- **Optional Altare Queues:** background jobs such as notification delivery can be published to an external queue, fully disabled by default with inline fallback. See [docs/queues.md](docs/queues.md).
-
-For the full inventory of hosted services (Altare databases, Redis, bucket storage, Supabase Realtime, Sequenzy, Google OAuth, FCM, hCaptcha, GIPHY), see [docs/services.md](docs/services.md).
-
-PostgreSQL, Google OAuth, and Sequenzy credentials stay on the server. The browser uses Supabase for Storage, presence, and receiving scoped change notices.
-
-## Features
-
-- Email signup, verified email login, password reset, and password changes.
-- Google sign-in backed by the same account and session tables.
-- Direct messages, group membership and roles, global chat, and announcements.
-- Replies, edits, emoji reactions, markdown, mentions, files, images, video, music cards, and voice messages.
-- Discord-style message actions (right-click or the hover "…" button): quick reactions, reply, edit, forward to any DM/group, copy, pin, and report.
-- Single-choice and multiple-choice polls.
-- Profiles with custom status, bio, pronouns, interests, languages, social links, a profile song, animated (MP4/WebM) banners, and reorderable profile sections.
-- QR friend codes: share a scannable code from Settings or redeem one at `/add-friend` — codes can be rotated, revoked, and optionally auto-accept new friends.
-- Presence modes (online / idle / do-not-disturb) that also gate push notifications.
-- Discord-style servers with categories, channels, roles, permission overwrites, invites, and per-server settings; owners can flag a server public to list it on the Discover page (`/discover`) for anyone signed in to join.
-- Notifications inbox (rail bell with unread badge) covering friend requests, message requests, mentions, announcements, and messages — filed server-side, pushed via Firebase to native apps, and shown as desktop toasts; see [docs/notifications.md](docs/notifications.md).
-- Admin tools for member management, analytics, roles, moderation, and logs. Roles (`user`/`admin`/`super_admin`) live in `user_roles` and are enforced server-side; see [docs/admin.md](docs/admin.md) for the permission model and how to grant the first admin.
-- Firebase Cloud Messaging push notifications, per-chat muting, and native OS notifications on the Windows desktop app.
-
-## Setup
-
-### 1. Install
-
-Use Node.js 20 or later, PostgreSQL 14 or later (the production datastore), and npm:
-
-```bash
-npm install
+```
+Android (Capacitor shell) ─┐
+Desktop (Electron shell)   ├─► https://veyra-pink-mu.vercel.app  (only host; sin1)
+Web                        ┘        │
+                                    ├─ static frontend (Vite build)
+                                    └─ /api/* → one Vercel function
+                                         api/index.js → server/core/vercel-handler.mjs → createApp()
+                                              │
+                                              ├─ PostgreSQL primary (Altare, Singapore) — source of truth
+                                              ├─ 4 streaming read replicas (2×SG, 2×AMS), geo-routed SELECTs
+                                              ├─ Bucket API (Altare) for object storage, Supabase Storage fallback
+                                              ├─ Supabase Realtime broadcast + presence (transport only)
+                                              ├─ LiveKit SFU + coturn (Altare sandbox) for call media
+                                              └─ Redis + Altare Queues (optional accelerators, degrade cleanly)
 ```
 
-### 2. Configure PostgreSQL
+Self-hosting works too: `npm start` serves the built frontend and API from one Node process.
 
-For local development, create a database and application user in PostgreSQL:
+Key design rules, all enforced in code:
 
-```sql
-CREATE DATABASE veyra;
-CREATE USER veyra_app WITH PASSWORD 'replace-with-a-strong-password';
-GRANT ALL PRIVILEGES ON DATABASE veyra TO veyra_app;
-```
+- **PostgreSQL is authoritative.** Redis and queues are accelerators/retry layers only; every path degrades cleanly without them.
+- **`supabase.from()` is a facade, not PostgREST.** It calls `POST /api/data` (`MariaQuery`); `supabase.rpc()` calls `POST /api/rpc`. Supabase Auth is never used; Supabase provides Realtime transport/presence (and Storage fallback) only. The `mariadb` names in topics/payloads are a legacy wire contract.
+- **`/api/data` and `/api/rpc` are the security boundaries.** Row policies, insert rules, and protected columns live server-side (`server/api/data/`); the frontend's role/UI gating is cosmetic.
+- **Realtime is an invalidation hint, not data transport.** Broadcasts carry routing keys (plus a whitelisted record for message inserts); clients refetch authoritative rows and resync fully on reconnect.
+- **Encryption is server-side at rest, never end-to-end.** Message content and poll questions are AES-256-GCM encrypted with server keys; the API holds the keys and decrypts for authorized reads.
 
-Copy `.env.example` to `.env.local` and set the database values, including `USE_MARIADB=false` and the `POSTGRES_*` connection settings (plain TCP, no TLS). `.env.local` is ignored by Git. On serverless hosts (Vercel functions), use the provider's pooled connection endpoint and keep the pool size at `1` (the server caps it at `2`). The MariaDB dialect (`USE_MARIADB=true` + `MARIADB_*` + `database/schema.sql`) remains supported for self-hosting — see [docs/postgres.md](docs/postgres.md). For the full service inventory — databases, Redis, storage, email, OAuth, push — see [docs/services.md](docs/services.md).
+## Stack
 
-### 3. Configure Supabase
+| Layer | Tech |
+| --- | --- |
+| Frontend | React 18, TypeScript, Vite, Tailwind CSS, shadcn/ui + Radix, React Router, React Query, zustand |
+| Backend | Node.js 20+, Express 5, plain JavaScript ES modules (`.mjs`) |
+| Database | PostgreSQL 14+ (production). MariaDB dialect remains for self-hosting |
+| Auth | Custom API auth (scrypt passwords, hashed session tokens, HttpOnly cookie / native Bearer) |
+| Storage | Self-hosted bucket API (`BUCKET_API_URL`) preferred; Supabase Storage fallback |
+| Realtime | Custom change broadcasts over Supabase Realtime (prod) or optional WebSocket hub; presence/typing over Supabase presence or WS presence |
+| Calls | LiveKit (SFU) + coturn TURN, self-hosted; native Android Telecom ConnectionService + full-screen activity for closed-app ringing |
+| Push | Firebase Cloud Messaging (HTTP v1) to `native_push_tokens` |
+| Optional | Redis (cache/coalescing/rate limits/outbox/EZMSG), Altare Queues (notification delivery) |
 
-Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for Storage reads and Realtime. `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are server-only; the service key creates signed avatar/banner uploads and sends database change broadcasts, and also supports expired-object cleanup. Set `APP_URL` to the public app origin and `SEQUENZY_API_KEY` to a Sequenzy company API key with `transactional:send` permission. Set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` in the API runtime environment to enable Google sign-in. Never put database, Google, or Sequenzy credentials in a `VITE_*` variable.
+## Quickstart
 
-Set `REDIS_URL` in `.env.local` and the production API environment to enable Redis. Veyra accepts `redis://` for Redis endpoints without TLS. Redis is optional and best-effort: the database remains authoritative, Realtime notices are retried from a bounded Redis Stream, and missed messages are recovered from the database when chat history loads. Cache entries are user and query scoped, expire quickly, and are invalidated after table writes. If Redis is unavailable, reads and broadcasts fall back to the existing database and Supabase paths. Typing indicators use Supabase Realtime broadcast and expire client-side after about three seconds; presence (online status) continues to use Supabase Realtime presence, which already provides connected-client presence and disconnect cleanup without exposing Redis credentials to browsers.
-
-Redis read caching is restricted to results up to 256 KB and expires after two seconds. Each table has a generation key so a write invalidates older cached results across API instances. In-flight identical reads are coalesced per warm function instance; user ID and the complete query payload are part of the key, preserving authorization and pagination boundaries. Do not enable Redis eviction policies that can evict the stream outbox before acknowledged events are sent; database history still repairs missed live events.
-
-See [Redis operations and configuration](docs/redis.md) for connection setup, fallback behavior, and capacity notes.
-
-### Message encryption and optional queues
-
-Set `MESSAGE_ENCRYPTION_KEY` (base64, 32 bytes) in the API runtime environment to encrypt message content before it is stored in the database; `MESSAGE_ENCRYPTION_KEY_PREVIOUS` accepts comma-separated older keys for rotation. Without it, the API warns at startup and stores content unencrypted, and pre-existing plaintext messages always remain readable. Full details, including what is and is not encrypted, are in [docs/message-encryption.md](docs/message-encryption.md).
-
-Altare Queues integration is off unless `ALTARE_QUEUE_URL` (and `ALTARE_QUEUE_TOKEN`) point at a queue service. When disabled, nothing connects to a queue and notification delivery runs inline; `npm run queue:worker` runs the reference worker that delivers queued notifications. See [docs/queues.md](docs/queues.md) for the worker contract.
-
-### Sessions and rate limiting
-
-Sessions are stored hashed in the database (`auth_sessions`, 30-day expiry). Signed-in users can list their sessions with `GET /api/auth/sessions` and revoke one or all others with `POST /api/auth/sessions/revoke` (`{ "session_id": "..." }` or `{ "others": true }`). Changing or resetting a password revokes all sessions. Auth endpoints are rate limited per client IP; when `REDIS_URL` is configured the counters are shared across API instances, otherwise an in-memory fallback applies.
-
-In Supabase Dashboard:
-
-1. Keep Supabase Storage buckets and policies configured:
-
-   | Bucket | Access | Contents |
-   | --- | --- | --- |
-   | `avatars` | Public read | Profile and group avatars |
-   | `banners` | Public read | Profile banners |
-   | `chat-images` | Private | Chat images and files |
-   | `chat-videos` | Private | Chat videos |
-   | `chat-voice` | Private | Voice messages |
-
-Supabase Auth is not used. New account IDs are generated by the Veyra API and stored in the database.
-
-Apply `supabase/migrations/20261109000000_profile_upload_limits.sql` once in the Supabase SQL Editor to enforce Veyra's 25 MB avatar and banner limit. The API signs uploads for the authenticated Veyra user, so Supabase Auth policies do not authorize these uploads.
-
-Chat media uploads use per-bucket limits enforced by `/api/storage/chat-upload` and mirrored client-side in `src/lib/media/uploadLimits.ts`: `chat-images` and `chat-videos` allow 50 MB, `chat-voice` allows 45 MB. Profile images/banners stay capped at 25 MB.
-
-### Google sign-in
-
-Create a Web application OAuth client and configure its consent screen in [Google Cloud Console](https://console.cloud.google.com/apis/credentials), following [Google's web server OAuth flow](https://developers.google.com/identity/protocols/oauth2/web-server). Add the public `APP_URL` origin to Authorized JavaScript origins and `APP_URL/api/auth/google/callback` to Authorized redirect URIs. For this Vercel deployment, use `https://veyra-pink-mu.vercel.app/api/auth/google/callback`. Put the client ID and secret in the API runtime environment. Google identities are stored by Google's stable `sub` identifier in the database. Run `npm run db:migrate` before enabling Google sign-in. Supabase Auth is not involved.
-
-The project uses one function for all `/api/*` requests on serverless hosts, and the same Express app runs directly under `npm start` on a Node server. Vercel (`veyra-pink-mu.vercel.app`) is the only web/app host; the former Altare App Hosting deployment is retired for web traffic (Altare still runs the database and bucket API). Add the `MARIADB_*`/`POSTGRES_*` (per `USE_MARIADB`), `APP_URL`, Google, Sequenzy, and other server-only settings to the hosting environment. `MARIADB_POOL_SIZE`/`POSTGRES_POOL_SIZE` are capped at two per instance and idle connections are released quickly to stay within small managed-database connection limits.
-
-### Native app sign-in and account sync
-
-Windows and Android use a one-time, five-minute pairing code to connect to an existing Veyra account. From the app's Google sign-in button, Veyra opens the system browser at the real Veyra site, where the browser address and Google sign-in flow remain visible. Sign in there with email or Google, then approve the device. Approval opens the Veyra app through the `veyra://pair` callback; the app exchanges the approved one-time code for its own database-backed session. If the native callback cannot open, the app's pending sign-in can still finish when you return to it. The browser keeps its normal web session. Android stores the app token with Android Keystore-backed secure storage; Windows encrypts it with Electron `safeStorage`. Both apps attach that session to API requests, so they access the same account and data as the website without copying browser cookies.
-
-The Google OAuth client is a Web application. Its redirect URI remains `APP_URL/api/auth/google/callback`; no Android package redirect URI or Google SDK client is needed for this browser-based flow. Google can reuse an existing browser sign-in; it is not forced to show the account picker on each attempt. The `veyra` URL protocol is registered by the Windows installer and by the Android build's generated manifest. Private message inserts are sent through scoped Supabase Realtime topics with the new message row, so the receiving chat can render it immediately without refetching an entire history page. Typing indicators ride Supabase Realtime broadcast with a ~3s client-side expiry, so they work in DMs and groups and disappear on their own if a device disconnects.
-
-### Email delivery with Sequenzy
-
-Create and verify a sending domain in Sequenzy, create a company API key with `transactional:send`, then set `SEQUENZY_API_KEY` in the API runtime environment. Set `APP_URL` to the public Veyra origin. The API sends verification and password reset links directly through Sequenzy's transactional endpoint; Supabase SMTP and Auth settings are not involved. See [Sequenzy's transactional email API](https://docs.sequenzy.com/concepts/transactional-emails).
-
-### 4. Create the application tables
-
-Apply `database/schema.postgres.sql` (with `USE_MARIADB=false`):
-
-```bash
-npm run db:migrate
-```
-
-### 5. Import existing application data (optional)
-
-To copy current public tables out of Supabase Postgres, temporarily set `LEGACY_POSTGRES_URL` in `.env.local` to the project's PostgreSQL connection string, then run:
-
-```bash
-npm run db:import:legacy
-```
-
-The import expects the database schema to exist with no application rows. It copies all 19 application data tables and preserves their IDs without changing or deleting the source data. It does not import Supabase Auth accounts or passwords. Storage objects stay in Supabase. Remove `LEGACY_POSTGRES_URL` from `.env.local` after the import.
-
-### 6. Start development
-
-```bash
-npm run dev
-```
-
-Vite serves the frontend on `http://localhost:8080` and proxies `/api` to the Node server on port `3001`.
-
-## Production on Vercel or Node.js
-
-Build the frontend with `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_HCAPTCHA_SITE_KEY`, and optionally `VITE_GIPHY_API_KEY` (chat GIF picker; a public beta key is used when unset) set in the build environment:
+Prerequisites: Node.js ≥ 20 and npm. PostgreSQL 14+ for the database (or MariaDB for the legacy dialect).
 
 ```bash
 npm ci
-npm run build
-npm run db:migrate
-npm start
+cp .env.example .env.local   # fill in; see Environment below
+npm run db:migrate           # applies database/schema.postgres.sql (or schema.sql when USE_MARIADB=true)
+npm run dev                  # Vite on http://localhost:8080 + API on http://127.0.0.1:3001 + WS relay on :25397
 ```
 
-The Node server can host the compiled frontend and API on `PORT` (default `3001`). On Vercel, a single function runs the same Express API for all API paths. Set the pooled database connection and server secrets in the host's environment settings. `MARIADB_POOL_SIZE`/`POSTGRES_POOL_SIZE` is capped at two per instance and idle connections are released quickly to reduce pressure on small managed-database connection limits.
+Open http://localhost:8080, sign up, and confirm via the email link (Sequenzy) — or create a verified test user directly in the database. First login routes through the username-setup gate.
 
-## Attachment cleanup and notifications
+Grant yourself the first admin (no admin exists on a fresh database):
 
-`SUPABASE_SERVICE_ROLE_KEY` is server-only and powers signed profile uploads, live change broadcasts, and deletion of expired objects from Supabase Storage. Chat attachments are permanent: the cleanup endpoint does not delete media unless `ATTACHMENT_RETENTION_DAYS` is set to a positive number of days in the API environment. To run cleanup from a scheduler anyway, set a long random `PURGE_CRON_SECRET` in the API runtime environment and send it in the `x-cron-secret` header to:
-
-```text
-POST /api/maintenance/purge-expired-attachments
+```bash
+npm run db:grant-role        # see server/scripts/grant-role.mjs for exact flags
 ```
 
-When retention is enabled, the cleanup marks chat attachments older than the configured number of days as expired and exempts admins. The same authorized call also removes expired sessions, native pairing codes, and email tokens (these always run regardless of the retention setting). Without a cron secret, a signed-in `super_admin` can call the endpoint.
-
-### Push notifications
-
-Two delivery paths share the same per-user preferences (`*_mode` off/every/mentions/digest):
-
-- **FCM (Android/iOS)** — the app registers its device token into `native_push_tokens` automatically on native builds. To enable server-side delivery, set `FCM_SERVICE_ACCOUNT_JSON` to the Firebase service-account JSON. For Android builds, store the Firebase `google-services.json` contents in the `GOOGLE_SERVICES_JSON` GitHub secret (CI writes it to `android/app/` and `scripts/configure-android-fcm.mjs` applies the Gradle plugin); locally, drop the file into `android/app/` and run the same script. The `POST_NOTIFICATIONS` permission is injected by `scripts/configure-android-permissions.mjs`. Dead tokens are disabled automatically on `UNREGISTERED` errors.
-- **Desktop** — the Electron shell shows native OS notifications for incoming messages while the window is unfocused or minimized; muted chats are filtered before they reach the OS. No extra app is required.
-
-Users without a `notification_preferences` row get schema defaults: DMs and announcements notify immediately, Global Chat stays off. A direct `@mention` or `@everyone` overrides the channel mode so mentions always push. Per-conversation muting (`conversation_members.muted` for DMs/groups, `profiles.global_muted` for Global Chat) silences all push paths while messages stay visible in-app. Without a cron secret, a signed-in `super_admin` can call the endpoint. Notification preferences are stored in the database; the legacy `ntfy_*` columns are dormant.
-
-## Scripts
+Common commands:
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start Vite and the Node API |
-| `npm run build` | Build the frontend |
-| `npm start` | Serve the production frontend and API |
-| `npm run db:migrate` | Initialize the database schema (PostgreSQL when `USE_MARIADB=false`, MariaDB otherwise) |
-| `npm run db:migrate:postgres` | Historical one-time copy of all data from MariaDB into PostgreSQL (`-- --dry-run`, `-- --fresh`) |
-| `node scripts/load-test.mjs` | API load-test harness — login/send/history latency percentiles under N concurrent users |
-| `npm run db:encrypt:messages` | Encrypt existing plaintext message rows (`-- --dry-run` to preview) |
-| `npm run db:grant-role` | Grant/revoke a user role: `npm run db:grant-role -- <username-or-email> <user\|admin\|super_admin\|none>` |
-| `npm run db:import:legacy` | Import Supabase Postgres app tables into the configured database |
-| `npm run lint` | Run ESLint |
-| `npm test` | Run server unit tests |
+| `npm run dev` | Vite + API + standalone realtime server (concurrently) |
+| `npm start` | Production Node server (serves `dist/` + API) |
+| `npm run build` | Frontend build to `dist/` |
+| `npm run lint` | ESLint |
+| `npm test` | Server unit tests (`node --test`) + frontend Vitest (`src/**/*.test.ts`) |
+| `npm run db:migrate` | Apply schema for the configured dialect (idempotent) |
+| `npm run db:encrypt:messages` | Encrypt existing plaintext message fields (`-- --dry-run` to preview) |
+| `npm run queue:worker` | Reference Altare queue worker |
+| `npm run desktop:dev` / `desktop:build` | Electron shell / Windows NSIS installer |
+| `npx tsc --noEmit -p tsconfig.json` | Full typecheck (use the direct binary; the `npx tsc` wrapper can mask output on some setups) |
 
-The `supabase/migrations/` and `supabase/functions/` directories contain historical PostgreSQL material plus documented Storage-only changes. Do not run `supabase db push` for application tables. Make schema changes in `database/schema.postgres.sql` (and mirror them in `database/schema.sql` while the MariaDB dialect is maintained).
+Before calling a change done, run the gates that match it — for most changes: `npm run lint`, `npm test`, `npm run build`, and the direct-binary typecheck.
 
-## Routes
+Android: the Capacitor shell loads the deployed web app (`capacitor.config.ts` → `server.url`), so there is no separate mobile build of the frontend; native call/FCM/icons/permissions layers are injected into the generated `android/` project by `scripts/configure-android-*.mjs` at APK build time (sources in `native/android/`). Desktop: Electron shell in `desktop/` loads the same deployment, stores the session token via `safeStorage`, and handles `veyra://pair` deep links.
 
-| Route | Purpose |
+## Environment
+
+Copy `.env.example` to `.env.local` (gitignored). Server-only secrets must never carry a `VITE_` prefix or reach client code.
+
+**Required for a working local/prod setup**
+
+| Variable | Purpose |
 | --- | --- |
-| `/` | Authenticated home |
-| `/auth` | Sign in, signup, and password recovery |
-| `/reset-password` | Password recovery |
-| `/chat` | Friends, direct messages, and groups |
-| `/global-chat` | Community chat |
-| `/announcements` | Announcement channel |
-| `/settings` | Profile, account, privacy, and notifications |
-| `/add-friend` | Redeem a friend QR code or enter one manually |
-| `/admin` | Admin and moderation dashboard |
+| `USE_MARIADB=false` | Select PostgreSQL (any other value, including unset, selects MariaDB) |
+| `POSTGRES_HOST/PORT/DATABASE/USER/PASSWORD` | Primary database (MariaDB: `MARIADB_*` equivalents) |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Realtime broadcast/presence + server topic digests |
+| `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY` | Browser Supabase client (transport only; Auth disabled) |
+| `APP_URL` | Public origin for OAuth redirects, email links, pairing URLs (falls back to `VITE_APP_URL`) |
+| `MESSAGE_ENCRYPTION_KEY` | Base64 32-byte AES key. Without it, content is stored plaintext with a startup warning |
 
----
+**Feature-gated**
 
-## Acknowledgements
+| Variable | Purpose |
+| --- | --- |
+| `BUCKET_API_URL`, `BUCKET_TOKEN` | Self-hosted bucket API (both set → bucket storage; else Supabase fallback) |
+| `FCM_SERVICE_ACCOUNT_JSON` | Firebase service account for native push (unset → push delivery disabled) |
+| `LIVEKIT_URL` / `LIVEKIT_WSS_URL`, `LIVEKIT_API_KEY/SECRET`, `TURN_URL/USERNAME/PASSWORD` | Calls. `LIVEKIT_WSS_URL` wins for https pages |
+| `CALL_ACTION_SECRET` | HMAC key for native call action tokens (falls back to `LIVEKIT_API_SECRET`, then the Supabase service role key) |
+| `GOOGLE_CLIENT_ID/SECRET` | Google sign-in (`APP_URL/api/auth/google/callback` must be registered) |
+| `SEQUENZY_API_KEY` | Transactional email (confirm/reset links) |
+| `HCAPTCHA_SECRET` + `VITE_HCAPTCHA_SITE_KEY` | hCaptcha on auth forms (both set or neither; mismatch fails config checks) |
+| `VITE_GIPHY_API_KEY` | GIF picker |
+| `REDIS_URL`, `REDIS_EZMSG=true` | Optional Redis acceleration; EZMSG write-behind (never on Vercel) |
+| `ALTARE_QUEUE_URL/TOKEN`, `QUEUES_WORKER_SECRET` | Optional notification queue + worker delivery secret |
+| `PURGE_CRON_SECRET` | Gates `POST /api/maintenance/purge-expired-attachments` for cron callers |
+| `POSTGRES_READ_URL`, `POSTGRES_READ_URL_SG`, `POSTGRES_READ_URL_AMS`, `POSTGRES_READ_POOL_SIZE` | Geo read replicas (see `docs/postgres.md`) |
+| `DISABLE_REGIONAL_DB=true` | Kill switch: ignore all read replicas |
+| `WS_TICKET_SECRET`, `REALTIME_SECRET`, `REALTIME_PORT`, `REALTIME_WS_ENABLED`, `VITE_REALTIME_WS_URL`, `VITE_REALTIME_TOKEN` | Optional custom WebSocket realtime (off by default on `*.vercel.app`) |
+| `ATTACHMENT_RETENTION_DAYS` | Attachment purge retention; unset/0 disables purging (attachments kept indefinitely) |
+| `LEGACY_POSTGRES_URL` | One-time legacy import only; remove afterwards |
 
-# MASSIVE MASSIVE THANK YOU TO [LysaKrysa](https://github.com/LysaKrysa)
+Full details: `docs/services.md` (inventory), `docs/postgres.md` (databases), `docs/redis.md`, `docs/queues.md`, `docs/storage.md`, `docs/calls.md`.
 
-Veyra would not exist in its current form without **[Chatt](https://github.com/LysaKrysa/Chatt)** and the generosity of its creator, **[LysaKrysa](https://github.com/LysaKrysa)**, for making the project open source.
+## Repository map
 
-Chatt was the starting point that made Veyra possible. Having access to the source gave me something real to learn from, build upon, rethink, and turn into a project of my own. It helped turn an idea into something I could actually work on, and eventually grow into Veyra.
+- `src/` — React frontend. Entry `src/main.tsx` → `src/App.tsx` (all chat routes share the single `ChatLayout` shell so panes never remount; `CallProvider` is mounted at app level so calls survive navigation). Pages in `src/pages/`; chat surface split under `src/components/chat/` (composer, dialogs, messages, media, calls, server-settings); UI primitives in `src/components/ui/` (shadcn); domain logic in `src/lib/` (api, chat, media, calls, realtime, notifications, admin); hooks in `src/hooks/`; the Supabase façade in `src/integrations/supabase/` (`client.ts` proxy, `client-core.ts`, `data-api.ts`, `api-realtime.ts`, `types.ts`).
+- `server/` — Express backend, plain `.mjs`: `core/` (app factory + routes, dual-dialect DB pool with SQL translation and regional read pools, entrypoints), `api/` (`data/` split into schema/policies/validation/queries/filters/ezmsg, `rpc/` split by domain — admin, conversations, dm, friend-codes, permissions, polls, receipts, servers, shared — plus `auth/` split into shared/routes/google/native/email), `realtime/` (change fan-out, WS hub/tickets/relay), `services/` (redis, notifications/FCM, encryption, storage, queues, calls, link preview), `maintenance/`, `scripts/`.
+- `database/` — `schema.postgres.sql` (canonical, 47 tables) and `schema.sql` (MariaDB mirror; table sets are identical). Schema changes go in both, then `npm run db:migrate`.
+- `api/index.js` — Vercel entrypoint re-exporting the app factory. `vercel.json` rewrites `/api/*` to it (region `sin1`).
+- `native/android/` — tracked Java sources for Android incoming calls (Telecom ConnectionService, call service/activity, FCM service, Capacitor bridge), installed into the generated project by `scripts/configure-android-calls.mjs` during APK builds.
+- `desktop/` — Electron main/preload/updater. `scripts/` — queue worker, Android configure scripts, load/bucket tooling, icon generation. `supabase/` — historical migrations/functions ( do not add app schema here); only Storage/Realtime configuration remains relevant.
 
-I’m genuinely grateful for the time, effort, and work that went into creating Chatt and sharing it with everyone. Open-source projects like this make it possible for other developers to learn, experiment, create, and take ideas further. That generosity deserves recognition.
+## Security model in one paragraph
 
-**Thank you, LysaKrysa, for open-sourcing Chatt and helping make Veyra possible.** This project is here in large part because you chose to share your work. I truly appreciate it.
+`/api/data` (table allowlist + per-table row policies + insert rules + protected columns) and `/api/rpc` (membership/permission checks per action) are enforced server-side for every request; all SQL is parameterized with validated identifiers; passwords use scrypt, session/email/native tokens are stored only as SHA-256 hashes, and browser sessions ride an HttpOnly cookie. Media reads are membership-checked and signed; browsers only ever see short-lived signed URLs, never storage credentials. Role/UI gating in the frontend is cosmetic — never rely on it. Optional layers (Redis, queues) must never become required for correctness.
 
-Please go check out the original project: **[LysaKrysa/Chatt](https://github.com/LysaKrysa/Chatt)**.
+## Deployment & releases
+
+- **Web/API:** Vercel is the only host (`veyra-pink-mu.vercel.app`, `sin1`). Pushing `main` deploys the frontend and the single `/api` function. `npm start` self-hosts identically.
+- **Releases:** push a `vMAJOR.MINOR.PATCH` tag; `.github/workflows/release.yml` builds the Windows installer and signed Android APK, generates `latest.json`, and publishes the GitHub release. Bump only `version` in `package.json` for web-only releases; bump `minAppVersion` too only when the native shell changes. Add the `Releases.md` section at the top, tag, push main + tag, then verify the published assets exist. Details in `Releases.md`.
+
+## Documentation
+
+- `docs/admin.md` — app roles, admin dashboard, badges/verified servers, audit logs, first-admin bootstrap.
+- `docs/calls.md` — LiveKit call lifecycle, tokens, Android native ringing, Messenger-style UI, quality defaults.
+- `docs/database-replication.md` — replica/backup strategy and cutover notes.
+- `docs/message-encryption.md` — at-rest encryption format, rotation, backfill.
+- `docs/notifications.md` — push-only notifications, preferences, FCM, digests.
+- `docs/postgres.md` — dialect selection, SQL translation layer, regional read routing, schema/migrations.
+- `docs/queues.md` — Altare Queues contract and worker.
+- `docs/redis.md` — read cache, coalescing, rate limits, realtime streams/outbox, EZMSG.
+- `docs/regional-database.md` — geo-routed read replicas (SG/AMS) and the kill switch.
+- `docs/services.md` — every external/self-hosted service, what it does, resilience behavior.
+- `docs/storage.md` — bucket API vs Supabase Storage, upload/read signing, purge.
+- `Releases.md` — release history and the release process.

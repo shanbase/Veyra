@@ -1,112 +1,101 @@
-# PostgreSQL support
+# PostgreSQL & the dual-dialect data layer
 
-PostgreSQL is Veyra's production datastore. The API can technically still run
-on MariaDB for self-hosting: MariaDB is selected when `USE_MARIADB` is `true`
-(or unset, the code default), and PostgreSQL when `USE_MARIADB=false`. The
-hosted deployments all run `USE_MARIADB=false` — MariaDB has been retired.
+PostgreSQL is Veyra's production datastore. The codebase still carries a
+MariaDB dialect for self-hosting, selected in `server/core/db.mjs`:
+
+```js
+dialect = USE_MARIADB === 'false' ? 'postgres' : 'mariadb'   // unset => MariaDB
+```
+
+Production always sets `USE_MARIADB=false`. MariaDB has been retired from
+hosted deployments; do not add features that only work on one dialect
+without checking the translation layer below.
 
 ## Configuration
 
-When `USE_MARIADB=false`, the `MARIADB_*` variables are ignored and the API
-reads:
+PostgreSQL (the `POSTGRES_*` set; see `.env.example` for the full list):
+host/port/database/user/password, `POSTGRES_POOL_SIZE` (falls back to
+`MARIADB_POOL_SIZE`, default 1, **capped at 2** per instance in code —
+serverless instances must stay lean). MariaDB uses the `MARIADB_*` set
+plus optional `MARIADB_SSL=true`.
 
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `POSTGRES_HOST` | `127.0.0.1` | PostgreSQL host |
-| `POSTGRES_PORT` | `5432` | PostgreSQL port |
-| `POSTGRES_DATABASE` | — (required) | Database name |
-| `POSTGRES_USER` | — (required) | Role/user name |
-| `POSTGRES_PASSWORD` | — | Password (omit for trust auth) |
-| `POSTGRES_POOL_SIZE` | `MARIADB_POOL_SIZE` or `1` | Max connections per instance (capped at 2) |
+The pool is a small wrapper (`pool.execute` / `pool.query`) over `pg` or
+`mysql2` with a circuit breaker: 3 consecutive connectivity failures mark
+the DB down (queries fail fast instead of stacking connect timeouts), a
+probe retries every 2 minutes, and on PostgreSQL an outage also raises
+automatic maintenance mode (see `docs/services.md`).
 
-Connections are plain TCP — TLS/SSL is intentionally not used for
-PostgreSQL. For production, run PostgreSQL on a private network, a VPN, or a
-managed provider that offers private connectivity; do not expose the port to
-the public internet without additional protection.
+Postgres type parsers are configured so the API sees uniform values on
+both dialects: bigint (`COUNT`/`SUM`) parses to `Number`, and
+timestamp/date types return their raw `YYYY-MM-DD HH:MM:SS(.sss)` strings
+(UTC) instead of `Date` objects — the client normalizes via
+`src/lib/chat/dates.ts`.
 
-## Schema
+## The SQL translation layer
 
-Apply the PostgreSQL schema with:
+Application SQL is written once, in MySQL-flavored syntax, and translated
+for Postgres in `server/core/db.mjs` (`translateSql` + `bindParams`):
 
-```bash
-USE_MARIADB=false npm run db:migrate
-```
+- `?` placeholders → `$1..$n` (quote-aware; `?` inside string literals and
+  comments is left alone).
+- `` `backtick` `` identifiers → `"quoted"`.
+- `INSERT IGNORE` → `INSERT ... ON CONFLICT DO NOTHING`.
+- `ON DUPLICATE KEY UPDATE` → `ON CONFLICT (<target>) DO UPDATE`, using
+  the per-table `UPSERT_CONFLICT` map — **adding an upsertable table means
+  adding its conflict target there or Postgres upserts throw.**
+- `DATE_ADD/DATE_SUB(... INTERVAL n UNIT)` and bare `INTERVAL` →
+  `make_interval(...)` arithmetic; `UTC_TIMESTAMP()` → `NOW()`;
+  `DATE(x)` → `(x)::date`; `JSON_ARRAYAGG/JSON_OBJECT` → `JSONB_AGG` /
+  `JSONB_BUILD_OBJECT`.
+- A fixed `BOOLEAN_COLUMNS` list rewrites `col = 0/1` to `FALSE/TRUE`.
 
-`npm run db:migrate` picks `database/schema.postgres.sql` automatically when
-`USE_MARIADB=false`. The schema mirrors `database/schema.sql`: same tables,
-columns, foreign keys, and unique constraints. Differences worth knowing:
+Consequences worth knowing:
 
-- `DATETIME(3)` maps to `TIMESTAMP(3)` stored in UTC; the API pins each
-  session's timezone to UTC, matching MariaDB's `timezone: 'Z'` behavior.
-- `BOOLEAN` maps to real `BOOLEAN`; MariaDB `tinyint(1)` `0`/`1` comparisons
-  in API queries are translated automatically.
-- `ENUM` columns become `VARCHAR` + `CHECK` constraints.
-- `ON UPDATE CURRENT_TIMESTAMP` is implemented with a trigger
-  (`veyra_touch_updated_at`).
-- `profiles.username` gets an additional `lower(username)` unique index to
-  preserve MariaDB's case-insensitive uniqueness.
-- `admin_logs.details` is `JSONB` (MariaDB `JSON`).
+- **Postgres folds unquoted aliases to lowercase** (`totalUsers` →
+  `totalusers`) while MariaDB preserves case. Aggregate RPCs must map rows
+  to explicit camelCase keys with `Number(...)` coercion in JS
+  (pattern: `getAdminAnalyticsCounts` in `server/api/rpc/admin.mjs`).
+  Quoting aliases (`AS "totalUsers"`) is **not** a fix — double quotes are
+  string literals on MariaDB without ANSI_QUOTES.
+- Never use reserved words (`only`, `user`, `order`) as bare SQL aliases.
+- Boolean columns differ by dialect (PG `boolean`, MariaDB tinyint) —
+  write through `boolParam()` (`server/api/rpc/shared.mjs`) in RPCs.
 
-## How it works
+## Schema and migrations
 
-`server/core/db.mjs` exports a single `pool` object. When `USE_MARIADB=false` it
-wraps a `pg` Pool and translates the small set of MySQL syntax used across
-`server/` (`?` placeholders, `INSERT IGNORE`, `ON DUPLICATE KEY UPDATE`,
-`DATE_ADD`/`DATE_SUB`/`INTERVAL`, `UTC_TIMESTAMP()`, `SHOW COLUMNS`,
-backtick identifiers, and boolean `= 0`/`= 1` comparisons) into PostgreSQL at
-query time. Result shapes are normalized so callers cannot tell which
-dialect is active (`[rows, fields]` tuples, `affectedRows`, and datetime
-strings identical to mysql2 output).
+- Canonical production schema: `database/schema.postgres.sql` (47 tables,
+  `VARCHAR(36)` UUIDs, `TIMESTAMP(3)`, `NOW()`). Mirror:
+  `database/schema.sql` (MariaDB: `CHAR(36)`, `DATETIME(3)`,
+  `CURRENT_TIMESTAMP(3)`, `KEY`/`UNIQUE KEY` syntax). Table sets must
+  match; every schema change goes in **both** files — in the `CREATE TABLE`
+  and in the `ADD COLUMN IF NOT EXISTS` alter block (existing databases
+  never re-run `CREATE`).
+- Apply with `npm run db:migrate` (honors the configured dialect). Run it
+  twice after schema changes to prove idempotency.
+- IDs are UUID strings generated by the API (`randomUUID()`);
+  `profiles.id` equals `auth_users.id`. Column validation at runtime reads
+  the live schema (`SHOW COLUMNS` cache in `server/api/data/schema.mjs` —
+  translated like everything else), so a missing migration surfaces as
+  validation errors, not crashes.
+- Do not add app tables under `supabase/migrations/` — that directory is
+  historical/Storage-only.
 
-Operational scripts (`db:migrate`, `db:encrypt:messages`, `db:grant-role`,
-`db:import:legacy`) all honor the same env switch.
+## Regional read routing
 
-## Historical: migrating data from MariaDB
+Writes always use the primary pool. User-facing SELECTs in
+`server/api/data/queries.mjs` use `readPool()`: the geo-region pool
+(SG/AMS from `x-vercel-ip-country`, set into `AsyncLocalStorage` by
+`server/core/app.mjs`) or the default replica pool, least-busy first, else
+the primary. `DISABLE_REGIONAL_DB=true` bypasses all replicas. Full
+details: `docs/regional-database.md`.
 
-This section documents the one-time MariaDB → PostgreSQL cutover, which has
-already been performed. `npm run db:migrate:postgres` copies all application
-data from a MariaDB database (`MARIADB_*` variables) into the PostgreSQL
-database (`POSTGRES_*` variables). It applies `database/schema.postgres.sql`
-first, then copies
-every table in foreign-key order using `ON CONFLICT DO NOTHING`, so it is
-safe to re-run — rows already present are skipped, not duplicated.
+## Operational notes
 
-```bash
-# Preview what would be copied (no writes):
-npm run db:migrate:postgres -- --dry-run
-
-# Apply schema + copy all data:
-npm run db:migrate:postgres
-
-# Wipe the target first, then copy (fresh cutover):
-npm run db:migrate:postgres -- --fresh
-
-# Copy into an already-migrated schema:
-npm run db:migrate:postgres -- --no-schema
-```
-
-Type conversions handled automatically:
-
-- `TINYINT(1)`/`BOOLEAN` → real `BOOLEAN`
-- `DATETIME(3)` → `TIMESTAMP(3)` as raw UTC strings (no timezone drift)
-- `JSON` → `JSONB`
-- `ENUM` → `VARCHAR` (values are validated by the target `CHECK` constraints)
-- `INT` → `INTEGER`, `CHAR(36)`/`VARCHAR`/`TEXT` pass through unchanged
-
-Encrypted message fields are opaque ciphertext and copy verbatim — keep the
-same `MESSAGE_ENCRYPTION_KEY` on both sides.
-
-For a clean cutover: put the API in maintenance/read-only mode (or stop it),
-run the migration, verify the printed row counts match, then set
-`USE_MARIADB=false` and restart.
-
-## Caveats
-
-- `db:import:legacy` imports the *old Supabase Postgres* tables into whichever
-  database the API is currently configured for; use `db:migrate:postgres`
-  for MariaDB → PostgreSQL.
-- Username lookups are case-sensitive at the SQL level; the `lower(username)`
-  unique index prevents case-variant duplicates, but `WHERE username = ?`
-  matches exactly (MariaDB's collation matched case-insensitively).
-- Realtime, Redis, queues, encryption, and Supabase Storage behavior are
-  unchanged — only the SQL dialect differs.
+- Keep the database on a private network/VPN or managed private
+  connectivity; the primary port is not hardened for public exposure.
+- One-time dialect moves: `db:migrate:postgres` (MariaDB → PostgreSQL,
+  already executed for production) and `db:import:legacy` (old Supabase
+  Postgres tables). Encrypted fields must be copied byte-identical.
+- Null-stripping token listing detail: session rows returned by
+  `GET /api/auth/sessions` have token hashes stripped server-side; the
+  current session is flagged by comparing hashes server-side.
