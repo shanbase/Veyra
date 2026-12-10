@@ -129,7 +129,7 @@ Full details: `docs/services.md` (inventory), `docs/postgres.md` (databases), `d
 - `database/` — `schema.postgres.sql` (canonical, 47 tables) and `schema.sql` (MariaDB mirror; table sets are identical). Schema changes go in both, then `npm run db:migrate`.
 - `api/index.js` — Vercel entrypoint re-exporting the app factory. `vercel.json` rewrites `/api/*` to it (region `sin1`).
 - `native/android/` — tracked Java sources for Android incoming calls (Telecom ConnectionService, call service/activity, FCM service, Capacitor bridge), installed into the generated project by `scripts/configure-android-calls.mjs` during APK builds.
-- `desktop/` — Electron main/preload/updater. `scripts/` — queue worker, Android configure scripts, load/bucket tooling, icon generation. `supabase/` — historical migrations/functions ( do not add app schema here); only Storage/Realtime configuration remains relevant.
+- `desktop/` — Electron main/preload/updater. `scripts/` — queue worker, Android configure scripts, load/bucket tooling, icon generation. `supabase/` — historical migrations/functions (do not add app schema here); only Storage/Realtime configuration remains relevant.
 
 ## Security model in one paragraph
 
