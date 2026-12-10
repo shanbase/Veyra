@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/select";
 import { Hash, Loader2, Lock, Megaphone, Volume2 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
-import { createChannel, type ServerCategory, type ServerRole } from "@/lib/chat/servers";
+import { createChannel, VOICE_USER_LIMIT_OPTIONS, type ServerCategory, type ServerRole } from "@/lib/chat/servers";
 import { PERMISSIONS } from "@/lib/chat/permissions";
 
 interface CreateChannelDialogProps {
@@ -54,6 +54,7 @@ export function CreateChannelDialog({
   const [topic, setTopic] = useState("");
   const [channelType, setChannelType] = useState<"text" | "announcement" | "voice">("text");
   const [slowmode, setSlowmode] = useState("0");
+  const [userLimit, setUserLimit] = useState("0");
   const [isPrivate, setIsPrivate] = useState(false);
   const [selectedRoleIds, setSelectedRoleIds] = useState<string[]>([]);
   const [creating, setCreating] = useState(false);
@@ -65,6 +66,7 @@ export function CreateChannelDialog({
       setTopic("");
       setChannelType("text");
       setSlowmode("0");
+      setUserLimit("0");
       setIsPrivate(false);
       setSelectedRoleIds([]);
     }
@@ -97,6 +99,7 @@ export function CreateChannelDialog({
         topic: channelType === "voice" ? null : topic.trim() || null,
         private: isPrivate,
         kind: channelType === "voice" ? "voice" : "channel",
+        user_limit: channelType === "voice" ? Number(userLimit || 0) : 0,
         is_announcement: channelType === "announcement",
         rate_limit_per_user: channelType === "voice" ? 0 : Number(slowmode || 0),
         overwrites,
@@ -196,7 +199,22 @@ export function CreateChannelDialog({
                 </p>
               )}
             </div>
-            {channelType !== "voice" && (
+            {channelType === "voice" ? (
+            <div className="space-y-1.5">
+              <Label htmlFor="new-channel-user-limit">User Limit</Label>
+              <Select value={userLimit} onValueChange={setUserLimit}>
+                <SelectTrigger id="new-channel-user-limit">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {VOICE_USER_LIMIT_OPTIONS.map(([value, label]) => (
+                    <SelectItem key={value} value={String(value)}>{label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">Members beyond this limit can't join until someone leaves.</p>
+            </div>
+            ) : (
             <div className="space-y-1.5">
               <Label htmlFor="new-channel-slowmode">Slowmode</Label>
               <Select value={slowmode} onValueChange={setSlowmode}>

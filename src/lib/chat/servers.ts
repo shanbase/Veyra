@@ -106,8 +106,18 @@ export interface ServerChannel {
   mention_count?: number;
   is_announcement?: boolean;
   rate_limit_per_user?: number;
+  user_limit?: number;
   voice_occupants?: string[];
 }
+
+export const VOICE_USER_LIMIT_OPTIONS: Array<[number, string]> = [
+  [0, "Unlimited"],
+  [5, "5"],
+  [10, "10"],
+  [25, "25"],
+  [50, "50"],
+  [99, "99"],
+];
 
 export interface ServerThread {
   id: string;
@@ -221,13 +231,13 @@ export async function deleteServer(serverId: string) {
   if (error) throw error;
 }
 
-export async function createChannel(serverId: string, name: string, options?: { category_id?: string | null; topic?: string | null; private?: boolean; is_announcement?: boolean; rate_limit_per_user?: number; kind?: "channel" | "voice"; overwrites?: { role_id?: string; member_id?: string; allow: string; deny: string }[] }) {
+export async function createChannel(serverId: string, name: string, options?: { category_id?: string | null; topic?: string | null; private?: boolean; is_announcement?: boolean; rate_limit_per_user?: number; kind?: "channel" | "voice"; user_limit?: number; overwrites?: { role_id?: string; member_id?: string; allow: string; deny: string }[] }) {
   const { data, error } = await rpc("create_channel", { _server_id: serverId, _name: name, _options: options || {} });
   if (error) throw error;
   return data as string;
 }
 
-export async function updateChannel(channelId: string, fields: { name?: string; topic?: string | null; category_id?: string | null; position?: number; rate_limit_per_user?: number; is_announcement?: boolean }) {
+export async function updateChannel(channelId: string, fields: { name?: string; topic?: string | null; category_id?: string | null; position?: number; rate_limit_per_user?: number; is_announcement?: boolean; kind?: "channel" | "voice"; user_limit?: number }) {
   const { error } = await rpc("update_channel", { _channel_id: channelId, _fields: fields });
   if (error) throw error;
 }

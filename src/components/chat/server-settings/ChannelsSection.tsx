@@ -15,10 +15,10 @@ import {
   AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { toast } from "@/hooks/use-toast";
-import { Hash, Lock, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2, Search, Megaphone, Timer } from "lucide-react";
+import { Hash, Lock, FolderPlus, Plus, X, Loader2, GripVertical, ChevronDown, ChevronRight, MoreHorizontal, Pencil, ShieldCheck, Trash2, Search, Megaphone, Timer, Volume2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import {
-  createChannel, createCategory, updateCategory, deleteCategory, reorderServerLayout, updateChannel, deleteChannel,
+  createChannel, createCategory, updateCategory, deleteCategory, reorderServerLayout, updateChannel, deleteChannel, VOICE_USER_LIMIT_OPTIONS,
   type ServerChannel, type ServerCategory, type ServerDetail,
 } from "@/lib/chat/servers";
 import { ChannelPermissionsDialog } from "@/components/chat/dialogs/ChannelPermissionsDialog";
@@ -209,6 +209,8 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
   const [creatingCategory, setCreatingCategory] = useState(false);
   const [channelName, setChannelName] = useState("");
   const [channelCategory, setChannelCategory] = useState<string>("none");
+  const [channelKind, setChannelKind] = useState<"text" | "voice">("text");
+  const [channelUserLimit, setChannelUserLimit] = useState("0");
   const [categoryName, setCategoryName] = useState("");
   const [busy, setBusy] = useState(false);
   const [layout, setLayout] = useState<LayoutGroup[] | null>(null);
@@ -326,8 +328,12 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
     try {
       await createChannel(serverId, name, {
         category_id: channelCategory === "none" ? null : channelCategory,
+        kind: channelKind === "voice" ? "voice" : "channel",
+        user_limit: channelKind === "voice" ? Number(channelUserLimit || 0) : 0,
       });
       setChannelName("");
+      setChannelKind("text");
+      setChannelUserLimit("0");
       setCreatingChannel(false);
       toast({ title: `Channel #${name} created` });
       onChanged();
@@ -511,8 +517,12 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
       {canManage && creatingChannel && (
         <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 space-y-2">
           <p className="text-sm font-medium">Create Channel</p>
-          <div className="flex items-center gap-1.5">
-            <Hash className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+          <div className="flex flex-wrap items-center gap-1.5">
+            {channelKind === "voice" ? (
+              <Volume2 className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+            ) : (
+              <Hash className="h-4 w-4 text-muted-foreground flex-shrink-0" />
+            )}
             <Input
               autoFocus
               value={channelName}
@@ -522,8 +532,25 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
                 if (e.key === "Enter") void handleCreateChannel();
                 if (e.key === "Escape") setCreatingChannel(false);
               }}
-              className="h-9 text-sm"
+              className="h-9 text-sm min-w-[120px] flex-1"
             />
+            <Select value={channelKind} onValueChange={(v) => setChannelKind(v as "text" | "voice")}>
+              <SelectTrigger className="h-9 w-28 text-xs"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="text">Text</SelectItem>
+                <SelectItem value="voice">Voice</SelectItem>
+              </SelectContent>
+            </Select>
+            {channelKind === "voice" && (
+              <Select value={channelUserLimit} onValueChange={setChannelUserLimit}>
+                <SelectTrigger className="h-9 w-28 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {VOICE_USER_LIMIT_OPTIONS.map(([value, label]) => (
+                    <SelectItem key={value} value={String(value)}>{label === "Unlimited" ? "Unlimited" : `${label} max`}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            )}
             <Select value={channelCategory} onValueChange={setChannelCategory}>
               <SelectTrigger className="h-9 w-36 text-xs"><SelectValue placeholder="Category" /></SelectTrigger>
               <SelectContent>

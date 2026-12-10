@@ -501,6 +501,7 @@ WHERE badges IS NULL
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS server_id VARCHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS category_id VARCHAR(36) NULL;
 ALTER TABLE conversations ADD COLUMN IF NOT EXISTS kind VARCHAR(16) NOT NULL DEFAULT 'dm' CHECK (kind IN ('dm','group','channel','thread'));
+ALTER TABLE conversations ADD COLUMN IF NOT EXISTS user_limit INT NOT NULL DEFAULT 0;
 -- Voice channels (LiveKit rooms): extend the kind check on existing databases.
 DO $$
 BEGIN

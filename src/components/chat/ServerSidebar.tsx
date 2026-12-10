@@ -33,7 +33,7 @@ import { supabase } from "@/integrations/supabase/client";
 import {
   deleteChannel,
   deleteCategory, updateChannel, updateCategory, markCategoryRead, reorderServerLayout,
-  createServerInvite, leaveServer, bannerGradientCss, type ServerChannel, type ServerCategory, type ServerDetail, type ServerThread,
+  createServerInvite, leaveServer, bannerGradientCss, VOICE_USER_LIMIT_OPTIONS, type ServerChannel, type ServerCategory, type ServerDetail, type ServerThread,
 } from "@/lib/chat/servers";
 import { useSignedChatUrl } from "@/hooks/useSignedChatUrl";
 import { useServerBundle } from "@/hooks/useServerBundle";
@@ -120,6 +120,8 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
   const [renameTopic, setRenameTopic] = useState("");
   const [renameSlowmode, setRenameSlowmode] = useState("0");
   const [renameAnnouncement, setRenameAnnouncement] = useState(false);
+  const [renameKind, setRenameKind] = useState<"text" | "voice">("text");
+  const [renameUserLimit, setRenameUserLimit] = useState("0");
   const [renameSaving, setRenameSaving] = useState(false);
   const [permsChannel, setPermsChannel] = useState<ServerChannel | null>(null);
   const [permsCategory, setPermsCategory] = useState<ServerCategory | null>(null);
@@ -287,6 +289,8 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     setRenameTopic(channel.topic || "");
     setRenameSlowmode(String(channel.rate_limit_per_user || 0));
     setRenameAnnouncement(!!channel.is_announcement);
+    setRenameKind(channel.kind === "voice" ? "voice" : "text");
+    setRenameUserLimit(String(channel.user_limit || 0));
   };
 
   const handleSaveChannelEdit = async () => {
@@ -297,9 +301,11 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
     try {
       await updateChannel(renamingChannel.id, {
         name,
-        topic: renameTopic.trim() || null,
+        topic: renameKind === "voice" ? null : renameTopic.trim() || null,
         rate_limit_per_user: Number(renameSlowmode || 0),
         is_announcement: renameAnnouncement,
+        kind: renameKind === "voice" ? "voice" : "channel",
+        user_limit: Number(renameUserLimit || 0),
       });
       setRenamingChannel(null);
       await refresh();
@@ -521,6 +527,9 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
                 <span className={cn("truncate", unread > 0 && !active && "font-semibold text-foreground")}>{channel.name}</span>
                 {(channel.rate_limit_per_user || 0) > 0 && (
                   <Timer className="h-3.5 w-3.5 flex-shrink-0 opacity-60" aria-label={`Slowmode ${channel.rate_limit_per_user}s`} />
+                )}
+                {channel.kind === "voice" && (channel.user_limit || 0) > 0 && (channel.voice_occupants?.length || 0) >= (channel.user_limit || 0) && (
+                  <span className="flex-shrink-0 rounded-full bg-destructive/15 px-1.5 py-0.5 text-[10px] font-bold text-destructive">Full</span>
                 )}
                 {mentions > 0 ? (
                   <span className="ml-auto h-4 min-w-4 px-1 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center flex-shrink-0">
@@ -1032,6 +1041,30 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
               />
             </div>
             <div className="space-y-1.5">
+              <Label htmlFor="channel-type">Channel Type</Label>
+              <Select value={renameKind} onValueChange={(v) => setRenameKind(v as "text" | "voice")}>
+                <SelectTrigger id="channel-type"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="text">Text channel</SelectItem>
+                  <SelectItem value="voice">Voice channel</SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">Switching to voice removes the topic, slowmode, and announcement posting.</p>
+            </div>
+            {renameKind === "voice" && (
+              <div className="space-y-1.5">
+                <Label htmlFor="channel-user-limit">User Limit</Label>
+                <Select value={renameUserLimit} onValueChange={setRenameUserLimit}>
+                  <SelectTrigger id="channel-user-limit"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {VOICE_USER_LIMIT_OPTIONS.map(([value, label]) => (
+                      <SelectItem key={value} value={String(value)}>{label}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+            <div className={cn("space-y-1.5", renameKind === "voice" && "pointer-events-none opacity-50")}>
               <Label htmlFor="channel-topic">Topic</Label>
               <Input
                 id="channel-topic"
@@ -1041,7 +1074,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
                 maxLength={1024}
               />
             </div>
-            <div className="space-y-1.5">
+            <div className={cn("space-y-1.5", renameKind === "voice" && "pointer-events-none opacity-50")}>
               <Label htmlFor="channel-slowmode">Slowmode</Label>
               <Select value={renameSlowmode} onValueChange={setRenameSlowmode}>
                 <SelectTrigger id="channel-slowmode">
@@ -1055,7 +1088,7 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
               </Select>
               <p className="text-xs text-muted-foreground">Members without Manage Messages can only send once per interval.</p>
             </div>
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-3">
+            <div className={cn("flex items-center justify-between gap-4 rounded-lg border border-border p-3", renameKind === "voice" && "pointer-events-none opacity-50")}>
               <div className="flex items-start gap-2.5">
                 <Megaphone className="mt-0.5 h-4 w-4 flex-shrink-0 text-muted-foreground" />
                 <div className="space-y-0.5">

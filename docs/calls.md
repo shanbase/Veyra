@@ -45,7 +45,7 @@ the system as implemented (1.3.9).
 | `GET /api/calls/history?conversation_id=` | session | Paginated call log |
 | `GET /api/calls/recents` | session | Latest outcome per conversation (missed-call badges) |
 | `POST /api/calls/native-token` | session | Mint an action token for ongoing-call "Open" flows |
-| `POST /api/calls/token` | session | LiveKit room JWT (accepts `call_id`, `initiator`, `video`) |
+| `POST /api/calls/token` | session | LiveKit room JWT (accepts `call_id`, `initiator`, `video`). Voice channels enforce their `user_limit` here: 409 "This voice channel is full." when occupancy (excluding the caller) reaches the limit; the sidebar shows a Full state. |
 | `POST /api/calls/webhook` | LiveKit JWT | Media presence → session/occupancy sync |
 
 Rooms: `dm:<conversationId>` (1:1), `gc:<conversationId>` (group),

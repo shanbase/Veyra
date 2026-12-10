@@ -592,7 +592,7 @@ export async function listServerChannels(userId, serverId) {
       [serverId],
     ).then(([rows]) => rows),
     readPool().execute(
-      `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id, c.is_announcement, c.rate_limit_per_user,
+      `SELECT c.id, c.name, c.topic, c.category_id, c.position, c.kind, c.thread_parent_message_id, c.server_id, c.is_announcement, c.rate_limit_per_user, c.user_limit,
          COALESCE((SELECT MAX(m.created_at) FROM messages m WHERE m.conversation_id = c.id), c.created_at) AS last_message_at
        FROM conversations c
        WHERE c.server_id = ? AND c.kind IN ('channel', 'voice')
@@ -727,6 +727,10 @@ export async function createChannel(userId, serverId, name, options = {}) {
   const rateLimit = Number.isFinite(rawRate) ? Math.max(0, Math.min(21600, Math.floor(rawRate))) : 0;
   const channelKind = options.kind === 'voice' ? 'voice' : 'channel';
   const isAnnouncement = channelKind !== 'voice' && !!options.is_announcement;
+  const rawUserLimit = Number(options.user_limit || 0);
+  const userLimit = channelKind === 'voice' && Number.isFinite(rawUserLimit)
+    ? Math.max(0, Math.min(99, Math.floor(rawUserLimit)))
+    : 0;
 
   const connection = await pool.getConnection();
   const id = newId();
@@ -737,9 +741,9 @@ export async function createChannel(userId, serverId, name, options = {}) {
       [serverId],
     );
     await connection.execute(
-      `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic, rate_limit_per_user, is_announcement)
-       VALUES (?, FALSE, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [id, cleanName, userId, serverId, options.category_id || null, channelKind, Number(posRows[0].next_pos), channelKind === 'voice' ? null : (options.topic ? String(options.topic).slice(0, 1024) : null), channelKind === 'voice' ? 0 : rateLimit, boolParam(isAnnouncement)],
+      `INSERT INTO conversations (id, is_group, name, created_by, server_id, category_id, kind, position, topic, rate_limit_per_user, is_announcement, user_limit)
+       VALUES (?, FALSE, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [id, cleanName, userId, serverId, options.category_id || null, channelKind, Number(posRows[0].next_pos), channelKind === 'voice' ? null : (options.topic ? String(options.topic).slice(0, 1024) : null), channelKind === 'voice' ? 0 : rateLimit, boolParam(isAnnouncement), userLimit],
     );
     const overwriteRows = [];
     if (options.private || isAnnouncement) {
@@ -785,12 +789,27 @@ export async function createChannel(userId, serverId, name, options = {}) {
 }
 
 export async function updateChannel(userId, channelId, fields) {
-  const [convRows] = await pool.execute('SELECT server_id, name FROM conversations WHERE id = ? AND kind IN (\'channel\', \'voice\')', [channelId]);
+  const [convRows] = await pool.execute('SELECT server_id, name, kind FROM conversations WHERE id = ? AND kind IN (\'channel\', \'voice\')', [channelId]);
   const serverId = convRows[0]?.server_id;
   if (!serverId) throw new Error('Channel not found.');
   const channelName = convRows[0].name;
   const bits = await computeServerPermissions(userId, serverId);
   if (!hasPerm(bits, PERMISSIONS.MANAGE_CHANNELS)) throw new Error('You need Manage Channels to edit channels.');
+
+  // Channel-type conversion: text <-> voice. Voice channels have no topic,
+  // slowmode, or announcement posting; text channels ignore user_limit.
+  let nextKind = convRows[0].kind;
+  if (fields.kind !== undefined) {
+    if (fields.kind !== 'voice' && fields.kind !== 'channel') throw new Error('Invalid channel type.');
+    nextKind = fields.kind;
+  }
+  let nextUserLimit = null;
+  if (fields.user_limit !== undefined) {
+    const rawLimit = Number(fields.user_limit);
+    if (!Number.isFinite(rawLimit) || rawLimit < 0 || rawLimit > 99) throw new Error('Invalid user limit.');
+    nextUserLimit = Math.floor(rawLimit);
+  }
+  if (nextUserLimit !== null && nextKind !== 'voice') nextUserLimit = 0;
 
   const sets = [];
   const args = [];
@@ -799,7 +818,7 @@ export async function updateChannel(userId, channelId, fields) {
     if (!name || name.length > 100) throw new Error('Invalid channel name.');
     sets.push('name = ?'); args.push(name);
   }
-  if (fields.topic !== undefined) { sets.push('topic = ?'); args.push(fields.topic ? String(fields.topic).slice(0, 1024) : null); }
+  if (fields.topic !== undefined && nextKind !== 'voice') { sets.push('topic = ?'); args.push(fields.topic ? String(fields.topic).slice(0, 1024) : null); }
   if (fields.category_id !== undefined) {
     if (fields.category_id) {
       const [cat] = await pool.execute('SELECT 1 FROM server_categories WHERE id = ? AND server_id = ?', [fields.category_id, serverId]);
@@ -808,18 +827,30 @@ export async function updateChannel(userId, channelId, fields) {
     sets.push('category_id = ?'); args.push(fields.category_id || null);
   }
   if (fields.position !== undefined) { sets.push('position = ?'); args.push(Number(fields.position) || 0); }
-  if (fields.rate_limit_per_user !== undefined) {
+  if (fields.rate_limit_per_user !== undefined && nextKind !== 'voice') {
     const rate = Number(fields.rate_limit_per_user);
     if (!Number.isFinite(rate) || rate < 0 || rate > 21600) throw new Error('Invalid slowmode duration.');
     sets.push('rate_limit_per_user = ?'); args.push(Math.floor(rate));
   }
-  if (fields.is_announcement !== undefined) { sets.push('is_announcement = ?'); args.push(boolParam(!!fields.is_announcement)); }
+  if (fields.is_announcement !== undefined && nextKind !== 'voice') { sets.push('is_announcement = ?'); args.push(boolParam(!!fields.is_announcement)); }
+  if (nextKind === 'voice') {
+    sets.push('kind = ?'); args.push('voice');
+    sets.push('topic = ?'); args.push(null);
+    sets.push('rate_limit_per_user = ?'); args.push(0);
+    sets.push('is_announcement = ?'); args.push(boolParam(false));
+    if (nextUserLimit !== null) { sets.push('user_limit = ?'); args.push(nextUserLimit); }
+  } else if (fields.kind !== undefined) {
+    sets.push('kind = ?'); args.push('channel');
+    sets.push('user_limit = ?'); args.push(0);
+  } else if (nextUserLimit !== null) {
+    sets.push('user_limit = ?'); args.push(nextUserLimit);
+  }
   if (!sets.length) return null;
   sets.push('updated_at = CURRENT_TIMESTAMP(3)');
   args.push(channelId);
   await pool.execute(`UPDATE conversations SET ${sets.join(', ')} WHERE id = ?`, args);
   if (fields.category_id !== undefined) await resyncChannelMembers(channelId, serverId);
-  if (fields.is_announcement !== undefined) {
+  if (fields.is_announcement !== undefined && nextKind !== 'voice') {
     const [everyone] = await pool.execute('SELECT id FROM server_roles WHERE server_id = ? AND is_everyone = TRUE LIMIT 1', [serverId]);
     if (everyone.length) {
       const everyoneRoleId = everyone[0].id;

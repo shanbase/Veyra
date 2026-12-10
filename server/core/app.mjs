@@ -493,7 +493,7 @@ export function createApp() {
       if (channelId) {
         if (!/^[0-9a-fA-F-]{36}$/.test(channelId)) return res.status(400).json({ error: 'Invalid channel.' });
         const [chRows] = await pool.execute(
-          "SELECT server_id FROM conversations WHERE id = ? AND kind = 'voice' LIMIT 1",
+          "SELECT server_id, user_limit FROM conversations WHERE id = ? AND kind = 'voice' LIMIT 1",
           [channelId],
         );
         if (!chRows.length) return res.status(404).json({ error: 'Voice channel not found.' });
@@ -506,6 +506,18 @@ export function createApp() {
         const bits = await computeChannelPermissions(req.user.id, channelId).catch(() => null);
         if (!bits || !hasPerm(bits, PERMISSIONS.VIEW_CHANNEL)) {
           return res.status(403).json({ error: 'You do not have permission to join this voice channel.' });
+        }
+        const userLimit = Number(chRows[0].user_limit || 0);
+        if (userLimit > 0) {
+          try {
+            const [occRows] = await pool.execute(
+              'SELECT COUNT(*) AS n FROM voice_channel_occupancy WHERE channel_id = ? AND user_id <> ?',
+              [channelId, req.user.id],
+            );
+            if (Number(occRows[0]?.n || 0) >= userLimit) {
+              return res.status(409).json({ error: 'This voice channel is full.' });
+            }
+          } catch { void 0; }
         }
         room = `vc:${channelId}`;
       } else if (conversationId) {
