@@ -19,6 +19,7 @@ import android.os.IBinder;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.util.Log;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.app.Person;
@@ -92,22 +93,26 @@ public class IncomingCallService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent == null) { stopSelf(); return START_NOT_STICKY; }
+        if (intent == null) { emergencyForegroundAndStop(); return START_NOT_STICKY; }
         String action = intent.getAction();
         if (ACTION_DISMISS.equals(action)) {
+            // Fresh instance created by a stray dismiss (e.g. the invite
+            // path's defensive stop): it owns no ring — stop WITHOUT
+            // clearing pending state, which may already hold the new call.
+            if (!ringing) { stopSelf(); return START_NOT_STICKY; }
             String id = intent.getStringExtra(EXTRA_CALL_ID);
             if (id == null) {
                 JSONObject pending = IncomingCallManager.get(this).pendingCall();
                 if (pending != null) id = pending.optString("call_id", null);
             }
             // A dismiss for a different call must not kill an active ring.
-            if (ringing && id != null && callId != null && !id.equals(callId)) {
+            if (id != null && callId != null && !id.equals(callId)) {
                 return START_NOT_STICKY;
             }
             stopRingingAndSelf();
             return START_NOT_STICKY;
         }
-        if (!ACTION_START.equals(action)) { stopSelf(); return START_NOT_STICKY; }
+        if (!ACTION_START.equals(action)) { emergencyForegroundAndStop(); return START_NOT_STICKY; }
 
         stopRinging();
         String json = intent.getStringExtra(EXTRA_CALL_JSON);
@@ -118,12 +123,23 @@ public class IncomingCallService extends Service {
         // Stale start (the call already settled on another surface before
         // this intent was delivered): never resurrect the ring. Pending
         // state is set before any presentation and cleared on settle.
+        // This service was started via startForegroundService, so it MUST
+        // call startForeground() before stopping — stopSelf() first crashes
+        // the app (ForegroundServiceDidNotStartInTimeException).
         if (callId != null && !IncomingCallManager.get(this).isCallRinging(callId)) {
-            stopSelf();
+            if (callId != null) IncomingCallManager.get(this).clearPendingCall(callId);
+            emergencyForegroundAndStop();
             return START_NOT_STICKY;
         }
 
-        Notification notification = buildIncomingNotification(call, null);
+        Notification notification;
+        try {
+            notification = buildIncomingNotification(call, null);
+        } catch (Throwable t) {
+            Log.e("VeyraCall", "buildIncomingNotification failed", t);
+            emergencyForegroundAndStop();
+            return START_NOT_STICKY;
+        }
         try {
             if (Build.VERSION.SDK_INT >= 29) {
                 startForeground(NOTIFICATION_ID, notification,
@@ -207,9 +223,25 @@ public class IncomingCallService extends Service {
 
     private void stopRingingAndSelf() {
         stopRinging();
-        IncomingCallManager.get(this).clearPendingCall(callId);
+        if (callId != null) IncomingCallManager.get(this).clearPendingCall(callId);
         NotificationManagerCompat.from(this).cancel(NOTIFICATION_ID);
         stopForeground(true);
+        stopSelf();
+    }
+
+    // A service started via startForegroundService MUST call
+    // startForeground() promptly, even when the intent turns out stale —
+    // stopping first crashes the process (ForegroundServiceDidNotStartInTime).
+    // Post a minimal foreground notification, then tear down immediately.
+    private void emergencyForegroundAndStop() {
+        try {
+            JSONObject safeCall = call != null ? call : new JSONObject();
+            startForeground(NOTIFICATION_ID, buildIncomingNotification(safeCall, null));
+        } catch (Throwable t) {
+            Log.e("VeyraCall", "emergencyForegroundAndStop failed", t);
+        }
+        stopRinging();
+        try { stopForeground(true); } catch (Exception ignored) {}
         stopSelf();
     }
 
@@ -310,11 +342,11 @@ public class IncomingCallService extends Service {
         PendingIntent answerPi = PendingIntent.getBroadcast(this, 1003, answerIntent,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        Person caller = new Person.Builder()
+        Person.Builder personBuilder = new Person.Builder()
             .setName(callerName)
-            .setImportant(true)
-            .setIcon(avatar != null ? IconCompat.createWithBitmap(avatar) : null)
-            .build();
+            .setImportant(true);
+        if (avatar != null) personBuilder.setIcon(IconCompat.createWithBitmap(avatar));
+        Person caller = personBuilder.build();
 
         NotificationCompat.CallStyle callStyle = NotificationCompat.CallStyle.forIncomingCall(caller, declinePi, answerPi);
 

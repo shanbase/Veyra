@@ -4,6 +4,18 @@ GitHub Releases are the public update source for the Windows desktop and Android
 
 Both apps are web shells around the deployed site, so `latest.json` carries a `min_app_version` field (sourced from `minAppVersion` in `package.json`): apps only prompt for a native update when the installed shell is older than that floor. Bump `minAppVersion` only when the native shell itself changes (plugins, permissions, updater, failover) — website-only releases do not require an app update.
 
+## Veyra 1.3.6
+
+Urgent follow-up to 1.3.5: calling an Android account with the app fully closed crashed with "Veyra has stopped" instead of ringing. The stale-call guard introduced in 1.3.5 could stop the foreground service before it called `startForeground()`, which Android treats as a fatal crash, and a stray dismiss intent could clear the new call's pending state so both ring surfaces bailed. Both are fixed, and every native ring entry point (FCM handler, incoming-call service, Telecom connection creation, call activity) is now crash-armored so a failure degrades to the fallback surface instead of taking the app down.
+
+`minAppVersion` is bumped to 1.3.6 because the native shell changed.
+
+### Downloads (once published)
+
+- Windows: `Veyra1.3.6.exe`
+- Android: `AndroidVeyra1.3.6.apk`
+- Update metadata: `latest.json`
+
 ## Veyra 1.3.5
 
 The follow-up calling release: 1.3.4's Telecom incoming calls could ring invisibly on some phones and kept vibrating after answer/decline. This release fixes the native incoming-call experience end to end — guaranteed Answer/Decline UI, a ring that actually stops, caller photos on the native call screen — plus 1:1 hangup that ends the call for both sides, profile photos on camera-off call tiles, and a security-hardening pass on the call endpoints.

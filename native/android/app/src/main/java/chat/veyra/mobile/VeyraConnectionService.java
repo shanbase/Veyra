@@ -20,6 +20,7 @@ import android.telecom.PhoneAccount;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.TelecomManager;
 import android.telecom.VideoProfile;
+import android.util.Log;
 import org.json.JSONObject;
 import java.util.Arrays;
 
@@ -147,11 +148,15 @@ public class VeyraConnectionService extends ConnectionService {
 
     @Override
     public Connection onCreateIncomingConnection(PhoneAccountHandle connectionManagerPhoneAccount, ConnectionRequest request) {
-        Bundle extras = request.getExtras();
-        String json = extras != null ? extras.getString("call_json", "{}") : "{}";
-        JSONObject call;
-        try { call = new JSONObject(json); }
-        catch (Exception e) { call = new JSONObject(); }
+        // Armor: never crash the process from a Telecom callback; a failed
+        // connection routes to onCreateIncomingConnectionFailed, which
+        // presents the notification fallback (already presenting anyway).
+        try {
+            Bundle extras = request.getExtras();
+            String json = extras != null ? extras.getString("call_json", "{}") : "{}";
+            JSONObject call;
+            try { call = new JSONObject(json); }
+            catch (Exception e) { call = new JSONObject(); }
         // Stale presentation: Telecom binding is async — if the user already
         // settled this call on the in-app activity/notification, pending
         // state is gone. Return a silently-disconnected connection (never
@@ -171,7 +176,11 @@ public class VeyraConnectionService extends ConnectionService {
                 previous.destroy();
             } catch (Exception ignored) {}
         }
-        return conn;
+            return conn;
+        } catch (Throwable t) {
+            Log.e("VeyraCall", "onCreateIncomingConnection failed", t);
+            return Connection.createFailedConnection(new DisconnectCause(DisconnectCause.ERROR));
+        }
     }
 
     @Override
@@ -221,7 +230,9 @@ public class VeyraConnectionService extends ConnectionService {
                 // once Telecom has registered the returned connection.
                 settled = true;
                 try { setDisconnected(new DisconnectCause(DisconnectCause.REJECTED)); } catch (Exception ignored) {}
-                handler.postDelayed(this::destroy, 0);
+                handler.postDelayed(() -> {
+                    try { destroy(); } catch (Exception ignored) {}
+                }, 0);
                 return;
             }
             setRinging();

@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowManager;
@@ -53,7 +54,14 @@ public class IncomingCallActivity extends Activity {
         // Register so a Telecom/UI settle from elsewhere (system answer,
         // decline on another device, call update) can close this screen.
         manager.setActiveCallUi(this);
-        buildUi();
+        // Armor: a UI failure must never crash the process — finish quietly
+        // and let the CallStyle notification remain the answer surface.
+        try {
+            buildUi();
+        } catch (Throwable t) {
+            Log.e("VeyraCall", "IncomingCallActivity buildUi failed", t);
+            finish();
+        }
     }
 
     @Override
