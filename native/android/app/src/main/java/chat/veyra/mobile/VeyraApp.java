@@ -20,7 +20,10 @@ public class VeyraApp extends Application {
         super.onCreate();
         installCrashLogger();
         if (android.os.Build.VERSION.SDK_INT >= 29) {
-            VeyraConnectionService.ensurePhoneAccount(this);
+            // registerPhoneAccount is a synchronous binder call — keep it off
+            // the main thread so cold process starts (FCM wake) stay fast.
+            // Idempotent; presentIncomingCall also ensures it before use.
+            new Thread(() -> VeyraConnectionService.ensurePhoneAccount(this)).start();
         }
         registerActivityLifecycleCallbacks(new ActivityLifecycleCallbacks() {
             @Override public void onActivityResumed(Activity activity) { resumedActivities++; }

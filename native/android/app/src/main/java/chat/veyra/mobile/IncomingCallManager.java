@@ -95,17 +95,13 @@ public class IncomingCallManager {
         return callId != null && callId.equals(pendingCallId());
     }
 
-    // Stop the fallback service's ring: direct in-process stop first
-    // (immune to background startService restrictions), intent as backstop.
+    // Stop the fallback service's ring via the live instance only. A
+    // startService(ACTION_DISMISS) backstop used to create a fresh service
+    // instance just to stop it — that instance then raced the real START
+    // intent for the new call. Same-process components share the static
+    // instance, so no intent is ever needed here.
     private void stopServiceRing(String callId) {
-        if (!IncomingCallService.stopActiveRing(callId)) {
-            try {
-                Intent intent = new Intent(appContext, IncomingCallService.class)
-                    .setAction(IncomingCallService.ACTION_DISMISS);
-                if (callId != null) intent.putExtra(IncomingCallService.EXTRA_CALL_ID, callId);
-                appContext.startService(intent);
-            } catch (Exception ignored) {}
-        }
+        IncomingCallService.stopActiveRing(callId);
     }
 
     private SharedPreferences prefs() {

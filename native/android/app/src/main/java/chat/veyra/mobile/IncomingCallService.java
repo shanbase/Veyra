@@ -114,6 +114,19 @@ public class IncomingCallService extends Service {
         }
         if (!ACTION_START.equals(action)) { emergencyForegroundAndStop(); return START_NOT_STICKY; }
 
+        // Satisfy the startForegroundService contract FIRST. Android crashes
+        // the process if startForeground() isn't called within ~5s of
+        // startForegroundService() (ForegroundServiceDidNotStartInTime —
+        // the intermittent cold-start "Veyra has stopped"), and main-thread
+        // queue delays before this point are exactly what made it racy.
+        // Post the bare notification now; the full CallStyle one below
+        // replaces it moments later via a second startForeground() call.
+        try {
+            startForegroundBare();
+        } catch (Throwable t) {
+            Log.e("VeyraCall", "early startForeground failed", t);
+        }
+
         try {
         stopRinging();
         String json = intent.getStringExtra(EXTRA_CALL_JSON);
@@ -245,19 +258,35 @@ public class IncomingCallService extends Service {
     // startForeground() promptly, even when the intent turns out stale —
     // stopping first crashes the process (ForegroundServiceDidNotStartInTime).
     // Post a minimal foreground notification, then tear down immediately.
+    // Bare notification (no CallStyle/Person/PendingIntents): the smallest
+    // possible throw surface. Always typed mediaPlayback on API 29+ —
+    // the untyped overload throws MissingForegroundServiceTypeException
+    // on Android 14+ when the manifest declares a type, which would leave
+    // the FGS-start contract unsatisfied and crash the process anyway.
+    private Notification buildBareNotification() {
+        return new NotificationCompat.Builder(this, CHANNEL_CALLS)
+            .setSmallIcon(android.R.drawable.sym_call_incoming)
+            .setContentTitle("Incoming call")
+            .setContentText("Tap to answer")
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build();
+    }
+
+    private void startForegroundBare() {
+        Notification bare = buildBareNotification();
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(NOTIFICATION_ID, bare,
+                android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
+        } else {
+            startForeground(NOTIFICATION_ID, bare);
+        }
+    }
+
     private void emergencyForegroundAndStop() {
         try {
-            // Bare notification (no CallStyle/Person/PendingIntents): the
-            // smallest possible throw surface on the failure path itself.
-            Notification emergency = new NotificationCompat.Builder(this, CHANNEL_CALLS)
-                .setSmallIcon(android.R.drawable.sym_call_incoming)
-                .setContentTitle("Incoming call")
-                .setContentText("Tap to answer")
-                .setCategory(NotificationCompat.CATEGORY_CALL)
-                .setPriority(NotificationCompat.PRIORITY_MAX)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .build();
-            startForeground(NOTIFICATION_ID, emergency);
+            startForegroundBare();
         } catch (Throwable t) {
             Log.e("VeyraCall", "emergencyForegroundAndStop failed", t);
         }

@@ -70,19 +70,28 @@ public class VeyraConnectionService extends ConnectionService {
     // Returns true when the system accepted the incoming call — the native
     // Telecom UI is now responsible for answer/reject. Self-managed calling
     // requires Android 10+; older devices use the notification fallback.
-    public static boolean presentIncomingCall(Context context, JSONObject call) {
-        if (android.os.Build.VERSION.SDK_INT < 29) return false;
-        try {
-            ensurePhoneAccount(context);
-            TelecomManager tm = (TelecomManager) context.getSystemService(Context.TELECOM_SERVICE);
-            if (tm == null) return false;
-            Bundle extras = new Bundle();
-            extras.putString("call_json", call.toString());
-            tm.addNewIncomingCall(phoneAccountHandle(context), extras);
-            return true;
-        } catch (Exception e) {
-            return false;
-        }
+    // Runs on a background thread: addNewIncomingCall is a synchronous
+    // binder call that can block the main thread for seconds cold, which
+    // delays IncomingCallService's startForeground() past the system's
+    // ~5s ForegroundServiceDidNotStartInTime deadline (the cold-start
+    // "Veyra has stopped" crash). Fire-and-forget: the notification
+    // surface is presented unconditionally by the manager anyway.
+    public static void presentIncomingCall(Context context, JSONObject call) {
+        if (android.os.Build.VERSION.SDK_INT < 29) return;
+        final Context appContext = context.getApplicationContext();
+        final String callJson = call.toString();
+        new Thread(() -> {
+            try {
+                ensurePhoneAccount(appContext);
+                TelecomManager tm = (TelecomManager) appContext.getSystemService(Context.TELECOM_SERVICE);
+                if (tm == null) return;
+                Bundle extras = new Bundle();
+                extras.putString("call_json", callJson);
+                tm.addNewIncomingCall(phoneAccountHandle(appContext), extras);
+            } catch (Exception e) {
+                Log.e("VeyraCall", "presentIncomingCall failed", e);
+            }
+        }).start();
     }
 
     // Ends the system call UI for a call (answered elsewhere, declined,
