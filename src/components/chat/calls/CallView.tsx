@@ -320,9 +320,11 @@ export function CallView({
         ) : singleRemote ? (
           singleRemote.cameraTrack ? (
             <div className="relative h-full w-full bg-black">
-              {/* Blurred fill behind a fully-contained frame: landscape
-                  senders on portrait screens letterbox like Messenger
-                  instead of being center-cropped to a face. */}
+              {/* Blurred fill behind a zoomed-out contained frame: the
+                  scale simulates holding the phone at arm's length
+                  (Messenger framing — head and chest, not a cropped
+                  face) for any source aspect, since Android cameras
+                  deliver landscape frames regardless of requests. */}
               <AttachedTrack
                 track={singleRemote.cameraTrack}
                 kind="video"
@@ -331,7 +333,7 @@ export function CallView({
               <AttachedTrack
                 track={singleRemote.cameraTrack}
                 kind="video"
-                className="absolute inset-0 h-full w-full object-contain"
+                className="absolute inset-0 h-full w-full object-contain scale-[0.68]"
               />
               {singleRemote.audioTrack && (
                 <AttachedTrack track={singleRemote.audioTrack} kind="audio" />
@@ -450,7 +452,7 @@ export function CallView({
             }}
             style={pipPos ? { left: pipPos.x, top: pipPos.y } : undefined}
             className={cn(
-              "absolute z-10 aspect-video w-24 cursor-grab touch-none select-none overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/25 active:cursor-grabbing sm:w-36",
+              "absolute z-10 aspect-[4/5] w-32 cursor-grab touch-none select-none overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/25 active:cursor-grabbing sm:aspect-video sm:w-44",
               pipPos ? "" : "right-3 top-[4.25rem] sm:right-4",
             )}
           >

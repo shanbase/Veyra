@@ -88,18 +88,22 @@ function friendlyError(err: unknown, kind: "camera" | "microphone" | "screen"): 
 // was silently ignored by the SDK (echo cancellation and the mobile
 // camera cap never applied).
 //
-// Phones capture PORTRAIT 720p: a landscape 640×360 frame center-cropped
-// onto a portrait screen shows only a face, while portrait capture uses
-// the sensor's width and frames head-and-chest like Messenger. Desktops
-// get landscape 720p@30 (their screens are landscape).
+// Phones capture landscape 720p@30 on purpose: Android WebView camera
+// HALs ignore portrait resolution requests and deliver landscape sensor
+// modes anyway (verified on-device), so requesting 720×1280 only buys a
+// cropped/downscaled frame. Capture the sharpest landscape frame the
+// sensor offers; the Messenger-style "held at arm's length" framing is
+// then applied receiver-side in CallView (zoomed-out contain over a
+// blurred fill), which works for every source aspect. Desktops request
+// 1080p@30 and take whatever their camera actually offers.
 function isCoarsePointer(): boolean {
   return typeof window !== "undefined" && !!window.matchMedia?.("(pointer: coarse)").matches;
 }
 
 function cameraCaptureOptions(): VideoCaptureOptions {
   return isCoarsePointer()
-    ? { facingMode: "user", resolution: { width: 720, height: 1280 }, frameRate: { ideal: 30 } }
-    : { facingMode: "user", resolution: { width: 1280, height: 720 }, frameRate: { ideal: 30 } };
+    ? { facingMode: "user", resolution: { width: 1280, height: 720 }, frameRate: { ideal: 30 } }
+    : { facingMode: "user", resolution: { width: 1920, height: 1080 }, frameRate: { ideal: 30 } };
 }
 
 const MIC_CAPTURE_OPTIONS: AudioCaptureOptions = {
@@ -153,10 +157,10 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
         red: true,
         audioPreset: AudioPresets.speech,
         videoEncoding: {
-          maxBitrate: isCoarsePointer() ? 1_800_000 : 2_000_000,
+          maxBitrate: isCoarsePointer() ? 2_200_000 : 2_500_000,
           maxFramerate: 30,
         },
-        screenShareEncoding: { maxBitrate: 2_500_000, maxFramerate: 30 },
+        screenShareEncoding: { maxBitrate: 3_000_000, maxFramerate: 30 },
         degradationPreference: "maintain-framerate",
       },
     });
