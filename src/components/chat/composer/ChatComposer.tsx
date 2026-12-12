@@ -22,6 +22,7 @@ import type { ServerSticker } from "@/lib/chat/servers";
 import { CreatePollDialog } from "@/components/chat/dialogs/CreatePollDialog";
 import type { Message, Profile } from "../messages/types";
 import type { MediaPreview } from "./attachments";
+import { pastedFileWithName } from "./attachments";
 
 interface ChatComposerProps {
   canPost: boolean;
@@ -159,7 +160,7 @@ export function ChatComposer({
       if (item.kind === "file") {
         const f = item.getAsFile();
         if (f && !((f.size === 0 && !f.type) || f.name.endsWith('/'))) {
-          files.push(f);
+          files.push(pastedFileWithName(f));
         }
       }
     }

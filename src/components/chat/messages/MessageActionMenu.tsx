@@ -6,6 +6,7 @@ import {
   Flag,
   Forward,
   Hash,
+  Image as ImageIcon,
   MessageSquare,
   Pencil,
   Pin,
@@ -165,6 +166,9 @@ export function MessageActionMenu({
         <div className="min-h-0 flex-1 overflow-y-auto">
           {savableMedia && (
             <MenuItem icon={Download} label="Save" onClick={() => run("saveMedia")} />
+          )}
+          {savableMedia?.kind === "image" && (
+            <MenuItem icon={ImageIcon} label="Copy Image" onClick={() => run("copyImage")} />
           )}
           {canPost && (
             <MenuItem icon={Reply} label="Reply" onClick={() => run("reply")} />

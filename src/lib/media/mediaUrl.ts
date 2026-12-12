@@ -252,6 +252,49 @@ export function firstSavableMedia(serialized: string | null | undefined): Savabl
   return null;
 }
 
+async function rasterizeImageToPngBlob(url: string): Promise<Blob> {
+  const img = new Image();
+  img.crossOrigin = "anonymous";
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve();
+    img.onerror = () => reject(new Error("Image load failed"));
+    img.src = url;
+  });
+  if (!img.naturalWidth || !img.naturalHeight) throw new Error("Image has no intrinsic size");
+  const canvas = document.createElement("canvas");
+  canvas.width = img.naturalWidth;
+  canvas.height = img.naturalHeight;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Canvas unavailable");
+  ctx.drawImage(img, 0, 0);
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+  if (!blob) throw new Error("Image conversion failed");
+  return blob;
+}
+
+export async function copyImageToClipboard(rawUrl: string): Promise<void> {
+  if (typeof navigator === "undefined" || !navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    throw new Error("Clipboard image writing is not supported in this browser");
+  }
+  const url = await signChatUrl(rawUrl);
+  const response = await fetch(url);
+  if (!response.ok) throw new Error("Image download failed");
+  const blob = await response.blob();
+  const type = (blob.type || "").split(";")[0].trim().toLowerCase();
+  if (type === "image/gif") {
+    try {
+      await navigator.clipboard.write([new ClipboardItem({ "image/gif": blob })]);
+      return;
+    } catch { void 0; }
+  }
+  if (type === "image/png") {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    return;
+  }
+  const png = await rasterizeImageToPngBlob(url);
+  await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+}
+
 export async function prefetchChatUrls(urls: string[]) {
   const pending = [...new Set(urls)]
     .map((url) => ({ url, parsed: parseStorageUrl(url) || parseBucketStorageUrl(url) }))

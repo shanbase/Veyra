@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/popover";
 import { LazyFullEmojiPicker as EmojiPickerPanel } from "@/components/chat/composer/LazyFullEmojiPicker";
 import {
-  Copy, Download, Flag, Forward, Hash, MessageSquare, Pencil, Pin, Reply, SmilePlus, Trash2,
+  Copy, Download, Flag, Forward, Hash, Image as ImageIcon, MessageSquare, Pencil, Pin, Reply, SmilePlus, Trash2,
 } from "lucide-react";
 import { toast } from "@/hooks/use-toast";
 import { EMOJI_OPTIONS } from "@/lib/chat/emojiOptions";
@@ -35,6 +35,7 @@ interface MobileActionSheetProps {
   onPin: (message: Message) => void;
   onThread?: (message: Message) => void;
   onSaveMedia?: (media: SavableMedia) => void;
+  onCopyImage?: (media: SavableMedia) => void;
 }
 
 export function MobileActionSheet({
@@ -55,6 +56,7 @@ export function MobileActionSheet({
   onPin,
   onThread,
   onSaveMedia,
+  onCopyImage,
 }: MobileActionSheetProps) {
   return (
     <Sheet open={!!message} onOpenChange={(open) => !open && onClose()}>
@@ -119,6 +121,16 @@ export function MobileActionSheet({
                   >
                     <Download className="h-5 w-5 text-muted-foreground" />
                     <span className="text-base">Save</span>
+                  </button>
+                )}
+                {savableMedia?.kind === "image" && onCopyImage && (
+                  <button
+                    type="button"
+                    onClick={() => { onCopyImage(savableMedia); close(); }}
+                    className="flex items-center gap-3 px-5 py-3 text-left hover:bg-muted active:bg-muted/80 transition-colors"
+                  >
+                    <ImageIcon className="h-5 w-5 text-muted-foreground" />
+                    <span className="text-base">Copy image</span>
                   </button>
                 )}
                 {canPost && (

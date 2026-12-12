@@ -44,7 +44,7 @@ import {
   Forward, Crown, Star, Phone, PhoneOff, Video, Volume2,
   PhoneIncoming, PhoneOutgoing, PhoneMissed,
 } from "lucide-react";
-import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls, firstSavableMedia, type SavableMedia } from "@/lib/media/mediaUrl";
+import { signMessageMedia, encodeFile, decodeFile, encodeMusic, decodeMusic, encodeSticker, decodeSticker, collectMediaUrls, prefetchChatUrls, firstSavableMedia, copyImageToClipboard, type SavableMedia } from "@/lib/media/mediaUrl";
 import { buildAudioBody, parseAudioBody } from "@/lib/media/voiceMessage";
 import { compressImageForUpload, preCompressImage } from "@/lib/media/imageCompress";
 import { getCachedMessages, setCachedMessages } from "@/lib/chat/chatCache";
@@ -169,7 +169,7 @@ function preloadChatMedia(imageUrlJson: string | null, timeoutMs = 2500): Promis
 export type { Message, Reaction, Profile } from "./messages/types";
 import type { Message, Reaction, Profile } from "./messages/types";
 import type { MediaPreview } from "./composer/attachments";
-import { classifyFile } from "./composer/attachments";
+import { classifyFile, pastedFileWithName } from "./composer/attachments";
 
 interface ChatViewProps {
   conversationId?: string | null;
@@ -1920,6 +1920,39 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     });
   };
 
+  const windowPasteRef = useRef({ canAttach: false, onFiles: (_files: File[]) => { void 0; } });
+  useEffect(() => {
+    windowPasteRef.current = {
+      canAttach: Boolean(isActive) && !openThreadId && canPostChat && !isVoiceChannel,
+      onFiles: addFilesToPreview,
+    };
+  });
+  useEffect(() => {
+    const onWindowPaste = (event: ClipboardEvent) => {
+      if (!windowPasteRef.current.canAttach) return;
+      const target = event.target as HTMLElement | null;
+      if (target && typeof target.closest === "function" && target.closest("input, textarea, [contenteditable]")) return;
+      const data = event.clipboardData;
+      if (!data) return;
+      const files: File[] = [];
+      if (data.files.length > 0) {
+        for (const file of Array.from(data.files)) files.push(pastedFileWithName(file));
+      } else if (data.items) {
+        for (const item of Array.from(data.items)) {
+          if (item.kind !== "file") continue;
+          const file = item.getAsFile();
+          if (file) files.push(pastedFileWithName(file));
+        }
+      }
+      const valid = files.filter((f) => !((f.size === 0 && !f.type) || f.name.endsWith("/")));
+      if (valid.length === 0) return;
+      event.preventDefault();
+      windowPasteRef.current.onFiles(valid);
+    };
+    window.addEventListener("paste", onWindowPaste);
+    return () => window.removeEventListener("paste", onWindowPaste);
+  }, []);
+
   const removePreview = (index: number) => {
     setMediaPreviews((prev) => {
       const target = prev[index];
@@ -2108,6 +2141,15 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     }
   };
 
+  const copyMediaImage = async (media: SavableMedia) => {
+    try {
+      await copyImageToClipboard(media.url);
+      toast({ title: "Image copied to clipboard" });
+    } catch {
+      toast({ title: "Couldn't copy image", description: "This browser does not allow copying images to the clipboard.", variant: "destructive" });
+    }
+  };
+
   const handleMessageMenuAction = (menuMessage: Message, action: string, clickedMedia?: SavableMedia | null) => {
     if (action.startsWith("react:")) {
       void toggleReaction(menuMessage.id, action.slice("react:".length));
@@ -2132,6 +2174,11 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
       case "saveMedia": {
         const media = clickedMedia ?? firstSavableMedia(menuMessage.image_url);
         if (media) void saveMediaAttachment(media);
+        break;
+      }
+      case "copyImage": {
+        const media = clickedMedia ?? firstSavableMedia(menuMessage.image_url);
+        if (media?.kind === "image") void copyMediaImage(media);
         break;
       }
       case "forward":
@@ -3455,6 +3502,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         onPin={(m) => void togglePin(m)}
         onThread={canThread ? (m) => void openThreadForMessage(m) : undefined}
         onSaveMedia={(media) => void saveMediaAttachment(media)}
+        onCopyImage={(media) => void copyMediaImage(media)}
       />
 
       {showSpamWarning && createPortal(
