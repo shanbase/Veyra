@@ -53,6 +53,8 @@ interface ChatComposerProps {
   gifPickerOpen: boolean;
   onGifPickerOpenChange: (open: boolean) => void;
   onGifSelect: (gif: GifItem) => void;
+  onGifSelectMany?: (gifs: GifItem[]) => void;
+  gifSelectionLimit?: number;
   onStickerSelect?: (sticker: ServerSticker) => void;
   dmMembers: MentionCandidate[];
   mentionRoles?: MentionRoleCandidate[];
@@ -95,6 +97,8 @@ export function ChatComposer({
   gifPickerOpen,
   onGifPickerOpenChange,
   onGifSelect,
+  onGifSelectMany,
+  gifSelectionLimit,
   onStickerSelect,
   dmMembers,
   mentionRoles = [],
@@ -453,7 +457,7 @@ export function ChatComposer({
                     side="bottom"
                     className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
                   >
-                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} className="w-full" />
+                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} onSelectMany={onGifSelectMany ? (gifs) => { setMentionState(null); setEmojiState(null); onGifSelectMany(gifs); } : undefined} maxSelect={gifSelectionLimit} className="w-full" />
                   </SheetContent>
                 </Sheet>
                 <Sheet open={expressionOpen} onOpenChange={setExpressionOpen}>
@@ -505,7 +509,7 @@ export function ChatComposer({
                     side="top"
                     align="end"
                   >
-                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} />
+                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} onSelectMany={onGifSelectMany ? (gifs) => { setMentionState(null); setEmojiState(null); onGifSelectMany(gifs); } : undefined} maxSelect={gifSelectionLimit} />
                   </PopoverContent>
                 </Popover>
                 <Popover open={expressionOpen} onOpenChange={setExpressionOpen}>

@@ -72,12 +72,21 @@ export function startRingtone(): () => void {
     vibrateTimer = setInterval(() => navigator.vibrate(vibratePattern), 3200);
   }
 
-  return () => {
+  const stop = () => {
+    if (stopped) return;
     stopped = true;
     if (timer) clearTimeout(timer);
     if (vibrateTimer) clearInterval(vibrateTimer);
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) navigator.vibrate(0);
     void ctx.close();
+  };
+  // Backstop: a ringtone whose owner was lost (stale async start, missed
+  // settle broadcast) must never loop — or keep the phone vibrating —
+  // forever. Server ring TTL is 45s; cap slightly above it.
+  const capTimer = setTimeout(stop, 50_000);
+  return () => {
+    clearTimeout(capTimer);
+    stop();
   };
 }
 
@@ -98,11 +107,21 @@ export function startRingback(): () => void {
     return osc;
   });
 
-  return () => {
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
     for (const osc of oscs) {
       try { osc.stop(); } catch { void 0; }
     }
     void ctx.close();
+  };
+  // Backstop matching the caller-side ring timeout (45s): ringback must
+  // never loop forever if the settle broadcast was missed.
+  const capTimer = setTimeout(stop, 50_000);
+  return () => {
+    clearTimeout(capTimer);
+    stop();
   };
 }
 

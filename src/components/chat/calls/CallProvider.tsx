@@ -247,11 +247,16 @@ function IncomingCallScreen({
   } | null>(null);
 
   useEffect(() => {
-    try {
-      navigator.vibrate?.([250, 120, 250]);
-    } catch {
-      /* unsupported */
-    }
+    // Cancel any in-flight vibration pattern when the screen goes away
+    // (decline/accept/timeout) — a one-shot pattern started on mount must
+    // not outlive the call it announced.
+    return () => {
+      try {
+        navigator.vibrate?.(0);
+      } catch {
+        /* unsupported */
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -413,8 +418,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
   const ringbackStopRef = useRef<(() => void) | null>(null);
   const incomingTimerRef = useRef<number | null>(null);
   const ringExpireTimerRef = useRef<number | null>(null);
+  // Generation guard for the async ringtone start in raiseIncoming: the
+  // bridge check resolves after arbitrary delay, and a decline/settle that
+  // lands first must not be followed by a resurrected ringtone + repeating
+  // vibration with nobody left to stop it. stopTones bumps the generation;
+  // the async start only proceeds when its captured generation still
+  // matches.
+  const ringGenerationRef = useRef(0);
 
   const stopTones = useCallback(() => {
+    ringGenerationRef.current += 1;
     ringtoneStopRef.current?.();
     ringtoneStopRef.current = null;
     if (incomingTimerRef.current) {
@@ -450,14 +463,16 @@ export function CallProvider({ children }: { children: ReactNode }) {
       }
       stopTones();
       setIncomingCall(inc);
+      const ringGeneration = ringGenerationRef.current;
       incomingTimerRef.current = window.setTimeout(() => {
         stopTones();
         setIncomingCall(null);
-      }, 30_000);
+      }, RING_TIMEOUT_MS);
       // When the native Android ring is already sounding (app backgrounded),
       // don't double the ringtone — the native service owns it until the
       // call resolves.
       void nativeCallBridgeAvailable().then((info) => {
+        if (ringGeneration !== ringGenerationRef.current) return;
         if (info?.nativeCallActive) return;
         ringtoneStopRef.current = startRingtone();
       });
@@ -538,6 +553,15 @@ export function CallProvider({ children }: { children: ReactNode }) {
       const active = activeCallRef.current;
       if (state === "ringing") {
         if (call.caller_id === meId) return;
+        // Group call: another member's per-user decline rides along on the
+        // still-ringing session. If that member is me (declined on another
+        // device), stop ringing here too; everyone else ignores it.
+        if (call.declined_user_id && call.declined_user_id === meId) {
+          stopTones();
+          setIncomingCall((cur) => (cur?.conversationId === call.conversation_id ? null : cur));
+          void dismissNativeCallRing();
+          return;
+        }
         if (active?.callId === call.id) return;
         raiseIncoming({
           conversationId: call.conversation_id,

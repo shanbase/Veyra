@@ -168,8 +168,8 @@ public class IncomingCallService extends Service {
         }
 
         startRinging();
-        long ttl = 40000;
-        try { ttl = Long.parseLong(call.optString("ring_ttl_ms", "40000")); } catch (Exception ignored) {}
+        long ttl = 45000;
+        try { ttl = Long.parseLong(call.optString("ring_ttl_ms", "45000")); } catch (Exception ignored) {}
         handler.postDelayed(ringTimeout, Math.max(5000, ttl));
 
         // Avatar fetch is network I/O — never on the main thread (it threw

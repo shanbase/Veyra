@@ -1752,6 +1752,19 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     );
   };
 
+  const handleGifSelectMany = (gifs: GifItem[]) => {
+    setGifPickerOpen(false);
+    if (!conversationId || !user || !canPost || gifs.length === 0) return;
+    const room = Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - mediaPreviews.length);
+    const gifPreviews: MediaPreview[] = gifs.slice(0, room).map((gif) => ({
+      url: gif.sendUrl,
+      remoteUrl: gif.sendUrl,
+      type: "image",
+    }));
+    if (gifPreviews.length === 0) return;
+    void dispatchMessage(newMessage.trim(), [...mediaPreviews, ...gifPreviews], replyingTo);
+  };
+
   // Discord-style star on GIFs already sent in chat: hover a GIF attachment
   // and click to save it to your favorites (same store as the picker).
   const renderGifFavoriteStar = (url: string, title?: string) => {
@@ -3366,6 +3379,8 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
         gifPickerOpen={gifPickerOpen}
         onGifPickerOpenChange={setGifPickerOpen}
         onGifSelect={handleGifSelect}
+        onGifSelectMany={handleGifSelectMany}
+        gifSelectionLimit={Math.max(0, MAX_ATTACHMENTS_PER_MESSAGE - mediaPreviews.length)}
         onStickerSelect={handleStickerSelect}
         dmMembers={dmMembers}
         mentionRoles={mentionRolesList}

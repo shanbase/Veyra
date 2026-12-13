@@ -246,8 +246,8 @@ public class VeyraConnectionService extends ConnectionService {
             }
             setRinging();
             startRinging();
-            long ttl = 40000;
-            try { ttl = Long.parseLong(call.optString("ring_ttl_ms", "40000")); } catch (Exception ignored) {}
+            long ttl = 45000;
+            try { ttl = Long.parseLong(call.optString("ring_ttl_ms", "45000")); } catch (Exception ignored) {}
             handler.postDelayed(this::onRingTimeout, Math.max(5000, ttl));
         }
 

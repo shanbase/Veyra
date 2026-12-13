@@ -8,6 +8,9 @@ export interface CallSessionInfo {
   state: "ringing" | "active" | string;
   rang_at?: string;
   answered_at?: string | null;
+  /** Group calls only: set on the still-ringing session when this member
+   *  declined on another device (per-user decline). */
+  declined_user_id?: string;
 }
 
 export interface CallHistoryEntry {

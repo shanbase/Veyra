@@ -253,7 +253,13 @@ export async function sendCallUpdateToUsers(userIds, data) {
   );
   const tokens = rows.map((r) => r.token).filter(Boolean);
   const results = await Promise.all(tokens.map((token) =>
-    sendFcmDataMessage(token, { type: 'veyra_call_update', ...data }, { ttl: '30s' })));
+    sendFcmDataMessage(token, { type: 'veyra_call_update', ...data }, {
+      ttl: '30s',
+      // Same collapse key as the ring: if the ring is still queued on FCM
+      // (device offline/slow), this terminal update replaces it instead of
+      // being delivered after it and resurrecting a stale ring.
+      ...(data.call_id ? { collapseKey: `veyra-call-${data.call_id}` } : {}),
+    })));
   return results.some(Boolean);
 }
 

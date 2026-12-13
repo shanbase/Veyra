@@ -24,7 +24,13 @@ the system as implemented (1.3.9).
   (`dm:` room, exactly two members) calls finalize for everyone on either
   party's hangup (`end`/`leave` action, or a `participant_left` webhook
   after answer) — a transient media drop that rejoins after finalize needs
-  a fresh call, same as a hangup.
+  a fresh call, same as a hangup. Declining a **group** ring is per-member
+  (`declineRingingCall`): the decliner is recorded as a left participant and
+  only their devices are told to stop (FCM `veyra_call_update` scoped to
+  them; the still-ringing realtime change carries `declined_user_id` so
+  their other web devices converge) — the session finalizes as `declined`
+  only once every non-caller member has declined, and lazy expiry covers
+  members who never respond.
 - **History:** `call_history` rows (id = call id, written once) power the
   in-chat call log (`CallHistoryRow` in `ChatView.tsx`) and missed-call
   badges in the conversation list (`GET /api/calls/history`, `/recents`).
@@ -149,6 +155,21 @@ stale connections return silently disconnected without ringing;
 Decline works identically without opening the app. Force-stop is not
 covered — Android blocks FCM delivery until the user launches the app again.
 
+**Ring stops synchronously at tap time (local settle first):** both the
+native `CallActions` decline/accept/expire paths and React's
+`declineIncoming` stop every local ring surface *before* the backend HTTP
+call, which is fire-and-forget afterwards. Deferring the stop to the HTTP
+callback kept the phone vibrating for up to the 8s request timeout after
+the user had already declined (the full-screen activity had finished while
+the service's repeating vibration waveform kept running), and the web
+ringtone's async start (after the native-bridge check) could resurrect a
+ringtone + repeating `navigator.vibrate` *after* a fast decline — the
+provider now guards that start with a generation counter bumped by every
+stop, and `callTones` caps both ringtone and ringback at 50s as a backstop
+so a lost owner can never vibrate forever. Ring TTLs are aligned end to
+end at 45s (server `CALL_RING_TTL_MS`, the `ring_ttl_ms` FCM payload field,
+native defaults, and the web incoming-screen timeout).
+
 ### Diagnostics (crash logger)
 
 `VeyraApp` installs an uncaught-exception handler that persists the stack
@@ -172,7 +193,9 @@ caller_name, avatar_url, action_token, api_url[, ring_ttl_ms]
 
 `sendCallUpdateToUsers` sends `type=veyra_call_update` + `call_id` +
 `conversation_id` + `action` on every terminal transition so native rings
-stop even when the app never opened.
+stop even when the app never opened. It uses the same per-call collapse
+key as the ring, so a terminal update replaces a still-queued ring on FCM
+instead of being delivered after it and resurrecting a stale ring.
 
 ### Permissions & compatibility
 

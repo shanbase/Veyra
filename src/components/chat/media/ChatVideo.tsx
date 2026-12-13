@@ -25,6 +25,8 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
   const [failed, setFailed] = useState(false);
   const [ratio, setRatio] = useState<number | null>(null);
   const [duration, setDuration] = useState<number | null>(null);
+  const [nearViewport, setNearViewport] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const nudgedRef = useRef(false);
   const retriesRef = useRef(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -35,11 +37,33 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
     setFailed(false);
     setRatio(null);
     setDuration(null);
+    setNearViewport(false);
     nudgedRef.current = false;
     retriesRef.current = 0;
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
     };
+  }, [src]);
+
+  // Only fetch metadata once the tile nears the viewport: a long history
+  // full of videos otherwise fires a range request per video up front.
+  useEffect(() => {
+    const el = wrapRef.current;
+    if (!el || typeof IntersectionObserver === "undefined") {
+      setNearViewport(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setNearViewport(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "480px" },
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
   }, [src]);
 
   const handleError = () => {
@@ -70,6 +94,7 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
 
   return (
     <div
+      ref={wrapRef}
       data-save-media="video"
       data-media-url={currentSrc}
       className={cn(
@@ -95,7 +120,7 @@ export function ChatVideo({ src, className, onClick }: ChatVideoProps) {
         )}
         muted
         playsInline
-        preload="metadata"
+        preload={nearViewport ? "metadata" : "none"}
         onLoadedMetadata={(event) => {
           const video = event.currentTarget;
           if (video.videoWidth && video.videoHeight) {

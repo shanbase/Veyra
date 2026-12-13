@@ -38,6 +38,7 @@ describe("extractLinks", () => {
 describe("isGifPageUrl / isGifOnlyMessage", () => {
   const tenorPage = "https://tenor.com/view/cat-cute-kitten-tail-suck-tail-gif-21243409";
   const giphyPage = "https://giphy.com/gifs/some-cat-abc123XYZ";
+  const klipyPage = "https://klipy.com/gifs/bubu-dancing-dance";
   const discordUnsigned =
     "https://cdn.discordapp.com/attachments/1487093417556316235/1503649138556932126/ezgif.com-gif-to-apng-converter.gif";
   const discordSigned =
@@ -46,6 +47,9 @@ describe("isGifPageUrl / isGifOnlyMessage", () => {
   it("recognizes Tenor/Giphy pages and direct .gif URLs on any host", () => {
     expect(isGifPageUrl(tenorPage)).toBe(true);
     expect(isGifPageUrl(giphyPage)).toBe(true);
+    expect(isGifPageUrl(klipyPage)).toBe(true);
+    expect(isGifPageUrl("https://static.klipy.com/ii/abc/cat.gif")).toBe(true);
+    expect(isGifPageUrl("https://klipy.com/")).toBe(false);
     expect(isGifPageUrl(discordUnsigned)).toBe(true);
     expect(isGifPageUrl(discordSigned)).toBe(true);
     expect(isGifPageUrl("https://media.tenor.com/abc/cat.gif")).toBe(true);
@@ -57,6 +61,7 @@ describe("isGifPageUrl / isGifOnlyMessage", () => {
   it("treats a lone GIF link (or lone GIF attachment, no text) as GIF-only", () => {
     expect(isGifOnlyMessage({ content: tenorPage })).toBe(true);
     expect(isGifOnlyMessage({ content: giphyPage })).toBe(true);
+    expect(isGifOnlyMessage({ content: klipyPage })).toBe(true);
     expect(isGifOnlyMessage({ content: discordUnsigned })).toBe(true);
     expect(isGifOnlyMessage({ content: discordSigned })).toBe(true);
     expect(isGifOnlyMessage({ content: `  ${tenorPage}  ` })).toBe(true);

@@ -128,7 +128,7 @@ public class IncomingCallManager {
             call.put("avatar_url", data.get("avatar_url"));
             call.put("action_token", data.get("action_token"));
             call.put("api_url", data.get("api_url"));
-            call.put("ring_ttl_ms", data.getOrDefault("ring_ttl_ms", "40000"));
+            call.put("ring_ttl_ms", data.getOrDefault("ring_ttl_ms", "45000"));
         } catch (Exception ignored) {}
 
         prefs().edit().putString(KEY_PENDING, call.toString()).apply();
@@ -239,7 +239,13 @@ public class IncomingCallManager {
     }
 
     public void stopRinging() {
+        // Clear pending prefs for the ring being stopped: previously this
+        // only happened via the service instance's stopRingingAndSelf, so a
+        // stop with no live service instance (React decline via the bridge)
+        // left stale pending state behind.
+        String callId = activeCallId;
         activeCallId = null;
+        if (callId != null) clearPendingCall(callId);
         VeyraConnectionService.endAllCalls();
         closeActiveCallUi();
         stopServiceRing(null);

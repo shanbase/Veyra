@@ -84,6 +84,7 @@ export function isGifPageUrl(rawUrl: string): boolean {
     const host = parsed.hostname.replace(/^www\./, "");
     if (host === "tenor.com" && parsed.pathname.startsWith("/view/")) return true;
     if (host === "giphy.com" && parsed.pathname.startsWith("/gifs/")) return true;
+    if (host === "klipy.com" && (parsed.pathname.startsWith("/gifs/") || parsed.pathname.startsWith("/stickers/"))) return true;
     return false;
   } catch {
     return false;

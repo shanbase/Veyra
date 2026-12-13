@@ -159,13 +159,13 @@ async function finalizeCall(call, outcome) {
   } catch { void 0; }
 }
 
-async function publishCallChange(call, columns = ['state'], eventType = 'UPDATE') {
+async function publishCallChange(call, columns = ['state'], eventType = 'UPDATE', extra = {}) {
   try {
     await publishMariaDbChanges([{
       table: 'call_sessions',
       eventType,
       operation: eventType === 'INSERT' ? 'insert' : 'update',
-      values: { id: call.id, conversation_id: call.conversation_id, caller_id: call.caller_id, video: !!call.video, state: call.state },
+      values: { id: call.id, conversation_id: call.conversation_id, caller_id: call.caller_id, video: !!call.video, state: call.state, ...extra },
       columns,
     }], call.caller_id);
   } catch { void 0; }
@@ -220,6 +220,7 @@ export async function ringCallMembers({ call, caller, apiUrl }) {
         avatar_url: avatarUrl,
         action_token: signCallAction(call.id, userId),
         api_url: apiUrl || '',
+        ring_ttl_ms: String(CALL_RING_TTL_MS),
       })));
   } catch { void 0; }
 }
@@ -244,6 +245,42 @@ async function leaveParticipant(callId, userId) {
     'UPDATE call_participants SET left_at = UTC_TIMESTAMP(3) WHERE call_id = ? AND user_id = ? AND left_at IS NULL',
     [callId, userId],
   );
+}
+
+// A non-caller declining a ringing call. 1:1 calls finalize for everyone;
+// group calls must not die because one member declined — record the decline
+// as a left participant row and only finalize once every non-caller member
+// has declined (lazy expiry handles members who never respond).
+async function declineRingingCall(call, members, userId) {
+  if (isDirectCall(call, members)) {
+    await finalizeCall(call, 'declined');
+    await publishCallChange({ ...call, state: 'declined' }, ['state', 'ended_at']);
+    await notifyCallEnded(call, 'declined');
+    return { ok: true, state: 'declined', call };
+  }
+  await joinParticipant(call.id, userId);
+  await leaveParticipant(call.id, userId);
+  const [rows] = await pool.execute(
+    'SELECT COUNT(*) AS n FROM call_participants WHERE call_id = ? AND left_at IS NOT NULL AND user_id != ?',
+    [call.id, call.caller_id],
+  );
+  const declinedCount = Number(rows[0]?.n || 0);
+  if (declinedCount >= Math.max(1, members.length - 1)) {
+    await finalizeCall(call, 'declined');
+    await publishCallChange({ ...call, state: 'declined' }, ['state', 'ended_at']);
+    await notifyCallEnded(call, 'declined');
+    return { ok: true, state: 'declined', call };
+  }
+  // Still ringing for everyone else. Tell the decliner's own devices to stop
+  // (FCM update scoped to them; the realtime change carries declined_user_id
+  // so their other web devices converge too).
+  await publishCallChange({ ...call, state: 'ringing' }, ['state', 'declined_user_id'], 'UPDATE', { declined_user_id: userId });
+  await sendCallUpdateToUsers([userId], {
+    call_id: call.id,
+    conversation_id: call.conversation_id,
+    action: 'declined',
+  });
+  return { ok: true, state: 'ringing', call, declinedOnly: true };
 }
 
 // actions: accept | decline | cancel | end | expire | join | leave
@@ -281,10 +318,7 @@ export async function applyCallAction({ callId, userId, action }) {
       return { ok: true, state: 'active', call: updated };
     }
     if (action === 'decline' && !isCaller) {
-      await finalizeCall(call, 'declined');
-      await publishCallChange({ ...call, state: 'declined' }, ['state', 'ended_at']);
-      await notifyCallEnded(call, 'declined');
-      return { ok: true, state: 'declined', call };
+      return declineRingingCall(call, members, userId);
     }
     if ((action === 'cancel' || action === 'end') && isCaller) {
       await finalizeCall(call, 'cancelled');
@@ -301,10 +335,7 @@ export async function applyCallAction({ callId, userId, action }) {
     }
     if (action === 'end' && !isCaller) {
       // Callee walking away from the incoming screen = decline.
-      await finalizeCall(call, 'declined');
-      await publishCallChange({ ...call, state: 'declined' }, ['state', 'ended_at']);
-      await notifyCallEnded(call, 'declined');
-      return { ok: true, state: 'declined', call };
+      return declineRingingCall(call, members, userId);
     }
     return { error: 'Invalid action for the current call state.', status: 409, state: call.state };
   }

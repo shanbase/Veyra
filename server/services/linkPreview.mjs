@@ -92,6 +92,15 @@ function memorySet(key, value, ttlSeconds) {
   }
 }
 
+export function userAgentFor(rawUrl) {
+  try {
+    const host = new URL(rawUrl).hostname.replace(/^www\./, '').toLowerCase();
+    // Klipy only serves its OG tags to Discordbot; generic bot UAs get a 403.
+    if (host === 'klipy.com') return 'Mozilla/5.0 (compatible; Discordbot/2.0; +https://discord.com)';
+  } catch { void 0; }
+  return 'VeyraLinkPreview/1.0 (+https://veyra.app; link preview bot)';
+}
+
 async function fetchCapped(startUrl, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_HTML_BYTES, acceptHeader = 'text/html,application/xhtml+xml' } = {}) {
   let url = startUrl;
   for (let redirects = 0; ; redirects++) {
@@ -102,7 +111,7 @@ async function fetchCapped(startUrl, { timeoutMs = FETCH_TIMEOUT_MS, maxBytes = 
         redirect: 'manual',
         signal: controller.signal,
         headers: {
-          'User-Agent': 'VeyraLinkPreview/1.0 (+https://veyra.app; link preview bot)',
+          'User-Agent': userAgentFor(url),
           'Accept': acceptHeader,
         },
       });

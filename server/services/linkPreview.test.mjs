@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
-const { parseLinkPreviewHtml, decodeHtmlBytes, mergeOEmbedPreview, directMediaPreview } = await import('./linkPreview.mjs');
+const { parseLinkPreviewHtml, decodeHtmlBytes, mergeOEmbedPreview, directMediaPreview, userAgentFor } = await import('./linkPreview.mjs');
 
 test('parses OG tags with reordered attributes and decodes entities', () => {
   const html = [
@@ -136,4 +136,16 @@ test('direct media URLs become previews without a page fetch', () => {
   assert.equal(video.media_type, 'video');
 
   assert.equal(directMediaPreview('https://www.youtube.com/watch?v=abc'), null);
+});
+
+test('Klipy static GIF URLs become direct media previews', () => {
+  const gif = directMediaPreview('https://static.klipy.com/ii/35ccce3d/cat-dance.gif');
+  assert.equal(gif.image, 'https://static.klipy.com/ii/35ccce3d/cat-dance.gif');
+  assert.equal(gif.media_type, 'image');
+});
+
+test('Klipy pages are fetched with the Discordbot user agent', () => {
+  assert.match(userAgentFor('https://klipy.com/gifs/bubu-dancing-dance'), /Discordbot/);
+  assert.match(userAgentFor('https://www.klipy.com/gifs/bubu-dancing-dance'), /Discordbot/);
+  assert.equal(userAgentFor('https://example.com/page'), 'VeyraLinkPreview/1.0 (+https://veyra.app; link preview bot)');
 });

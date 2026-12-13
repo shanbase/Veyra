@@ -175,7 +175,7 @@ export function useCallRoom({ tokenRequest, startWithVideo, initiator = false, o
       setParticipants(buildTiles(room));
       setMicOn(room.localParticipant.isMicrophoneEnabled);
       setCamOn(room.localParticipant.isCameraEnabled);
-      setSharing(!!room.localParticipant.getTrackPublication(Track.Source.ScreenShare)?.track);
+      setSharing(!!liveVideoTrack(room.localParticipant, Track.Source.ScreenShare));
     };
 
     const handleRemoteJoined = () => {

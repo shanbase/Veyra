@@ -13,7 +13,7 @@ const MAX_RETRIES = 10;
 const RETRY_BASE_MS = 400;
 const RETRY_MAX_MS = 15_000;
 
-export function ChatImage({ src, sourceUrl, loading = "lazy", className, alt, onLoad, placeholderClassName, ...rest }: ChatImageProps) {
+export function ChatImage({ src, sourceUrl, loading = "lazy", decoding = "async", className, alt, onLoad, placeholderClassName, ...rest }: ChatImageProps) {
   const [currentSrc, setCurrentSrc] = useState(src);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -84,6 +84,7 @@ export function ChatImage({ src, sourceUrl, loading = "lazy", className, alt, on
             onLoad?.(event);
           }}
           loading={loading}
+          decoding={decoding}
           alt={alt}
           className={cn(
             "bg-muted/30 transition-opacity duration-300",

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Search, Loader2, Star, TrendingUp, Heart } from "lucide-react";
+import { Search, Loader2, Star, TrendingUp, Heart, Check } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { fetchTrendingGifs, searchGifs, type GifItem } from "@/lib/media/giphy";
 import {
@@ -9,9 +9,12 @@ import {
   toggleFavoriteGif,
 } from "@/lib/media/gifFavorites";
 import { cn } from "@/lib/utils";
+import { toast } from "@/hooks/use-toast";
 
 interface GifPickerProps {
   onSelect: (gif: GifItem) => void;
+  onSelectMany?: (gifs: GifItem[]) => void;
+  maxSelect?: number;
   className?: string;
 }
 
@@ -19,7 +22,7 @@ type Tab = "trending" | "favorites";
 
 const LONG_PRESS_MS = 450;
 
-export function GifPicker({ onSelect, className }: GifPickerProps) {
+export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifPickerProps) {
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<Tab>("trending");
   const [gifs, setGifs] = useState<GifItem[]>([]);
@@ -28,6 +31,9 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
     () => new Set(getFavoriteGifs().map((gif) => gif.id)),
   );
   const [loading, setLoading] = useState(true);
+  const [multiSelect, setMultiSelect] = useState(false);
+  const [selected, setSelected] = useState<GifItem[]>([]);
+  const selectLimit = maxSelect ?? 10;
   const [error, setError] = useState<string | null>(null);
   const requestRef = useRef(0);
   const longPressRef = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({
@@ -121,7 +127,23 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
       longPressRef.current.fired = false;
       return;
     }
+    if (multiSelect) {
+      const exists = selected.some((item) => item.id === gif.id);
+      if (!exists && selected.length >= selectLimit) {
+        toast({ title: `Up to ${selectLimit} GIFs per message` });
+        return;
+      }
+      setSelected(exists ? selected.filter((item) => item.id !== gif.id) : [...selected, gif]);
+      return;
+    }
     onSelect(gif);
+  };
+
+  const handleSendMany = () => {
+    if (!onSelectMany || selected.length === 0) return;
+    const picked = selected;
+    setSelected([]);
+    onSelectMany(picked);
   };
 
   const handleFavoriteClick = (gif: GifItem, event: React.MouseEvent) => {
@@ -157,7 +179,21 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
             label="Favorites"
             count={favorites.length}
           />
-          <span className="ml-auto pr-1 text-[10px] text-muted-foreground">Hover a GIF to favorite it</span>
+          {onSelectMany && (
+            <button
+              type="button"
+              aria-pressed={multiSelect}
+              onClick={() => { setMultiSelect((v) => !v); setSelected([]); }}
+              className={cn(
+                "ml-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                multiSelect ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              <Check className="h-3.5 w-3.5" />
+              {multiSelect ? "Selecting" : "Select multiple"}
+            </button>
+          )}
+          <span className={cn("pr-1 text-[10px] text-muted-foreground", !onSelectMany && "ml-auto")}>Hover a GIF to favorite it</span>
         </div>
       )}
 
@@ -186,6 +222,7 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
           <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
             {visibleGifs.map((gif) => {
               const favorited = favoriteIds.has(gif.id);
+              const selectedIndex = multiSelect ? selected.findIndex((item) => item.id === gif.id) : -1;
               return (
                 <div
                   key={gif.id}
@@ -207,6 +244,7 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
                     "group relative cursor-pointer overflow-hidden rounded-md bg-muted select-none",
                     "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                     "[-webkit-touch-callout:none] [-webkit-user-select:none] [touch-action:manipulation]",
+                    multiSelect && selectedIndex >= 0 && "ring-2 ring-primary ring-inset",
                   )}
                   title={gif.title}
                 >
@@ -214,6 +252,7 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
                     src={gif.previewUrl}
                     alt={gif.title}
                     loading="lazy"
+                    decoding="async"
                     draggable={false}
                     className="aspect-[4/3] w-full object-cover transition-transform group-hover:scale-105"
                   />
@@ -243,6 +282,11 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
                       )}
                     />
                   </button>
+                  {multiSelect && selectedIndex >= 0 && (
+                    <span className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground shadow">
+                      {selectedIndex + 1}
+                    </span>
+                  )}
                 </div>
               );
             })}
@@ -255,9 +299,34 @@ export function GifPicker({ onSelect, className }: GifPickerProps) {
         )}
       </div>
 
-      <div className="border-t border-border px-3 py-1.5 text-right text-[10px] text-muted-foreground">
-        Powered by GIPHY
-      </div>
+      {multiSelect ? (
+        <div className="flex items-center gap-2 border-t border-border px-3 py-2">
+          <span className="text-[11px] text-muted-foreground">
+            {selected.length === 0 ? "Tap GIFs to select" : `${selected.length} selected`}
+          </span>
+          <span className="ml-auto flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => { setMultiSelect(false); setSelected([]); }}
+              className="rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={selected.length === 0}
+              onClick={handleSendMany}
+              className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity disabled:opacity-40"
+            >
+              Send {selected.length > 0 ? `${selected.length} ` : ""}GIF{selected.length === 1 ? "" : "s"}
+            </button>
+          </span>
+        </div>
+      ) : (
+        <div className="border-t border-border px-3 py-1.5 text-right text-[10px] text-muted-foreground">
+          Powered by GIPHY
+        </div>
+      )}
     </div>
   );
 }

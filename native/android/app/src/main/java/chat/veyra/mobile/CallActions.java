@@ -15,46 +15,45 @@ public class CallActions {
     private static final int TIMEOUT_MS = 8000;
 
     public static void answer(Context context, JSONObject call) {
-        postAction(context, call, "accept",
-            () -> {
-                IncomingCallManager.get(context).saveAcceptedCall(call);
-                IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
-                launchMain(context);
-            },
-            // Backend unreachable/expired token: still open the app — the
-            // session-authenticated call flow can finish the accept.
-            () -> {
-                IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
-                launchMain(context);
-            });
+        // Settle LOCALLY first, synchronously: saving the handoff and
+        // dismissing stops the ringtone + repeating vibration immediately.
+        // Deferring dismiss to the HTTP callback kept the phone ringing for
+        // up to the full request timeout after the user tapped Accept.
+        // The backend accept is fire-and-forget afterwards — the session
+        // token join (noteCallMediaJoin) converges server state regardless.
+        IncomingCallManager.get(context).saveAcceptedCall(call);
+        IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
+        Runnable launch = () -> launchMain(context);
+        postAction(context, call, "accept", launch, launch);
     }
 
     // Answer coming from the system Telecom UI: the Connection is already
     // active, so we must NOT run the dismiss path (it would disconnect the
     // just-answered call). Only clear the pending ring and open the app.
     public static void answerSystem(Context context, JSONObject call) {
-        postAction(context, call, "accept",
-            () -> {
-                IncomingCallManager.get(context).saveAcceptedCall(call);
-                IncomingCallManager.get(context).clearPendingCall(call.optString("call_id", null));
-                launchMain(context);
-            },
-            () -> {
-                IncomingCallManager.get(context).clearPendingCall(call.optString("call_id", null));
-                launchMain(context);
-            });
+        IncomingCallManager.get(context).saveAcceptedCall(call);
+        IncomingCallManager.get(context).clearPendingCall(call.optString("call_id", null));
+        Runnable launch = () -> launchMain(context);
+        postAction(context, call, "accept", launch, launch);
     }
 
     public static void decline(Context context, JSONObject call) {
-        postAction(context, call, "decline",
-            () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null)),
-            () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null)));
+        // Stop the ring NOW, synchronously — do not wait for the HTTP round
+        // trip (up to TIMEOUT_MS). Deferring dismiss to the network callback
+        // was the "declined but the phone keeps vibrating" bug: the
+        // full-screen activity had already finished while the foreground
+        // service's repeating vibration waveform kept running. The backend
+        // action still goes out; its dismiss callback is a harmless no-op
+        // (and a no-op by guard if a new call has since taken over).
+        IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
+        Runnable settled = () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
+        postAction(context, call, "decline", settled, settled);
     }
 
     public static void expire(Context context, JSONObject call) {
-        postAction(context, call, "expire",
-            () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null)),
-            () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null)));
+        IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
+        Runnable settled = () -> IncomingCallManager.get(context).dismiss(call.optString("call_id", null));
+        postAction(context, call, "expire", settled, settled);
     }
 
     private static void postAction(Context context, JSONObject call, String action, Runnable onSuccess, Runnable onFailure) {
