@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { createClient } from 'redis';
 
 const redisUrl = String(process.env.REDIS_URL || '').trim();
@@ -84,6 +85,24 @@ if not raw then return {epoch, false} end
 return {epoch, raw}
 `;
 
+const READ_CACHE_MAX_BYTES = 256 * 1024;
+const READ_CACHE_GZIP_MIN_BYTES = 2048;
+const READ_CACHE_GZIP_PREFIX = 'gz:';
+const READ_CACHE_TTL_SECONDS = 5;
+
+function encodeReadCachePayload(serialized) {
+  if (Buffer.byteLength(serialized) < READ_CACHE_GZIP_MIN_BYTES) return serialized;
+  return READ_CACHE_GZIP_PREFIX + gzipSync(serialized).toString('base64');
+}
+
+function decodeReadCachePayload(payload) {
+  if (typeof payload !== 'string') return undefined;
+  const json = payload.startsWith(READ_CACHE_GZIP_PREFIX)
+    ? gunzipSync(Buffer.from(payload.slice(READ_CACHE_GZIP_PREFIX.length), 'base64')).toString('utf8')
+    : payload;
+  return JSON.parse(json);
+}
+
 export async function cachedRead(userId, table, payload, operation) {
   const requestKey = digest(JSON.stringify([userId, table, payload]));
   return coalesce(requestKey, async () => {
@@ -100,7 +119,10 @@ export async function cachedRead(userId, table, payload, operation) {
       epoch = String(rawEpoch ?? '0');
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (parsed && parsed.e === Number(epoch)) return parsed.v;
+        if (parsed && parsed.e === Number(epoch)) {
+          if (typeof parsed.s === 'string') return decodeReadCachePayload(parsed.s);
+          if ('v' in parsed) return parsed.v;
+        }
       }
     } catch (error) {
       console.warn('Redis read cache failed; using database:', error.message);
@@ -110,9 +132,9 @@ export async function cachedRead(userId, table, payload, operation) {
 
     const value = await operation();
     const serialized = JSON.stringify(value);
-    if (Buffer.byteLength(serialized) <= 256 * 1024) {
+    if (serialized && Buffer.byteLength(serialized) <= READ_CACHE_MAX_BYTES) {
       try {
-        await redis.set(valueKey, JSON.stringify({ e: Number(epoch), v: value }), { EX: 5 });
+        await redis.set(valueKey, JSON.stringify({ e: Number(epoch), s: encodeReadCachePayload(serialized) }), { EX: READ_CACHE_TTL_SECONDS });
       } catch (error) {
         console.warn('Redis cache write failed; returning database result:', error.message);
         redisDisabledUntil = Math.max(redisDisabledUntil, Date.now() + 2000);

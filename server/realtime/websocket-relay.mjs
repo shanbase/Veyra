@@ -37,21 +37,25 @@ async function connectRedis() {
 }
 
 async function enqueueRealtimeStream(events) {
-  if (!events.length) return;
-  if (!await connectRedis()) return;
+  if (!events.length) return false;
+  if (!await connectRedis()) return false;
   const batch = events.map((event) => ({ type: 'db-change', ...event, timestamp: Date.now() }));
   try {
     await redisPublisher.sendCommand([
       'XADD', REALTIME_EVENTS_STREAM, 'MAXLEN', '~', String(REALTIME_EVENTS_STREAM_MAXLEN),
       '*', 'batch', JSON.stringify(batch),
     ]);
+    return true;
   } catch (error) {
-    console.warn('Realtime stream enqueue failed (pub/sub still delivers):', error?.message || error);
+    console.warn('Realtime stream enqueue failed; falling back to pub/sub:', error?.message || error);
+    return false;
   }
 }
 
 export async function publishRealtimeEvent(event) {
   if (!await connectRedis()) return false;
+
+  if (await enqueueRealtimeStream([event])) return true;
 
   try {
     const message = JSON.stringify({
@@ -60,7 +64,6 @@ export async function publishRealtimeEvent(event) {
       timestamp: Date.now(),
     });
 
-    await enqueueRealtimeStream([event]);
     await redisPublisher.publish(REDIS_CHANNEL, message);
     return true;
   } catch (error) {
@@ -74,7 +77,7 @@ export async function publishRealtimeEvents(events) {
   if (!events.length) return true;
   if (!await connectRedis()) return false;
 
-  await enqueueRealtimeStream(events);
+  if (await enqueueRealtimeStream(events)) return true;
 
   try {
     const pipeline = redisPublisher.multi();

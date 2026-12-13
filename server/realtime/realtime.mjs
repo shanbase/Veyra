@@ -69,19 +69,32 @@ function cleanColumns(values) {
     .slice(0, 40);
 }
 
+const CMEM_MEM_TTL_MS = 20_000;
+const CMEM_MEM_MAX = 5000;
+const conversationMemberMemory = new Map();
+
 async function conversationMembers(conversationId, cache) {
   if (!conversationId) return [];
   if (!cache.has(conversationId)) {
     cache.set(conversationId, (async () => {
+      const mem = conversationMemberMemory.get(conversationId);
+      if (mem && mem.until > Date.now()) return mem.ids;
+      if (mem) conversationMemberMemory.delete(conversationId);
       const redisKey = `veyra:v1:cmembers:${conversationId}`;
       const cached = await redisGetJson(redisKey);
-      if (Array.isArray(cached)) return cached;
-      const [rows] = await pool.execute(
-        'SELECT user_id FROM conversation_members WHERE conversation_id = ?',
-        [conversationId],
-      );
-      const ids = rows.map((row) => row.user_id);
-      await redisSetJson(redisKey, ids, 20);
+      let ids;
+      if (Array.isArray(cached)) {
+        ids = cached;
+      } else {
+        const [rows] = await pool.execute(
+          'SELECT user_id FROM conversation_members WHERE conversation_id = ?',
+          [conversationId],
+        );
+        ids = rows.map((row) => row.user_id);
+        await redisSetJson(redisKey, ids, 20);
+      }
+      if (conversationMemberMemory.size >= CMEM_MEM_MAX) conversationMemberMemory.clear();
+      conversationMemberMemory.set(conversationId, { ids, until: Date.now() + CMEM_MEM_TTL_MS });
       return ids;
     })());
   }
@@ -310,10 +323,16 @@ async function deliverBroadcasts(messages) {
     return;
   }
 
-  const pending = await pendingRealtimeBatches(50);
-  for (const batch of pending) {
-    if (!(await broadcast(batch.messages))) break;
-    await acknowledgeRealtimeBatch(batch.id);
+  const OUTBOX_PAGE = 10;
+  for (;;) {
+    const pending = await pendingRealtimeBatches(OUTBOX_PAGE);
+    if (!pending.length) break;
+    let failed = false;
+    for (const batch of pending) {
+      if (!(await broadcast(batch.messages))) { failed = true; break; }
+      await acknowledgeRealtimeBatch(batch.id);
+    }
+    if (failed || pending.length < OUTBOX_PAGE) break;
   }
 }
 

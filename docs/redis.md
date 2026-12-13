@@ -23,7 +23,9 @@ API instance.
 
 - **Read cache (`cachedRead`):** authenticated SELECT responses are keyed
   by user + table + full query payload (`veyra:v1:read:<table>:<hash>`),
-  expire in ~2s, and values over 256 KB are not cached. Writes bump a
+  expire in ~5s, and values over 256 KB are not cached. Payloads over 2 KB
+  are gzip-compressed before storage (`gz:` + base64) to cut Redis egress;
+  smaller values are stored as plain serialized JSON. Writes bump a
   per-table epoch (`veyra:v1:epoch:<table>`) via `invalidateReadCache`,
   making prior entries unreachable; `conversation_members` and
   `user_roles` invalidations expand to dependents. **Decryption happens
@@ -50,11 +52,17 @@ API instance.
     WebSocket hub (`veyra-hub` consumer group, `XREADGROUP`, acked after
     publish) so relay restarts redeliver at-least-once.
   - `veyra:v1:realtime-outbox` (cap ~10k) — Supabase broadcast batches,
-    retried on later changes.
-  Events are also published to the legacy pub/sub channel
-  `veyra:realtime:events`. Clients dedupe by message id and repair missed
-  events from database history on reconnect — the streams are a retry
-  aid, not a transaction log.
+    retried on later changes; drained in pages of 10 so a failing
+    broadcast endpoint cannot multiply egress.
+  Events are published to the legacy pub/sub channel
+  `veyra:realtime:events` only as a fallback when the stream `XADD`
+  fails, avoiding duplicate delivery in the normal path. Clients dedupe
+  by message id and repair missed events from database history on
+  reconnect — the streams are a retry aid, not a transaction log.
+- **Conversation member cache:** recipient resolution for change events
+  reads `veyra:v1:cmembers:<conversationId>` (20s TTL) behind a 20s
+  in-memory layer, so hot conversations do not hit Redis on every
+  published change.
 - **EZMSG write-behind (opt-in):** message inserts queue in Redis
   (`veyra:v1:ezmsg:queue` → processing list, FIFO `RPOPLPUSH`) and drain
   to the database asynchronously (`server/api/data/ezmsg.mjs`), which
