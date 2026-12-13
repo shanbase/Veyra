@@ -35,6 +35,23 @@ Troubleshooting:
 - **Users not prompted to update** — usually a forgotten `minAppVersion` bump despite a native-shell change (step 1), or the release assets never published (step 6).
 - **Hotfix after release:** bump patch version again, repeat the same steps. Never move a published tag.
 
+## Veyra 1.3.10
+
+Infrastructure release — no app-visible changes. Cuts Redis network
+egress to stay well under the hosting bandwidth cap:
+
+- Cached API read responses over 2 KB are gzip-compressed before being
+  stored, so cache hits transfer a fraction of the previous bytes.
+- Live-update events no longer travel twice: the legacy pub/sub channel
+  is only used as a fallback when the durable stream write fails.
+- The broadcast retry outbox drains in small pages instead of
+  re-downloading the whole backlog on every change.
+- Conversation member lookups for live updates are served from a short
+  in-memory layer before hitting Redis.
+
+Download once published: `Veyra1.3.10.exe`, `AndroidVeyra1.3.10.apk`,
+`latest.json` from the GitHub release.
+
 ## Veyra 1.3.9
 
 On-device crash logs from 1.3.8 identified the intermittent closed-app
