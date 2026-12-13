@@ -37,17 +37,34 @@ Troubleshooting:
 
 ## Veyra 1.3.10
 
-Infrastructure release — no app-visible changes. Cuts Redis network
-egress to stay well under the hosting bandwidth cap:
+**Calls**
 
-- Cached API read responses over 2 KB are gzip-compressed before being
-  stored, so cache hits transfer a fraction of the previous bytes.
-- Live-update events no longer travel twice: the legacy pub/sub channel
-  is only used as a fallback when the durable stream write fails.
-- The broadcast retry outbox drains in small pages instead of
-  re-downloading the whole backlog on every change.
-- Conversation member lookups for live updates are served from a short
-  in-memory layer before hitting Redis.
+- Declining a ringing **group** call no longer ends it for everyone —
+  the decliner is recorded as a left participant, only their devices are
+  told to stop ringing, and the call finalizes once all non-caller
+  members decline. 1:1 decline behavior is unchanged.
+- Ring surfaces now stop **synchronously** on decline/accept/expire in
+  both the native app and on web — previously vibration and the
+  full-screen activity could keep running for seconds after the tap.
+- Ring TTL aligned end to end at 45s (server, FCM payload, native, web),
+  and call-update pushes share the ring's FCM collapse key so a queued
+  ring can't resurrect after a terminal update. Ringtone/ringback are
+  capped at 50s as a backstop.
+
+**Performance**
+
+- Redis network egress reduced across the board to stay under the
+  hosting bandwidth cap: cached API reads over 2 KB are gzip-compressed,
+  live-update events no longer travel twice (pub/sub is fallback-only),
+  the broadcast retry outbox drains in pages, and conversation member
+  lookups are served from a short in-memory layer.
+
+**Chat**
+
+- GIF picker can select and send multiple GIFs in one message.
+- Chat videos only mount their player when near the viewport.
+- Link previews for klipy.com GIFs now render (Discordbot user agent —
+  generic bots get a 403).
 
 Download once published: `Veyra1.3.10.exe`, `AndroidVeyra1.3.10.apk`,
 `latest.json` from the GitHub release.
