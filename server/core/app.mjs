@@ -27,7 +27,7 @@ import { changesFromRpc, changeFromDataRequest, mariaDbRealtimeTopic, mariaDbCon
 import { getSupabaseAdmin } from '../services/supabase-admin.mjs';
 import { invalidateReadCache, consumeRateLimit, redisGetJson, redisSetJson, ezmsgStats, warmRedis, cachedRead } from '../services/redis.mjs';
 import { assertEncryptionConfig, encryptionEnabled, encryptField, decryptField } from '../services/encryption.mjs';
-import { bucketStorageEnabled, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
+import { bucketStorageEnabled, bucketConfig, bucketEnsureBuckets, bucketObjectUrl, bucketPresignUpload, bucketPresignDownload } from '../services/storage.mjs';
 import { issueWsTicket } from '../realtime/ws-ticket.mjs';
 import { PERMISSIONS, hasPerm, computeChannelPermissions } from '../api/rpc/permissions.mjs';
 import { getLinkPreview } from '../services/linkPreview.mjs';
@@ -63,6 +63,28 @@ async function maintenanceState() {
 const PROFILE_UPLOAD_TYPES = new Set(['image/jpeg', 'image/gif']);
 const BANNER_UPLOAD_TYPES = new Set([...PROFILE_UPLOAD_TYPES, 'video/mp4', 'video/webm']);
 const CHAT_UPLOAD_BUCKETS = new Set(['chat-images', 'chat-videos', 'chat-voice']);
+const BUCKET_MEDIA_BUCKETS = '(?:avatars|banners|chat-images|chat-videos|chat-voice)';
+// Stored media URLs embed whatever BUCKET_API_URL was configured at upload
+// time; bucket hosts are ephemeral (Altare quick tunnels rotate on restart),
+// so responses rewrite any /b/<bucket>/<key> URL onto the current base. The
+// presign HMAC covers method+path+exp only — the host is not signed, so
+// existing ?sig=&exp= queries stay valid after the rewrite.
+const BUCKET_MEDIA_URL_RE = new RegExp(`(https?://)[^/\\s"']+(/b/${BUCKET_MEDIA_BUCKETS}/[^\\s"']*)`, 'g');
+
+function rewriteBucketMediaUrls(value, base, depth = 0) {
+  if (value == null || depth > 8) return value;
+  if (typeof value === 'string') {
+    if (!value.includes('://') || !value.includes('/b/')) return value;
+    return value.replace(BUCKET_MEDIA_URL_RE, (_m, _proto, path) => `${base}${path}`);
+  }
+  if (Array.isArray(value)) return value.map((item) => rewriteBucketMediaUrls(item, base, depth + 1));
+  if (typeof value === 'object') {
+    const out = {};
+    for (const [key, item] of Object.entries(value)) out[key] = rewriteBucketMediaUrls(item, base, depth + 1);
+    return out;
+  }
+  return value;
+}
 
 // Constant-time secret compare for header/HMAC secrets (codebase standard,
 // cf. server/api/auth/shared.mjs). Length is checked first because
@@ -174,6 +196,14 @@ export function createApp() {
       requestUrl.searchParams.delete('__api_path');
       req.url = `/api/${apiPath.replace(/^\/+/, '')}${requestUrl.search}`;
     }
+    next();
+  });
+  app.use((req, res, next) => {
+    if (!req.path.startsWith('/api')) return next();
+    const cfg = bucketConfig();
+    if (!cfg) return next();
+    const sendJson = res.json.bind(res);
+    res.json = (body) => sendJson(rewriteBucketMediaUrls(body, cfg.base));
     next();
   });
   registerAuthRoutes(app);

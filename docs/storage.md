@@ -48,6 +48,14 @@ index (path, content type, size, owner), so dumps stay small. Buckets are
 auto-created on first use with per-bucket visibility/size caps. Downloads
 are HMAC-presigned URLs equivalent to Supabase signed URLs.
 
+Stored media URLs (e.g. `profiles.avatar_url`, `banner_url`) keep whatever
+`BUCKET_API_URL` host was configured at upload time. Because bucket hosts
+can be ephemeral (Altare quick tunnels rotate on restart), every `/api`
+JSON response passes through a rewrite in `server/core/app.mjs` that
+re-points any `/b/<bucket>/<key>` URL onto the current `BUCKET_API_URL`.
+The presign HMAC covers method+path+exp only — the host is not signed —
+so existing `?sig=&exp=` queries survive the rewrite.
+
 ## Read signing
 
 `POST /api/storage/chat-read` batch-signs reads (≤50 items, or a single
