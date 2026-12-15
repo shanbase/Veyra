@@ -32,7 +32,7 @@ function getClient() {
     client = createClient({
       url: redisUrl,
       socket: {
-        connectTimeout: 1500,
+        connectTimeout: 5000,
         reconnectStrategy: (retries) => (retries > 2 ? false : Math.min(250 * 2 ** retries, 1000)),
       },
     });
