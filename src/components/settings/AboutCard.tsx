@@ -2,6 +2,7 @@ import { User } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Label } from "@/components/ui/label";
 import { MessageMarkdown } from "@/components/chat/messages/MessageMarkdown";
 import { stripBioHeadings } from "@/lib/chat/bio";
 import { UnsavedChangesBar } from "@/components/UnsavedChangesBar";
@@ -27,10 +28,10 @@ export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, 
   const dirty = bio !== currentBio || pronouns !== currentPronouns;
   return (
     <>
-    <Card>
+    <Card className="glass">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <User className="h-5 w-5" />
+          <User className="h-5 w-5 text-brand" />
           About
         </CardTitle>
         <CardDescription>
@@ -39,7 +40,7 @@ export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, 
       </CardHeader>
       <CardContent className="space-y-5">
         <div className="space-y-2">
-          <label className="text-sm font-medium">Pronouns</label>
+          <Label>Pronouns</Label>
           <div className="flex flex-wrap gap-1.5">
             {PRONOUN_PRESETS.map((preset) => {
               const active = pronouns === preset;
@@ -71,9 +72,9 @@ export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, 
           </p>
         </div>
 
-        <div className="space-y-2">
+        <div className="border-t border-white/20 pt-4 space-y-2">
           <div className="flex items-center justify-between">
-            <label className="text-sm font-medium">Bio</label>
+            <Label>Bio</Label>
             <button
               type="button"
               onClick={onTogglePreview}
@@ -83,7 +84,7 @@ export function AboutCard({ bio, pronouns, currentBio, currentPronouns, saving, 
             </button>
           </div>
           {showPreview ? (
-            <div className="min-h-[120px] rounded-md border border-input bg-background px-3 py-2 text-sm">
+            <div className="min-h-[120px] rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2 text-sm">
               {bio.trim() ? (
                 <MessageMarkdown content={stripBioHeadings(bio)} />
               ) : (

@@ -489,7 +489,7 @@ export function ChannelsSection({ serverId, channels, categories, canManage, det
       </div>
 
       <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={handleDragStart} onDragEnd={handleDragEnd}>
-        <div className="rounded-lg border border-border bg-sidebar/30 divide-y divide-border overflow-hidden p-1.5">
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] divide-y divide-white/20 overflow-hidden p-1.5">
           {categorizedGroups.map((g) => renderGroup(g, false))}
           {uncatGroup && uncatGroup.channelIds.length > 0 && renderGroup(uncatGroup, true)}
           {channels.length === 0 && (

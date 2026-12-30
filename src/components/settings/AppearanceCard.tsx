@@ -13,9 +13,12 @@ export function AppearanceCard() {
   const { theme, setTheme } = useTheme();
 
   return (
-    <Card>
+    <Card className="glass">
       <CardHeader>
-        <CardTitle>Theme</CardTitle>
+        <CardTitle className="flex items-center gap-2">
+          <Monitor className="h-5 w-5 text-brand" />
+          Theme
+        </CardTitle>
         <CardDescription>Choose your preferred color scheme</CardDescription>
       </CardHeader>
       <CardContent>
@@ -32,7 +35,7 @@ export function AppearanceCard() {
                 className={`flex flex-col items-stretch gap-2.5 rounded-xl border p-3 transition-all duration-200 ${
                   active
                     ? "border-brand bg-brand/[0.08] text-brand shadow-[0_0_0_1px_hsl(var(--brand)/0.2)]"
-                    : "border-border hover:bg-muted/50 hover:text-foreground"
+                    : "border-white/10 hover:bg-white/[0.03] hover:border-brand/40"
                 }`}
               >
                 <span

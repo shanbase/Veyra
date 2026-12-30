@@ -87,7 +87,7 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
       </div>
 
       {canManage && (
-        <div className="rounded-lg border border-border p-4 space-y-3">
+        <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
           <div className="space-y-1.5">
             <Label>Channel</Label>
             <Select value={channelId} onValueChange={setChannelId}>
@@ -155,7 +155,7 @@ export function InvitesSection({ serverId, channels, canManage }: InvitesSection
               const maxed = invite.max_uses != null && invite.uses >= invite.max_uses;
               const dead = expired || maxed;
               return (
-                <div key={invite.id} className="flex items-center gap-2 rounded-lg border border-border px-3 py-2.5">
+                <div key={invite.id} className="flex items-center gap-2 rounded-xl border border-white/10 bg-white/[0.02] px-3 py-2.5 row-hover">
                   <div className="flex-1 min-w-0">
                     <p className="text-xs font-mono truncate">{invite.code}</p>
                     <p className="text-[11px] text-muted-foreground">

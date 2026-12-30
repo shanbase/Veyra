@@ -49,10 +49,10 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
 
   return (
     <>
-    <Card className="flex h-full flex-col">
+    <Card className="glass flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Palette className="h-5 w-5" />
+          <Palette className="h-5 w-5 text-brand" />
           Profile Gradient
         </CardTitle>
         <CardDescription>
@@ -87,7 +87,7 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
                   aria-label={`Gradient preset ${preset.label}`}
                   onClick={() => onChange({ ...gradient, enabled: true, from: preset.from, to: preset.to })}
                   className={`h-10 w-14 rounded-lg transition-all hover:scale-[1.04] ${
-                    active ? "ring-2 ring-primary ring-offset-2 ring-offset-background" : ""
+                    active ? "ring-2 ring-brand ring-offset-2 ring-offset-background" : ""
                   }`}
                   style={{ background: `linear-gradient(135deg, ${preset.from}, ${preset.to})` }}
                 />
@@ -109,8 +109,8 @@ export function GradientCard({ gradient, savedGradient, saving, onChange, onSave
                 onClick={() => onChange({ ...gradient, angle: option.value })}
                 className={`flex h-9 w-9 items-center justify-center rounded-lg text-base transition-colors ${
                   angle === option.value
-                    ? "bg-primary text-primary-foreground"
-                    : "bg-muted/60 hover:bg-muted"
+                    ? "bg-brand text-brand-foreground"
+                    : "bg-white/[0.03] hover:bg-white/[0.06]"
                 }`}
               >
                 {option.label}

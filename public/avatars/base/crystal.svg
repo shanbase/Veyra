@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Drop shadow beneath the crystal -->
+  <ellipse cx="256" cy="466" rx="132" ry="26" fill="#000000" opacity="0.18" />
+  <!-- Crystal gem body, facets shaded for depth (light from upper left) -->
+  <!-- Top facet -->
+  <path d="M 256 60 L 342 152 L 256 208 L 170 152 Z" fill="#8B5CF6" />
+  <!-- Left-upper facet (lighter, pink-tinted highlight side) -->
+  <path d="M 256 208 L 170 152 L 112 264 L 184 344 L 256 344 Z" fill="#EC4899" opacity="0.85" />
+  <!-- Right-upper facet (darker) -->
+  <path d="M 256 208 L 342 152 L 400 264 L 328 344 L 256 344 Z" fill="#6B21A8" />
+  <!-- Left-lower facet -->
+  <path d="M 256 344 L 184 344 L 256 448 Z" fill="#8B5CF6" opacity="0.9" />
+  <!-- Right-lower facet (darkest) -->
+  <path d="M 256 344 L 328 344 L 256 448 Z" fill="#4C1D95" />
+  <!-- Top highlight glint -->
+  <path d="M 256 60 L 294 116 L 256 174 L 218 116 Z" fill="#FFFFFF" opacity="0.5" />
+  <!-- Side sparkle -->
+  <path d="M 352 190 L 370 190 L 360 210 L 378 210 L 368 230 L 350 230 L 360 210 Z" fill="#FBBF24" opacity="0.9" />
+</svg>

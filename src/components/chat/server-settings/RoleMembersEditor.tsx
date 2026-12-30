@@ -54,7 +54,7 @@ export function RoleMembersEditor({ detail, role, canManage, onChanged }: RoleMe
   };
 
   const memberRow = (m: ServerMember, action: "add" | "remove") => (
-    <div key={m.user_id} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5">
+    <div key={m.user_id} className="flex items-center gap-2.5 rounded-lg border border-transparent p-2 py-1.5 row-hover">
       <Avatar className="h-7 w-7 flex-shrink-0">
         <AvatarImage src={m.avatar_url || undefined} />
         <AvatarFallback className="text-[10px]">{displayName(m)[0]?.toUpperCase()}</AvatarFallback>
@@ -94,7 +94,7 @@ export function RoleMembersEditor({ detail, role, canManage, onChanged }: RoleMe
           </Button>
         )}
       </div>
-      <div className="rounded-lg border border-border max-h-56 overflow-y-auto p-1.5 space-y-0.5">
+      <div className="rounded-xl border border-white/10 bg-white/[0.02] max-h-56 overflow-y-auto p-1.5 space-y-0.5">
         {withRole.length === 0 ? (
           <p className="text-sm text-muted-foreground text-center py-4">No members have this role yet.</p>
         ) : (

@@ -154,10 +154,10 @@ export function AccountSettings() {
     <div className="space-y-6">
       {/* Email */}
       <div id="settings-email" className="scroll-mt-4">
-        <Card>
+        <Card className="glass">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Mail className="h-5 w-5" />
+              <Mail className="h-5 w-5 text-brand" />
               Email address
             </CardTitle>
             <CardDescription>
@@ -191,7 +191,7 @@ export function AccountSettings() {
                   />
                 </div>
               </div>
-              <div className="flex justify-end">
+              <div className="flex justify-end pt-1">
                 <Button type="submit" disabled={savingEmail || !newEmail.trim() || !emailPassword}>
                   {savingEmail ? "Sending confirmation…" : "Change email"}
                 </Button>
@@ -208,10 +208,10 @@ export function AccountSettings() {
 
       {/* Active sessions */}
       <div id="settings-sessions" className="scroll-mt-4">
-        <Card>
+        <Card className="glass">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <MonitorSmartphone className="h-5 w-5" />
+              <MonitorSmartphone className="h-5 w-5 text-brand" />
               Active sessions
             </CardTitle>
             <CardDescription>Devices currently signed in to your account. Revoke anything you don&apos;t recognize.</CardDescription>
@@ -225,7 +225,7 @@ export function AccountSettings() {
               <p className="py-1 text-sm text-muted-foreground">No active sessions found.</p>
             ) : (
               sessions.map((session) => (
-                <div key={session.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
+                <div key={session.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 row-hover">
                   <MonitorSmartphone className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">
@@ -263,7 +263,7 @@ export function AccountSettings() {
       </div>
 
       {/* Danger zone */}
-      <Card className="border-destructive/40">
+      <Card className="glass border-destructive/40">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-destructive">
             <TriangleAlert className="h-5 w-5" />
@@ -272,7 +272,7 @@ export function AccountSettings() {
           <CardDescription>Irreversible or access-ending actions. Read carefully before continuing.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-border px-3 py-3">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium">Disable account</p>
               <p className="text-xs text-muted-foreground">
@@ -281,7 +281,7 @@ export function AccountSettings() {
             </div>
             <Button variant="outline" onClick={() => setDisableOpen(true)}>Disable account</Button>
           </div>
-          <div className="flex flex-wrap items-center gap-3 rounded-lg border border-destructive/40 px-3 py-3">
+          <div className="flex flex-wrap items-center gap-3 rounded-xl border border-destructive/40 bg-white/[0.02] p-3">
             <div className="min-w-0 flex-1">
               <p className="text-sm font-medium text-destructive">Delete account</p>
               <p className="text-xs text-muted-foreground">

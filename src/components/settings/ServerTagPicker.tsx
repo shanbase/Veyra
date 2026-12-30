@@ -74,10 +74,10 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
   };
 
   return (
-    <Card className="flex h-full flex-col">
+    <Card className="glass flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Tag className="h-5 w-5" />
+          <Tag className="h-5 w-5 text-brand" />
           Server Tags
         </CardTitle>
         <CardDescription>
@@ -99,8 +99,8 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
             {(() => {
               const current = servers.find((s) => s.id === tagServerId);
               return (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-border bg-muted/30 px-3 py-2.5">
-                  <span className="text-xs font-medium uppercase tracking-wider text-muted-foreground">Currently showing</span>
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-white/[0.03] p-3">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Currently showing</span>
                   {current?.tag_name ? (
                     <>
                       <ServerTagPill badge={current.tag_badge} name={current.tag_name} color={current.tag_color} />
@@ -112,65 +112,67 @@ export function ServerTagPicker({ onTagChange }: { onTagChange?: (info: { name: 
                 </div>
               );
             })()}
-            {servers.length > 3 && (
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-                <Input
-                  value={tagQuery}
-                  onChange={(e) => setTagQuery(e.target.value)}
-                  placeholder="Search your servers…"
-                  className="pl-9"
-                  aria-label="Search servers for a tag"
-                />
-              </div>
-            )}
-          <div className="space-y-1.5">
-            <button
-              type="button"
-              disabled={saving}
-              onClick={() => void choose(null)}
-              className={cn(
-                "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors hover:bg-accent/50",
-                !tagServerId ? "border-primary/60 bg-primary/5" : "border-border",
+            <div className="border-t border-white/20 pt-3 pb-1">
+              {servers.length > 3 && (
+                <div className="relative mb-3">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={tagQuery}
+                    onChange={(e) => setTagQuery(e.target.value)}
+                    placeholder="Search your servers…"
+                    className="pl-9"
+                    aria-label="Search servers for a tag"
+                  />
+                </div>
               )}
-            >
-              <span className="flex-1 text-sm font-medium">No tag</span>
-              {!tagServerId && <Check className="h-4 w-4 text-primary" />}
-            </button>
-            {servers
-              .filter((server) => !tagQuery.trim() || server.name.toLowerCase().includes(tagQuery.trim().toLowerCase()))
-              .map((server) => {
-              const selected = tagServerId === server.id;
-              const hasTag = !!server.tag_name;
-              return (
+              <div className="space-y-1.5">
                 <button
-                  key={server.id}
                   type="button"
-                  disabled={saving || !hasTag}
-                  onClick={() => void choose(server.id)}
+                  disabled={saving}
+                  onClick={() => void choose(null)}
                   className={cn(
-                    "flex w-full items-center gap-3 rounded-lg border p-3 text-left transition-colors",
-                    hasTag ? "hover:bg-accent/50" : "cursor-default opacity-60",
-                    selected ? "border-primary/60 bg-primary/5" : "border-border",
+                    "flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors",
+                    !tagServerId ? "border-brand/60 bg-brand/5" : "border-white/10",
                   )}
                 >
-                  <ServerIcon server={server} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{server.name}</span>
-                    {!hasTag && (
-                      <span className="block truncate text-xs text-muted-foreground">
-                        No tag yet — the server owner can add one in Server Settings
-                      </span>
-                    )}
-                  </span>
-                  {hasTag && (
-                    <ServerTagPill badge={server.tag_badge} name={server.tag_name} color={server.tag_color} />
-                  )}
-                  {selected && <Check className="h-4 w-4 flex-shrink-0 text-primary" />}
+                  <span className="flex-1 text-sm font-medium">No tag</span>
+                  {!tagServerId && <Check className="h-4 w-4 text-brand" />}
                 </button>
-              );
-            })}
-          </div>
+                {servers
+                  .filter((server) => !tagQuery.trim() || server.name.toLowerCase().includes(tagQuery.trim().toLowerCase()))
+                  .map((server) => {
+                  const selected = tagServerId === server.id;
+                  const hasTag = !!server.tag_name;
+                  return (
+                    <button
+                      key={server.id}
+                      type="button"
+                      disabled={saving || !hasTag}
+                      onClick={() => void choose(server.id)}
+                      className={cn(
+                        "flex w-full items-center gap-3 rounded-xl border p-3 text-left transition-colors row-hover",
+                        hasTag ? "hover:bg-white/[0.03]" : "cursor-default opacity-60",
+                        selected ? "border-brand/60 bg-brand/5" : "border-white/10",
+                      )}
+                    >
+                      <ServerIcon server={server} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-medium">{server.name}</span>
+                        {!hasTag && (
+                          <span className="block truncate text-xs text-muted-foreground">
+                            No tag yet — the server owner can add one in Server Settings
+                          </span>
+                        )}
+                      </span>
+                      {hasTag && (
+                        <ServerTagPill badge={server.tag_badge} name={server.tag_name} color={server.tag_color} />
+                      )}
+                      {selected && <Check className="h-4 w-4 flex-shrink-0 text-brand" />}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
         )}
       </CardContent>

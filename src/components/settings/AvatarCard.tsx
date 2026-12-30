@@ -19,10 +19,10 @@ interface AvatarCardProps {
 export function AvatarCard({ avatarUrl, username, uploading, cooldownLabel, cooldownHint, inputRef, onFileChange, onPick }: AvatarCardProps) {
   const locked = !!cooldownLabel;
   return (
-    <Card className="flex h-full flex-col">
+    <Card className="glass flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Camera className="h-5 w-5" />
+          <Camera className="h-5 w-5 text-brand" />
           Profile Picture
         </CardTitle>
         <CardDescription>Click your avatar to change it</CardDescription>

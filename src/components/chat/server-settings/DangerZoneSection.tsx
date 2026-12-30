@@ -91,7 +91,7 @@ export function DangerZoneSection({ detail, isOwner, onDeleted, onLeft, onChange
         </p>
       </div>
 
-      <div className="rounded-lg border border-destructive/40 divide-y divide-destructive/20">
+      <div className="rounded-xl border border-destructive/40 bg-white/[0.02] divide-y divide-destructive/20">
         {!isOwner && (
           <div className="p-4 flex items-center justify-between gap-4">
             <div>

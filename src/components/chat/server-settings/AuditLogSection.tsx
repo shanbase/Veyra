@@ -166,7 +166,7 @@ export function AuditLogSection({ serverId }: AuditLogSectionProps) {
         </p>
       ) : (
         <>
-        <ScrollArea className="h-[28rem] rounded-lg border border-border">
+        <ScrollArea className="h-[28rem] rounded-xl border border-white/10 bg-white/[0.02]">
           <div className="divide-y divide-border">
             {filteredEntries.length === 0 && (
               <p className="px-4 py-10 text-sm text-muted-foreground text-center">
@@ -179,7 +179,7 @@ export function AuditLogSection({ serverId }: AuditLogSectionProps) {
               const actorName = entry.actor_display_name || entry.actor_username || "Unknown";
               const target = describeTarget(entry);
               return (
-                <div key={entry.id} className="flex items-start gap-3 px-4 py-2.5 hover:bg-accent/30 transition-colors">
+                <div key={entry.id} className="flex items-start gap-3 px-4 py-2.5 row-hover">
                   <Avatar className="h-8 w-8 flex-shrink-0 mt-0.5">
                     <AvatarImage src={entry.actor_avatar_url || undefined} />
                     <AvatarFallback className="text-[10px]">

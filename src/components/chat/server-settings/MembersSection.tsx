@@ -236,7 +236,7 @@ export function MembersSection({
         </div>
       </div>
 
-      <div className="rounded-lg border border-border divide-y divide-border overflow-hidden">
+      <div className="rounded-xl border border-white/10 bg-white/[0.02] divide-y divide-white/20 overflow-hidden">
         {filtered.map((m) => {
           const isOwnerMember = detail.server.owner_id === m.user_id;
           const isSelf = m.user_id === currentUserId;
@@ -442,7 +442,7 @@ export function MembersSection({
               No banned users.
             </p>
           ) : (
-            <div className="rounded-lg border border-border divide-y divide-border overflow-hidden">
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] divide-y divide-white/20 overflow-hidden">
               {banned.map((entry) => (
                 <div key={entry.id} className="flex items-center gap-3 px-3 py-2.5">
                   <Avatar className="h-9 w-9 flex-shrink-0">

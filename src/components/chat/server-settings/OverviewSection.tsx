@@ -301,7 +301,7 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
           </div>
 
           {canEdit && (
-            <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 row-hover">
               <div className="space-y-0.5">
                 <Label htmlFor="server-public" className="text-sm font-medium">
                   Public server
@@ -319,8 +319,10 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
             </div>
           )}
 
+          <div className="border-t border-white/20 my-5" />
+
           {canEdit && (
-            <div className="space-y-4 rounded-lg border border-border p-4">
+            <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.02] p-4">
               <div>
                 <h3 className="text-sm font-semibold">Safety &amp; Defaults</h3>
                 <p className="text-xs text-muted-foreground mt-0.5">
@@ -367,7 +369,7 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
                     </SelectContent>
                   </Select>
                 </div>
-                <div className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-2">
+                <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-3 row-hover">
                   <div className="space-y-0.5">
                     <Label htmlFor="server-age-restricted" className="text-sm font-medium">Age-restricted server</Label>
                     <p className="text-xs text-muted-foreground">Marks this server as intended for adult audiences.</p>
@@ -405,6 +407,8 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
               </div>
             </div>
           )}
+
+          <div className="border-t border-white/20 my-5" />
 
           {canEdit && (
             <div className="space-y-1.5">
@@ -526,7 +530,9 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
             </div>
           </div>
 
-          <div className="space-y-4 rounded-xl border border-border bg-muted/30 p-4">
+          <div className="border-t border-white/20 my-5" />
+
+          <div className="space-y-4 rounded-xl border border-white/10 bg-white/[0.03] p-4">
             <div className="flex items-start gap-3">
               <span className="grid h-9 w-9 flex-shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                 <Tag className="h-5 w-5" />
@@ -658,7 +664,9 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
             )}
           </div>
 
-          <div className="rounded-lg border border-border p-3 flex items-center gap-3">
+          <div className="border-t border-white/20 my-5" />
+
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-3 flex items-center gap-3 row-hover">
             <CalendarDays className="h-4 w-4 text-muted-foreground flex-shrink-0" />
             <div className="text-sm">
               <p className="text-muted-foreground">Server created</p>
@@ -677,7 +685,7 @@ export function OverviewSection({ detail, onChanged, canManage, channels = [] }:
         </div>
 
         <div className="hidden lg:block">
-          <div className="sticky top-4 overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+          <div className="sticky top-4 overflow-hidden rounded-xl border border-white/10 bg-white/[0.03] backdrop-blur-md shadow-sm">
             <div className="h-24 w-full bg-sidebar-accent" style={bannerStyle}>
               {bannerPreview && (
                 <SignedFillImage src={bannerPreview} alt="" className="h-full w-full object-cover" />

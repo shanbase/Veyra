@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <!-- Base background -->
+  <circle cx="256" cy="256" r="244" fill="#FBEEF5" />
+  <!-- Drop-shadow petals (offset, drawn first) -->
+  <g fill="#000000" opacity="0.22">
+    <ellipse cx="265" cy="159" rx="40" ry="102" transform="rotate(0 256 256)" />
+    <ellipse cx="265" cy="159" rx="40" ry="102" transform="rotate(72 256 256)" />
+    <ellipse cx="265" cy="159" rx="40" ry="102" transform="rotate(144 256 256)" />
+    <ellipse cx="265" cy="159" rx="40" ry="102" transform="rotate(216 256 256)" />
+    <ellipse cx="265" cy="159" rx="40" ry="102" transform="rotate(288 256 256)" />
+  </g>
+  <!-- Pink petals -->
+  <g fill="#EC4899">
+    <ellipse cx="256" cy="147" rx="40" ry="102" transform="rotate(0 256 256)" />
+    <ellipse cx="256" cy="147" rx="40" ry="102" transform="rotate(72 256 256)" />
+    <ellipse cx="256" cy="147" rx="40" ry="102" transform="rotate(144 256 256)" />
+    <ellipse cx="256" cy="147" rx="40" ry="102" transform="rotate(216 256 256)" />
+    <ellipse cx="256" cy="147" rx="40" ry="102" transform="rotate(288 256 256)" />
+  </g>
+  <!-- Inner petal shading for depth -->
+  <g fill="#C026D3" opacity="0.6">
+    <ellipse cx="256" cy="153" rx="22" ry="56" transform="rotate(0 256 256)" />
+    <ellipse cx="256" cy="153" rx="22" ry="56" transform="rotate(72 256 256)" />
+    <ellipse cx="256" cy="153" rx="22" ry="56" transform="rotate(144 256 256)" />
+    <ellipse cx="256" cy="153" rx="22" ry="56" transform="rotate(216 256 256)" />
+    <ellipse cx="256" cy="153" rx="22" ry="56" transform="rotate(288 256 256)" />
+  </g>
+  <!-- White center -->
+  <circle cx="256" cy="256" r="48" fill="#FFFFFF" />
+  <circle cx="256" cy="251" r="29" fill="#F5F5F7" />
+  <circle cx="256" cy="256" r="6" fill="#EC4899" opacity="0.9" />
+</svg>

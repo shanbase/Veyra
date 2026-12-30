@@ -15,10 +15,10 @@ export function SessionCard({ showUpdates, shellVersion, checkingUpdates, onChec
   return (
     <>
       {showUpdates && (
-        <Card>
+        <Card className="glass">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
-              <Download className="h-5 w-5" />
+              <Download className="h-5 w-5 text-brand" />
               App updates
             </CardTitle>
             <CardDescription>
@@ -34,7 +34,7 @@ export function SessionCard({ showUpdates, shellVersion, checkingUpdates, onChec
         </Card>
       )}
 
-      <Card className="border-destructive/30">
+      <Card className="glass border-destructive/30">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-destructive">
             <LogOut className="h-5 w-5" />

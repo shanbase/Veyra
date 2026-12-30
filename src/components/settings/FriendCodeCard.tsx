@@ -107,9 +107,9 @@ export function FriendCodeCard() {
     : null;
 
   return (
-    <Card>
+    <Card className="glass">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2"><QrCode className="h-5 w-5" />Friend QR code</CardTitle>
+        <CardTitle className="flex items-center gap-2"><QrCode className="h-5 w-5 text-brand" />Friend QR code</CardTitle>
         <CardDescription>
           Anyone who scans this code can add you as a friend. Treat it like a password — regenerate it if it leaks.
         </CardDescription>
@@ -130,14 +130,14 @@ export function FriendCodeCard() {
           <>
             <div className="flex flex-col items-center gap-3 sm:flex-row sm:items-start">
               {qrUrl && (
-                <img src={qrUrl} alt="Your friend QR code" className="h-40 w-40 rounded-lg border border-border bg-white p-2" />
+                <img src={qrUrl} alt="Your friend QR code" className="h-40 w-40 rounded-xl border border-white/10 bg-white/[0.02] p-2" />
               )}
               <div className="flex-1 space-y-3 text-sm">
                 <div>
                   <p className="text-xs text-muted-foreground">Your code</p>
                   <p className="font-mono text-lg tracking-widest">{row.code}</p>
                 </div>
-                <div className="flex items-center justify-between gap-3 rounded-lg border border-border px-3 py-2">
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-3 row-hover">
                   <div>
                     <p className="text-sm font-medium">Auto-accept scans</p>
                     <p className="text-xs text-muted-foreground">Skip the friend request and add scanners instantly.</p>

@@ -185,7 +185,7 @@ img, video, a {
     @apply border border-white/10 bg-white/[0.03] backdrop-blur-md shadow-sm;
   }
   .glass-strong {
-    @apply border border-white/12 bg-white/[0.05] backdrop-blur-xl shadow-[0_10px_40px_-15px_rgba(0,0,0,0.6)];
+    @apply border border-white/[0.05] bg-white/[0.05] backdrop-blur-xl shadow-[0_10px_40px_-15px_rgba(0,0,0,0.6)];
   }
 
   /* Smooth page/panel transitions */
@@ -197,6 +197,46 @@ img, video, a {
   /* Brand gradient washes for empty states and accents */
   .bg-brand-gradient {
     background: linear-gradient(135deg, hsl(var(--brand) / 0.55), hsl(var(--brand) / 0.15));
+  }
+
+  /* Discord-style section divider lines */
+  .divider {
+    @apply border-t border-border/40 my-6;
+  }
+  .divider-brand {
+    @apply border-t border-brand/30 my-6;
+  }
+  .section-header {
+    @apply flex items-center gap-2 mb-4;
+  }
+  .section-title {
+    @apply text-xs font-semibold uppercase tracking-wider text-muted-foreground;
+  }
+
+  /* Card section separators inside settings/cards */
+  .card-section {
+    @apply border-t border-border/50 pt-5 pb-5;
+  }
+  .card-section:first-child {
+    @apply pt-0 border-t-0;
+  }
+
+  /* Smooth interactive hover lifts for settings rows */
+  .row-hover {
+    @apply transition-all duration-200 hover:bg-white/[0.03];
+  }
+  .row-hover:hover {
+    border-color: hsl(var(--brand) / 0.4);
+  }
+
+  /* Active selection pill */
+  .select-pill {
+    @apply rounded-xl bg-brand/[0.08] border border-brand/20 text-brand;
+  }
+
+  /* Badge pill with depth */
+  .badge-depth {
+    @apply rounded-full border border-white/10 bg-white/[0.05] px-2.5 py-0.5 text-xs font-medium shadow-sm;
   }
 }
 

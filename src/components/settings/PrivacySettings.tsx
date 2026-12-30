@@ -152,7 +152,7 @@ export default function PrivacySettings() {
   const renderModRow = (entry: ModEntry, kind: "blocked" | "ignored") => (
     <div
       key={entry.rowId}
-      className="flex items-center gap-3 rounded-lg border border-border p-3"
+      className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.02] p-3 row-hover"
     >
       <Avatar className="h-9 w-9 flex-shrink-0">
         <AvatarImage src={entry.profile.avatar_url || undefined} />
@@ -181,18 +181,18 @@ export default function PrivacySettings() {
 
   return (
     <>
-    <Card id="settings-requests" className="scroll-mt-4">
+    <Card id="settings-requests" className="glass scroll-mt-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Users className="h-5 w-5" />
+          <Users className="h-5 w-5 text-brand" />
           Requests
         </CardTitle>
         <CardDescription>
           Control who can reach out to you and reduce unwanted social interactions.
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+      <CardContent className="space-y-4">
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 row-hover">
           <div className="space-y-0.5">
             <Label htmlFor="allow-friend-requests" className="text-sm font-medium">
               Allow friend requests
@@ -213,7 +213,7 @@ export default function PrivacySettings() {
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+        <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 row-hover">
           <div className="space-y-0.5">
             <Label htmlFor="allow-message-requests" className="text-sm font-medium">
               Allow message requests
@@ -236,7 +236,7 @@ export default function PrivacySettings() {
       </CardContent>
     </Card>
 
-    <Card id="settings-blocked" className="scroll-mt-4">
+    <Card id="settings-blocked" className="glass scroll-mt-4">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <Ban className="h-5 w-5" />
@@ -264,15 +264,17 @@ export default function PrivacySettings() {
                 blocked.map((entry) => renderModRow(entry, "blocked"))
               )}
             </div>
-            <div className="space-y-2">
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-                <BellOff className="h-3.5 w-3.5" /> Ignored — {ignored.length}
-              </p>
-              {ignored.length === 0 ? (
-                <p className="text-sm text-muted-foreground">You haven&apos;t ignored anyone.</p>
-              ) : (
-                ignored.map((entry) => renderModRow(entry, "ignored"))
-              )}
+            <div className="border-t border-white/20 pt-6 pb-1">
+              <div className="space-y-2">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  <BellOff className="h-3.5 w-3.5" /> Ignored — {ignored.length}
+                </p>
+                {ignored.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">You haven&apos;t ignored anyone.</p>
+                ) : (
+                  ignored.map((entry) => renderModRow(entry, "ignored"))
+                )}
+              </div>
             </div>
           </>
         )}

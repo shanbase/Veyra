@@ -114,9 +114,11 @@ function ParticipantTile({
   return (
     <div
       className={cn(
-        "relative overflow-hidden bg-card/80 border border-white/10 transition-all duration-200",
-        fill ? "h-full w-full min-h-0 rounded-xl" : "aspect-video w-full rounded-2xl",
-        speaking ? "ring-[3px] ring-emerald-400 shadow-[0_0_0_4px_hsl(var(--brand)/0.25)]" : "ring-1 ring-white/10",
+        "relative overflow-hidden border border-white/10 bg-black/20 transition-all duration-200",
+        fill ? "h-full w-full min-h-0 rounded-3xl" : "aspect-video w-full rounded-3xl",
+        speaking
+          ? "ring-[3px] ring-emerald-400/90 shadow-[0_0_0_5px_hsl(152,84%,56%)/0.35] bg-white/5"
+          : "ring-1 ring-white/10",
       )}
     >
       {participant.cameraTrack ? (
@@ -129,7 +131,7 @@ function ParticipantTile({
         />
       )}
       {participant.audioTrack && <AttachedTrack track={participant.audioTrack} kind="audio" />}
-      <div className="absolute bottom-2 left-2 flex max-w-[85%] items-center gap-1.5 rounded-full bg-black/50 px-2 py-1 text-xs font-medium text-white backdrop-blur-sm">
+      <div className="absolute bottom-2 left-2 flex max-w-[85%] items-center gap-1.5 rounded-full bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-md backdrop-saturate-150 border border-white/10">
         <span className="truncate">
           {participant.isLocal ? `${participant.name} (you)` : participant.name}
         </span>
@@ -146,9 +148,9 @@ function ParticipantTile({
 function ScreenTile({ participant }: { participant: CallTileParticipant }) {
   if (!participant.screenTrack) return null;
   return (
-    <div className="relative h-full w-full overflow-hidden rounded-2xl bg-black ring-1 ring-white/10">
+    <div className="relative h-full w-full overflow-hidden rounded-3xl bg-black ring-1 ring-white/10">
       <AttachedTrack track={participant.screenTrack} kind="video" className="object-contain" />
-      <div className="absolute bottom-2 left-2 rounded-full bg-black/50 px-2 py-1 text-xs font-medium text-white backdrop-blur-sm">
+      <div className="absolute bottom-2 left-2 rounded-full bg-black/60 px-2.5 py-1 text-xs font-medium text-white backdrop-blur-md backdrop-saturate-150 border border-white/10">
         {participant.isLocal ? "Your screen" : `${participant.name}'s screen`}
       </div>
     </div>
@@ -186,10 +188,11 @@ export interface CallViewProps {
   onRetry?: () => void;
 }
 
-// Messenger-style call surface: the remote video fills the screen, your own
-// video is a small PiP in the top-right, controls are floating circles
-// centered at the bottom, and audio-only/waiting states center a large
-// circular avatar with the name underneath.
+// Messenger-style call surface: the remote video fills the screen behind a
+// blurred fill, your own video is a small draggable PiP in the top-right,
+// controls are floating circles centered at the bottom, and audio-only /
+// waiting states center a large circular avatar with the name underneath.
+// The header and control bar auto-hide after ~3.5s of inactivity.
 export function CallView({
   status,
   error,
@@ -255,15 +258,15 @@ export function CallView({
   const pipDragRef = useRef<{ dx: number; dy: number } | null>(null);
 
   const circleBtn =
-    "flex h-14 w-14 items-center justify-center rounded-full shadow-lg backdrop-blur-md transition-all active:scale-95";
-  const btnOn = "bg-white/20 text-white hover:bg-white/30";
-  const btnOff = "bg-white text-zinc-900 hover:bg-zinc-200";
+    "flex shrink-0 h-14 w-14 items-center justify-center rounded-full border border-white/10 bg-white/5 backdrop-blur-md backdrop-saturate-150 text-white transition-all duration-200 active:scale-95 focus-visible:ring-2 focus-visible:ring-brand/50";
+  const btnOn = "bg-white/10 shadow-[0_0_20px_hsl(var(--brand)/0.25)]";
+  const btnOff = "text-white/70 hover:bg-white/10";
 
   const statusLine = (
     <>
       {status === "connecting" && (
         <>
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Connecting…
+          <Loader2 className="h-3.5 w-3.5 animate-spin mr-1.5" /> Connecting…
         </>
       )}
       {status === "connected" && !hasRemote && (waitingLabel || `Calling ${title}…`)}
@@ -279,23 +282,30 @@ export function CallView({
 
   return (
     <div
-      className="fixed inset-0 z-[70] overflow-hidden bg-black text-white"
+      className="fixed inset-0 z-[70] overflow-hidden bg-[#040502] text-white selection:bg-brand/30"
       onPointerDown={pokeChrome}
       onPointerMove={pokeChrome}
     >
       {/* Stage fills the whole screen; header/controls float above it. */}
-      <div className="absolute inset-0">
+
+      {/* Reconnecting banner */}
+      {reconnecting && status !== "error" && (
+        <div className="pointer-events-none absolute top-9 left-1/2 z-40 -translate-x-1/2 flex items-center gap-2 rounded-full border border-amber-500/30 bg-amber-950/80 backdrop-blur-md backdrop-saturate-150 px-3.5 py-1.5 text-xs font-semibold text-amber-100 shadow-[0_0_24px_hsl(45,93%,58%)/0.25]">
+          <Loader2 className="h-3.5 w-3.5 animate-spin text-amber-300" /> Reconnecting…
+        </div>
+      )}
+
+      <div className="absolute inset-0 overflow-hidden">
         {status === "error" ? (
           <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
-            <div className="flex h-20 w-20 items-center justify-center rounded-full bg-red-500/15">
-              <PhoneOff className="h-9 w-9 text-red-400" />
+            <div className="flex h-24 w-24 items-center justify-center rounded-3xl border border-red-500/20 bg-red-500/5">
+              <PhoneOff className="h-10 w-10 text-red-400" />
             </div>
-            <p className="max-w-sm text-sm text-white/70">
-              {error || "Something went wrong starting this call."}
-            </p>
-            <div className="flex gap-2">
+            <h2 className="text-lg font-semibold">Call failed</h2>
+            <p className="max-w-sm text-sm text-white/60">{error || "Something went wrong starting this call."}</p>
+            <div className="flex gap-3 sm:gap-4">
               {onRetry && (
-                <Button onClick={onRetry} variant="secondary" className="rounded-full">
+                <Button onClick={onRetry} variant="outline" className="rounded-full">
                   <RotateCcw className="mr-2 h-4 w-4" /> Try again
                 </Button>
               )}
@@ -305,13 +315,13 @@ export function CallView({
             </div>
           </div>
         ) : screenSharer ? (
-          <div className="flex h-full flex-col gap-2 px-3 pb-28 pt-[4.5rem] sm:px-5">
+          <div className="flex h-full flex-col gap-2 px-3 pb-32 pt-[5rem] sm:px-4">
             <div className="min-h-0 flex-1">
               <ScreenTile participant={screenSharer} />
             </div>
             <div className="flex flex-shrink-0 gap-2 overflow-x-auto pb-1">
               {participants.map((p) => (
-                <div key={p.identity} className="w-36 flex-shrink-0 sm:w-44">
+                <div key={p.identity} className="w-40 flex-shrink-0 sm:w-48">
                   <ParticipantTile participant={p} speaking={speakingIds.has(p.identity)} compact />
                 </div>
               ))}
@@ -319,32 +329,27 @@ export function CallView({
           </div>
         ) : singleRemote ? (
           singleRemote.cameraTrack ? (
-            <div className="relative h-full w-full bg-black">
-              {/* Blurred fill behind a zoomed-out contained frame: the
-                  scale simulates holding the phone at arm's length
-                  (Messenger framing — head and chest, not a cropped
-                  face) for any source aspect, since Android cameras
-                  deliver landscape frames regardless of requests. */}
+            <div className="relative h-full w-full overflow-hidden bg-[#040502]">
+              {/* Blurred fill behind a framed, zoomed-out contained shot —
+                  Messenger-style head-and-chest framing for any source aspect. */}
               <AttachedTrack
                 track={singleRemote.cameraTrack}
                 kind="video"
-                className="absolute inset-0 h-full w-full object-cover opacity-40 blur-2xl scale-110"
+                className="absolute inset-0 h-full w-full object-cover scale-110 -translate-x-1/2 -translate-y-1/2 blur-[44px] opacity-30"
               />
               <AttachedTrack
                 track={singleRemote.cameraTrack}
                 kind="video"
-                className="absolute inset-0 h-full w-full object-contain scale-[0.68]"
+                className="absolute inset-0 h-full w-full object-contain scale-[0.72]"
               />
-              {singleRemote.audioTrack && (
-                <AttachedTrack track={singleRemote.audioTrack} kind="audio" />
-              )}
+              {singleRemote.audioTrack && <AttachedTrack track={singleRemote.audioTrack} kind="audio" />}
               {speakingIds.has(singleRemote.identity) && (
-                <div className="pointer-events-none absolute inset-0 ring-4 ring-inset ring-emerald-400/60" />
+                <div className="pointer-events-none absolute inset-0 z-10 rounded-full ring-[5px] ring-inset ring-emerald-400/80 shadow-[0_0_48px_hsl(152,84%,56%)/0.35] animate-pulse" />
               )}
               <div
                 className={cn(
-                  "absolute bottom-24 left-3 z-10 flex max-w-[70%] items-center gap-1.5 rounded-full bg-black/50 px-3 py-1.5 text-sm font-medium text-white backdrop-blur-sm transition-opacity duration-300",
-                  chromeVisible ? "opacity-100" : "opacity-0",
+                  "absolute bottom-3 left-3 z-20 flex max-w-[72%] items-center gap-1.5 rounded-full bg-black/60 px-3 py-1.5 text-sm font-medium text-white backdrop-blur-md backdrop-saturate-150 border border-white/10 transition-opacity duration-300",
+                  chromeVisible ? "opacity-100" : "opacity-0 pointer-events-none",
                 )}
               >
                 <span className="truncate">{singleRemote.name}</span>
@@ -361,23 +366,27 @@ export function CallView({
                 <img
                   src={singleRemote.avatarUrl}
                   alt=""
-                  className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-25 blur-3xl"
+                  className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-20 blur-[56px]"
                 />
               )}
               {singleRemote.audioTrack && (
                 <AttachedTrack track={singleRemote.audioTrack} kind="audio" />
               )}
               <div className="relative flex flex-col items-center px-6 text-center">
-                <div className="h-32 w-32 overflow-hidden rounded-full shadow-2xl ring-4 ring-white/15 sm:h-36 sm:w-36">
-                  <ParticipantAvatar
-                    name={singleRemote.name}
-                    avatarUrl={singleRemote.avatarUrl}
-                    initialClassName="text-5xl"
-                  />
+                <div className="relative h-48 w-48 sm:h-56 sm:w-56">
+                  <span className="absolute inset-0 animate-ping rounded-full border-2 border-brand/30 [animation-duration:2.4s]" />
+                  <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/10 [animation-delay:0.8s] [animation-duration:2.4s]" />
+                  <div className="relative h-full w-full overflow-hidden rounded-full shadow-2xl ring-4 ring-white/10 border border-white/10">
+                    <ParticipantAvatar
+                      name={singleRemote.name}
+                      avatarUrl={singleRemote.avatarUrl}
+                      initialClassName="text-5xl"
+                    />
+                  </div>
                 </div>
-                <p className="mt-5 max-w-xs truncate text-2xl font-semibold">{singleRemote.name}</p>
-                <p className="mt-1 flex items-center gap-1.5 text-sm text-white/65">
-                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                <p className="mt-6 max-w-xs truncate text-2xl font-semibold">{singleRemote.name}</p>
+                <p className="mt-1.5 flex items-center justify-center gap-1.5 text-sm text-white/60">
+                  <span className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   {formatDuration(elapsed)}
                 </p>
               </div>
@@ -386,7 +395,7 @@ export function CallView({
         ) : hasRemote ? (
           <div
             className={cn(
-              "grid h-full w-full gap-1 p-1 pb-28 pt-[4.5rem]",
+              "grid h-full w-full gap-1.5 p-1.5 pb-32 pt-[5rem]",
               remotes.length === 2 && "grid-cols-1 grid-rows-2 sm:grid-cols-2 sm:grid-rows-1",
               remotes.length > 2 && remotes.length <= 4 && "grid-cols-2",
               remotes.length > 4 && "grid-cols-2 sm:grid-cols-3 lg:grid-cols-4",
@@ -402,19 +411,19 @@ export function CallView({
               <img
                 src={titleAvatarUrl}
                 alt=""
-                className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-25 blur-3xl"
+                className="pointer-events-none absolute inset-0 h-full w-full scale-125 object-cover opacity-20 blur-[56px]"
               />
             )}
             <div className="relative flex flex-col items-center px-6 text-center">
-              <div className="relative h-32 w-32 sm:h-36 sm:w-36">
-                <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/20 [animation-duration:2.4s]" />
+              <div className="relative h-48 w-48 sm:h-56 sm:w-56">
+                <span className="absolute inset-0 animate-ping rounded-full border-2 border-brand/30 [animation-duration:2.4s]" />
                 <span className="absolute inset-0 animate-ping rounded-full border-2 border-white/10 [animation-delay:0.8s] [animation-duration:2.4s]" />
-                <div className="relative h-full w-full overflow-hidden rounded-full shadow-2xl ring-4 ring-white/15">
+                <div className="relative h-full w-full overflow-hidden rounded-full shadow-2xl ring-4 ring-white/10 border border-white/10">
                   <ParticipantAvatar name={title} avatarUrl={titleAvatarUrl} initialClassName="text-5xl" />
                 </div>
               </div>
-              <p className="mt-5 max-w-xs truncate text-2xl font-semibold">{title}</p>
-              <p className="mt-1 text-sm text-white/65">
+              <p className="mt-6 max-w-xs truncate text-2xl font-semibold">{title}</p>
+              <p className="mt-1.5 text-sm text-white/60">
                 {status === "connecting" ? "Connecting…" : waitingLabel || `Calling ${title}…`}
               </p>
             </div>
@@ -436,12 +445,11 @@ export function CallView({
               const drag = pipDragRef.current;
               const el = pipRef.current;
               if (!drag || !el) return;
-              const r = el.getBoundingClientRect();
-              const maxX = Math.max(8, window.innerWidth - r.width - 8);
-              const maxY = Math.max(56, window.innerHeight - r.height - 96);
+              const maxX = Math.max(8, window.innerWidth - el.offsetWidth - 8);
+              const maxY = Math.max(52, window.innerHeight - el.offsetHeight - 80);
               setPipPos({
                 x: Math.min(Math.max(8, e.clientX - drag.dx), maxX),
-                y: Math.min(Math.max(56, e.clientY - drag.dy), maxY),
+                y: Math.min(Math.max(52, e.clientY - drag.dy), maxY),
               });
             }}
             onPointerUp={() => {
@@ -452,8 +460,8 @@ export function CallView({
             }}
             style={pipPos ? { left: pipPos.x, top: pipPos.y } : undefined}
             className={cn(
-              "absolute z-10 aspect-[4/5] w-32 cursor-grab touch-none select-none overflow-hidden rounded-2xl shadow-2xl ring-1 ring-white/25 active:cursor-grabbing sm:aspect-video sm:w-44",
-              pipPos ? "" : "right-3 top-[4.25rem] sm:right-4",
+              "absolute z-30 aspect-video cursor-grab select-none overflow-hidden rounded-3xl shadow-2xl ring-1 ring-white/20 bg-white/5 active:cursor-grabbing touch-none sm:w-52 w-44",
+              pipPos ? "" : "right-3 top-[5rem] sm:right-4",
             )}
           >
             {local.cameraTrack ? (
@@ -461,7 +469,7 @@ export function CallView({
             ) : (
               <ParticipantAvatar name={local.name} avatarUrl={local.avatarUrl} initialClassName="text-2xl" />
             )}
-            <div className="absolute bottom-1.5 left-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-black/55 backdrop-blur-sm">
+            <div className="absolute bottom-1.5 left-1.5 flex h-7 w-7 items-center justify-center rounded-full bg-black/55 backdrop-blur-md border border-white/10">
               {local.micEnabled ? (
                 <Mic className="h-3 w-3 text-emerald-300" />
               ) : (
@@ -475,30 +483,31 @@ export function CallView({
       {/* Floating header: minimize left, name + status center, count right. */}
       <div
         className={cn(
-          "pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start gap-2 px-3 pt-[max(0.75rem,env(safe-area-inset-top))] transition-opacity duration-300 sm:px-4",
-          chromeVisible ? "opacity-100" : "opacity-0",
+          "pointer-events-none absolute top-0 left-0 right-0 z-30 flex items-start gap-2 px-3",
+          "pt-[max(0.75rem,env(safe-area-inset-top))]",
+          "transition-opacity duration-300 ease-out sm:px-4",
+          chromeVisible ? "opacity-100" : "opacity-0 pointer-events-none",
         )}
       >
-        <button
-          type="button"
-          onClick={onMinimize}
-          aria-label="Minimize call"
-          className={cn(
-            "pointer-events-auto flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/55",
-            !chromeVisible && "pointer-events-none",
-          )}
-        >
-          <ChevronDown className="h-5 w-5" />
-        </button>
-        <div className="min-w-0 flex-1 pt-0.5 text-center">
-          <p className="truncate text-[15px] font-semibold drop-shadow">{title}</p>
-          <p className="flex items-center justify-center gap-1.5 text-xs text-white/75 drop-shadow">
+        <div className="bg-black/40 backdrop-blur-md backdrop-saturate-150 border border-white/10 rounded-full px-3 py-1.5">
+          <button
+            type="button"
+            onClick={onMinimize}
+            aria-label="Minimize call"
+            className="flex h-9 w-9 items-center justify-center text-white transition-colors hover:bg-white/5 rounded-full"
+          >
+            <ChevronDown className="h-5 w-5" />
+          </button>
+        </div>
+        <div className="ml-auto min-w-0 flex-1 pt-0.5 text-center">
+          <p className="truncate text-[15px] font-semibold leading-none drop-shadow">{title}</p>
+          <p className="flex items-center justify-center gap-1.5 text-xs text-white/70 leading-none">
             {statusLine}
           </p>
         </div>
         <div className="flex w-10 flex-shrink-0 justify-end">
           {hasRemote && participants.length > 2 && (
-            <div className="flex items-center gap-1 rounded-full bg-black/35 px-2.5 py-1.5 text-xs font-medium backdrop-blur-md">
+            <div className="flex items-center gap-1 rounded-full border border-white/10 bg-black/40 px-2.5 py-1.5 text-xs font-medium backdrop-blur-md backdrop-saturate-150">
               <Users className="h-3.5 w-3.5" />
               {participants.length}
             </div>
@@ -506,32 +515,28 @@ export function CallView({
         </div>
       </div>
 
-      {reconnecting && status !== "error" && (
-        <div className="pointer-events-none absolute left-1/2 top-20 z-20 flex -translate-x-1/2 items-center gap-2 rounded-full bg-amber-500/90 px-3.5 py-1.5 text-xs font-medium text-amber-950 shadow-lg">
-          <Loader2 className="h-3.5 w-3.5 animate-spin" /> Reconnecting…
-        </div>
-      )}
-
       {/* Floating circular controls, centered at the bottom. */}
       {status !== "error" && (
         <div
           className={cn(
-            "absolute inset-x-0 bottom-0 z-20 flex flex-col items-center gap-2.5 px-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] transition-opacity duration-300",
-            chromeVisible ? "opacity-100" : "pointer-events-none opacity-0",
+            "pointer-events-none absolute left-0 right-0 bottom-0 z-30 px-4",
+            "pb-[max(1.25rem,env(safe-area-inset-bottom))]",
+            "transition-opacity duration-300 ease-out",
+            chromeVisible ? "opacity-100" : "opacity-0",
           )}
         >
-          {publishNotice && (
-            <p className="max-w-md rounded-full bg-amber-500/15 px-3.5 py-1.5 text-center text-xs font-medium text-amber-300 backdrop-blur-sm">
-              {publishNotice}
-            </p>
-          )}
-          <div className="flex items-center gap-3 sm:gap-4">
+          <div className="mx-auto flex items-center gap-3 sm:gap-4">
+            {publishNotice && (
+              <p className="max-w-md rounded-full border border-amber-500/30 bg-amber-950/60 backdrop-blur-md px-3.5 py-1.5 text-center text-xs font-medium text-amber-200 shadow-lg">
+                {publishNotice}
+              </p>
+            )}
             <button
               type="button"
               onClick={toggleMic}
               aria-label={micOn ? "Mute microphone" : "Unmute microphone"}
               title={micOn ? "Mute" : "Unmute"}
-              className={cn(circleBtn, micOn ? btnOn : btnOff)}
+              className={cn(circleBtn, micOn ? btnOn : "text-red-400")}
             >
               {micOn ? <Mic className="h-6 w-6" /> : <MicOff className="h-6 w-6" />}
             </button>
@@ -540,7 +545,7 @@ export function CallView({
               onClick={toggleCam}
               aria-label={camOn ? "Turn camera off" : "Turn camera on"}
               title={camOn ? "Turn off camera" : "Turn on camera"}
-              className={cn(circleBtn, camOn ? btnOn : btnOff)}
+              className={cn(circleBtn, camOn ? btnOn : "text-red-400")}
             >
               {camOn ? <Video className="h-6 w-6" /> : <VideoOff className="h-6 w-6" />}
             </button>
@@ -560,7 +565,7 @@ export function CallView({
               onClick={toggleScreen}
               aria-label={sharing ? "Stop screen share" : "Share screen"}
               title={sharing ? "Stop sharing" : "Share screen"}
-              className={cn(circleBtn, sharing ? btnOff : btnOn)}
+              className={cn(circleBtn, sharing ? "bg-amber-500/90 text-amber-950 border-amber-500/40 shadow-[0_0_20px_hsl(45,93%,58%)/0.3]" : btnOff)}
             >
               <MonitorUp className="h-6 w-6" />
             </button>
@@ -571,7 +576,7 @@ export function CallView({
               title="End call"
               size="icon"
               variant="destructive"
-              className="h-16 w-16 shadow-xl"
+              className="h-16 w-16 shrink-0 rounded-full bg-red-500 text-white shadow-[0_0_32px_hsl(0,72%,52%)/0.35] hover:bg-red-600 transition-all active:scale-95"
             >
               <Phone className="h-7 w-7 rotate-[135deg]" />
             </Button>

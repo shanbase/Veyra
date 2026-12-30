@@ -2,6 +2,7 @@ import * as React from "react";
 import * as AvatarPrimitive from "@radix-ui/react-avatar";
 
 import { cn } from "@/lib/utils";
+import { assignBaseAvatar } from "@/lib/avatars";
 
 const Avatar = React.forwardRef<
   React.ElementRef<typeof AvatarPrimitive.Root>,
@@ -34,5 +35,25 @@ const AvatarFallback = React.forwardRef<
   />
 ));
 AvatarFallback.displayName = AvatarPrimitive.Fallback.displayName;
+
+/**
+ * Renders the deterministically assigned base avatar for a user ID.
+ * Users can't choose their avatar — it is auto-assigned from the user ID hash
+ * (see assignBaseAvatar in @/lib/avatars) at signup.
+ */
+export function BaseAvatar(props: {
+  userId: string;
+  className?: string;
+  size?: number;
+}) {
+  const { url, id } = assignBaseAvatar(props.userId);
+  const dimension = props.size ?? 10;
+  return (
+    <Avatar className={cn("overflow-hidden", props.className)} style={{ width: dimension, height: dimension }}>
+      <AvatarImage src={url} alt={`Base avatar: ${id}`} />
+      <AvatarFallback />
+    </Avatar>
+  );
+}
 
 export { Avatar, AvatarImage, AvatarFallback };

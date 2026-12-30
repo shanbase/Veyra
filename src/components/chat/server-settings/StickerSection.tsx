@@ -161,7 +161,7 @@ export function StickerSection({ serverId, canManage }: StickerSectionProps) {
           {filteredStickers.map((sticker) => (
             <div
               key={sticker.id}
-              className="group relative rounded-lg border border-border bg-sidebar/40 p-2 flex flex-col items-center gap-1 hover:border-primary/40 transition-colors"
+              className="group relative rounded-xl border border-white/10 bg-white/[0.02] p-2 flex flex-col items-center gap-1 hover:border-brand/40 hover:bg-white/[0.04] transition-colors"
             >
               <SignedChatImage src={sticker.url} alt={`:${sticker.name}:`} className="h-20 w-20 object-contain" placeholderClassName="h-20 w-20" />
               <p className="text-[10px] text-muted-foreground truncate w-full text-center">:{sticker.name}:</p>

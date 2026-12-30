@@ -18,17 +18,17 @@ interface BannerCardProps {
 export function BannerCard({ bannerUrl, mediaKind, uploading, cooldownLabel, cooldownHint, inputRef, onFileChange, onPick }: BannerCardProps) {
   const locked = !!cooldownLabel;
   return (
-    <Card className="flex h-full flex-col">
+    <Card className="glass flex h-full flex-col">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <ImageIcon className="h-5 w-5" />
+          <ImageIcon className="h-5 w-5 text-brand" />
           Profile Banner
         </CardTitle>
         <CardDescription>Shown at the top of your profile</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col">
         <div
-          className={`relative w-full aspect-[2/1] rounded-lg overflow-hidden border border-border bg-muted transition-opacity ${
+          className={`relative w-full aspect-[2/1] rounded-xl overflow-hidden border border-white/10 bg-white/[0.02] transition-opacity ${
             locked ? "cursor-not-allowed opacity-60" : "cursor-pointer hover:opacity-90"
           }`}
           onClick={() => !locked && onPick()}

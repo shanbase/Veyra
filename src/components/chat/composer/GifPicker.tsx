@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
-import { Search, Loader2, Star, TrendingUp, Heart, Check } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Search, Loader2, Star, TrendingUp, Heart, Check, Sparkles } from "lucide-react";
 import { Input } from "@/components/ui/input";
+import { Button } from "@/components/ui/button";
 import { fetchTrendingGifs, searchGifs, type GifItem } from "@/lib/media/giphy";
 import {
   getFavoriteGifs,
@@ -21,6 +22,10 @@ interface GifPickerProps {
 type Tab = "trending" | "favorites";
 
 const LONG_PRESS_MS = 450;
+
+const BRAND = "hsl(var(--brand))";
+const BRAND_FOREGROUND = "hsl(var(--brand-foreground))";
+const BRAND_HOVER = "hsl(var(--brand-hover))";
 
 export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifPickerProps) {
   const [query, setQuery] = useState("");
@@ -50,13 +55,15 @@ export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifP
   useEffect(() => { void hydrateGifFavorites(); }, []);
 
   const searching = query.trim().length > 0;
+  const visibleGifs = searching || tab === "trending" ? gifs : favorites;
+  const showLoading = (searching || tab === "trending") && loading && visibleGifs.length === 0;
 
-  useEffect(() => {
-    if (searching || tab !== "trending") return;
+  const loadGifs = useCallback(() => {
     const requestId = ++requestRef.current;
     setLoading(true);
     setError(null);
-    fetchTrendingGifs()
+    const promise = searching ? searchGifs(query.trim()) : fetchTrendingGifs();
+    promise
       .then((results) => {
         if (requestRef.current !== requestId) return;
         setGifs(results);
@@ -69,48 +76,30 @@ export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifP
       .finally(() => {
         if (requestRef.current === requestId) setLoading(false);
       });
-  }, [searching, tab]);
+  }, [searching, query]);
+
+  useEffect(() => {
+    if (searching || tab !== "trending") return;
+    loadGifs();
+  }, [searching, tab, loadGifs]);
 
   useEffect(() => {
     const trimmed = query.trim();
     if (!trimmed) return;
-    const timer = setTimeout(
-      () => {
-        const requestId = ++requestRef.current;
-        setLoading(true);
-        setError(null);
-        searchGifs(trimmed)
-          .then((results) => {
-            if (requestRef.current !== requestId) return;
-            setGifs(results);
-          })
-          .catch((err) => {
-            if (requestRef.current !== requestId) return;
-            setGifs([]);
-            setError(err instanceof Error ? err.message : "Could not load GIFs.");
-          })
-          .finally(() => {
-            if (requestRef.current === requestId) setLoading(false);
-          });
-      },
-      300,
-    );
+    const timer = setTimeout(() => loadGifs(), 300);
     return () => clearTimeout(timer);
-  }, [query]);
+  }, [query, loadGifs]);
 
   useEffect(() => {
     clearLongPress();
   }, [tab]);
 
-  const visibleGifs = searching || tab === "trending" ? gifs : favorites;
-  const showLoading = (searching || tab === "trending") && loading && visibleGifs.length === 0;
-
-  const clearLongPress = () => {
+  const clearLongPress = useCallback(() => {
     if (longPressRef.current.timer) {
       clearTimeout(longPressRef.current.timer);
       longPressRef.current.timer = null;
     }
-  };
+  }, []);
 
   const startLongPress = (gif: GifItem) => {
     clearLongPress();
@@ -153,73 +142,98 @@ export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifP
   };
 
   return (
-    <div className={cn("flex flex-col", className ?? "w-[min(420px,calc(100vw-2rem))]")}>
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <Search className="h-4 w-4 shrink-0 text-muted-foreground" />
-        <Input
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search GIFs…"
-          className="h-8 border-0 px-0 shadow-none focus-visible:ring-0"
-        />
+    <div className={cn(
+      "flex flex-col w-full rounded-xl border border-border bg-background/80 backdrop-blur-sm shadow-[0_20px_40px_-10px_hsl(var(--foreground)/0.12)]",
+      className ?? "w-[min(420px,calc(100vw-2rem))]",
+    )}>
+      <div className="px-3 py-2 border-b border-border">
+        <div className="relative">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 shrink-0 text-muted-foreground" />
+          <Input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search GIFs…"
+            className="h-9 pl-9 pr-3 border-0 bg-transparent shadow-none focus-visible:ring-0 text-sm placeholder:text-muted-foreground/70"
+          />
+        </div>
       </div>
 
       {!searching && (
-        <div className="flex items-center gap-1 border-b border-border px-2 py-1.5">
-          <TabButton
-            active={tab === "trending"}
-            onClick={() => setTab("trending")}
-            icon={<TrendingUp className="h-3.5 w-3.5" />}
-            label="Trending"
-          />
-          <TabButton
-            active={tab === "favorites"}
-            onClick={() => setTab("favorites")}
-            icon={<Heart className="h-3.5 w-3.5" />}
-            label="Favorites"
-            count={favorites.length}
-          />
-          {onSelectMany && (
-            <button
-              type="button"
-              aria-pressed={multiSelect}
-              onClick={() => { setMultiSelect((v) => !v); setSelected([]); }}
-              className={cn(
-                "ml-auto flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
-                multiSelect ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+        <div className="px-3 py-2 border-b border-border">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1 rounded-xl border border-transparent bg-muted/40 p-0.5">
+              <TabButton
+                active={tab === "trending"}
+                onClick={() => setTab("trending")}
+                icon={<TrendingUp className="h-3.5 w-3.5" />}
+                label="Trending"
+              />
+              <TabButton
+                active={tab === "favorites"}
+                onClick={() => setTab("favorites")}
+                icon={<Heart className="h-3.5 w-3.5" />}
+                label="Favorites"
+                count={favorites.length}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="px-1 text-[10px] font-medium text-muted-foreground">
+                Press &amp; hold to favorite
+              </span>
+              {onSelectMany && (
+                <button
+                  type="button"
+                  aria-pressed={multiSelect}
+                  onClick={() => { setMultiSelect((v) => !v); setSelected([]); }}
+                  className={cn(
+                    "flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors",
+                    multiSelect
+                      ? `bg-[${BRAND}] text-[${BRAND_FOREGROUND}] shadow-sm`
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  {multiSelect ? "Selecting" : "Select multiple"}
+                </button>
               )}
-            >
-              <Check className="h-3.5 w-3.5" />
-              {multiSelect ? "Selecting" : "Select multiple"}
-            </button>
-          )}
-          <span className={cn("pr-1 text-[10px] text-muted-foreground", !onSelectMany && "ml-auto")}>Hover a GIF to favorite it</span>
+            </div>
+          </div>
         </div>
       )}
 
-      <div className="h-[min(420px,58vh)] overflow-y-auto overscroll-contain p-2 sm:h-[380px]">
+      <div className="h-[min(460px,62vh)] sm:h-[440px] flex-1 overflow-y-auto overscroll-contain p-2">
         {showLoading ? (
-          <div className="flex h-full items-center justify-center text-muted-foreground">
-            <Loader2 className="h-5 w-5 animate-spin" />
+          <div className="flex h-full flex-col items-center justify-center gap-2">
+            <Loader2 className="h-6 w-6 text-[hsl(var(--brand))] animate-spin" />
+            <p className="text-xs font-medium text-muted-foreground">Loading GIFs…</p>
           </div>
         ) : error ? (
-          <div className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
-            {error}
+          <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+            <p className="text-sm text-foreground">{error}</p>
+            <button
+              type="button"
+              onClick={() => { setError(null); loadGifs(); }}
+              className="text-xs font-medium text-[--brand] underline-offset-4 hover:underline"
+            >
+              Try again
+            </button>
           </div>
         ) : visibleGifs.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-2 px-4 text-center text-sm text-muted-foreground">
-            {tab === "favorites" && !searching ? (
-              <>
-                <Star className="h-8 w-8 text-muted-foreground/50" />
-                <p>No favorite GIFs yet.</p>
-                <p className="text-xs">Press and hold a GIF — or tap the star — to save it here.</p>
-              </>
-            ) : (
-              <p>No GIFs found.</p>
-            )}
+          <div className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center">
+            <div className="flex h-14 w-14 items-center justify-center rounded-xl bg-[hsl(var(--brand))/0.1] text-[hsl(var(--brand))]">
+              <Sparkles className="h-7 w-7" />
+            </div>
+            <h3 className="text-sm font-semibold text-foreground">
+              {tab === "favorites" ? "No favorite GIFs yet" : "No GIFs found"}
+            </h3>
+            <p className="text-xs text-muted-foreground">
+              {tab === "favorites"
+                ? "Press and hold a GIF — or tap the star — to save it here."
+                : "Try a different search term."}
+            </p>
           </div>
         ) : (
-          <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-3">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4">
             {visibleGifs.map((gif) => {
               const favorited = favoriteIds.has(gif.id);
               const selectedIndex = multiSelect ? selected.findIndex((item) => item.id === gif.id) : -1;
@@ -241,10 +255,12 @@ export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifP
                   onTouchCancel={clearLongPress}
                   onContextMenu={(event) => event.preventDefault()}
                   className={cn(
-                    "group relative cursor-pointer overflow-hidden rounded-md bg-muted select-none",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                    "group relative cursor-pointer overflow-hidden rounded-xl bg-muted select-none aspect-[4/3]",
+                    "transition-all duration-200 ease-out group-hover:scale-105",
+                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--brand))] focus-visible:ring-offset-1",
                     "[-webkit-touch-callout:none] [-webkit-user-select:none] [touch-action:manipulation]",
-                    multiSelect && selectedIndex >= 0 && "ring-2 ring-primary ring-inset",
+                    multiSelect && selectedIndex >= 0 &&
+                      "ring-2 ring-[hsl(var(--brand))] ring-inset shadow-[0_0_0_2px_hsl(var(--brand)/0.35)]",
                   )}
                   title={gif.title}
                 >
@@ -254,36 +270,27 @@ export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifP
                     loading="lazy"
                     decoding="async"
                     draggable={false}
-                    className="aspect-[4/3] w-full object-cover transition-transform group-hover:scale-105"
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
                   />
-                  <div className="absolute inset-0 flex items-center justify-center bg-black/0 transition-colors group-hover:bg-black/20">
-                    <span className="rounded bg-black/70 px-1.5 py-0.5 text-[10px] font-bold tracking-wide text-white opacity-0 transition-opacity group-hover:opacity-100">
-                      GIF
-                    </span>
-                  </div>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/60 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
                   <button
                     type="button"
                     aria-label={favorited ? "Remove from favorites" : "Add to favorites"}
                     aria-pressed={favorited}
                     onClick={(event) => handleFavoriteClick(gif, event)}
                     className={cn(
-                      "absolute left-1 top-1 flex h-7 w-7 items-center justify-center rounded-md",
-                      "bg-black/60 backdrop-blur-sm transition-all hover:bg-black/80",
-                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-yellow-300",
+                      "absolute left-2 top-2 flex h-8 w-8 items-center justify-center rounded-lg",
+                      "bg-white/90 backdrop-blur-sm transition-all duration-200",
                       favorited
-                        ? "opacity-100"
-                        : "opacity-100 sm:opacity-0 sm:group-hover:opacity-100 sm:focus-visible:opacity-100",
+                        ? `text-[${BRAND_FOREGROUND}] shadow-[0_0_0_1px_hsl(var(--brand)/0.35)]`
+                        : "text-white/90 shadow-sm hover:bg-white/95 hover:text-[hsl(var(--brand))]",
+                      "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[hsl(var(--brand))] focus-visible:ring-offset-1",
                     )}
                   >
-                    <Star
-                      className={cn(
-                        "h-4 w-4 transition-colors",
-                        favorited ? "fill-yellow-400 text-yellow-400" : "text-white/90",
-                      )}
-                    />
+                    <Star className={cn("h-4 w-4", favorited ? `fill-[${BRAND}]` : "")} />
                   </button>
                   {multiSelect && selectedIndex >= 0 && (
-                    <span className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-primary text-[11px] font-bold text-primary-foreground shadow">
+                    <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-[hsl(var(--brand))] text-[hsl(var(--brand-foreground))] text-[10px] font-bold shadow-[0_2px_6px_hsl(var(--brand)/0.4)]">
                       {selectedIndex + 1}
                     </span>
                   )}
@@ -294,37 +301,34 @@ export function GifPicker({ onSelect, onSelectMany, maxSelect, className }: GifP
         )}
         {loading && visibleGifs.length > 0 && (
           <div className="flex justify-center py-2 text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
+            <Loader2 className="h-4 w-4 animate-spin text-[hsl(var(--brand))]" />
           </div>
         )}
       </div>
 
       {multiSelect ? (
-        <div className="flex items-center gap-2 border-t border-border px-3 py-2">
-          <span className="text-[11px] text-muted-foreground">
+        <div className="flex items-center justify-between border-t border-border px-3 py-2.5 bg-background/50">
+          <span className="text-xs font-medium text-muted-foreground">
             {selected.length === 0 ? "Tap GIFs to select" : `${selected.length} selected`}
           </span>
-          <span className="ml-auto flex items-center gap-1.5">
+          <div className="flex items-center gap-2">
             <button
               type="button"
               onClick={() => { setMultiSelect(false); setSelected([]); }}
-              className="rounded-md px-2.5 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="rounded-lg px-3 py-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
               Cancel
             </button>
-            <button
-              type="button"
-              disabled={selected.length === 0}
-              onClick={handleSendMany}
-              className="rounded-md bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm transition-opacity disabled:opacity-40"
-            >
-              Send {selected.length > 0 ? `${selected.length} ` : ""}GIF{selected.length === 1 ? "" : "s"}
-            </button>
-          </span>
+            <Button disabled={selected.length === 0} onClick={handleSendMany} size="sm">
+              Send {selected.length} GIF{selected.length === 1 ? "" : "s"}
+            </Button>
+          </div>
         </div>
       ) : (
-        <div className="border-t border-border px-3 py-1.5 text-right text-[10px] text-muted-foreground">
-          Powered by GIPHY
+        <div className="border-t border-border px-3 py-2">
+          <p className="flex items-center justify-center gap-1 text-[10px] font-medium text-muted-foreground">
+            Powered by <span className="text-[hsl(var(--brand))] font-semibold">GIPHY</span>
+          </p>
         </div>
       )}
     </div>
@@ -349,16 +353,18 @@ function TabButton({
       type="button"
       onClick={onClick}
       className={cn(
-        "flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors",
+        "flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-all duration-200",
         active
-          ? "bg-primary/15 text-primary"
+          ? `bg-[hsl(var(--brand))] text-[hsl(var(--brand-foreground))] shadow-[0_0_0_1px_hsl(var(--brand)/0.35)]`
           : "text-muted-foreground hover:bg-muted hover:text-foreground",
       )}
     >
       {icon}
       {label}
       {typeof count === "number" && count > 0 && (
-        <span className="rounded-full bg-muted px-1.5 text-[10px] text-muted-foreground">{count}</span>
+        <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[hsl(var(--brand))]/0.15 text-[hsl(var(--brand))] text-[10px] font-bold px-1.5">
+          {count}
+        </span>
       )}
     </button>
   );

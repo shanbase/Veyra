@@ -62,7 +62,7 @@ function PermissionMatrix({
       {PERMISSION_GROUPS.map((group) => (
         <div key={group.title}>
           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1">{group.title}</p>
-          <div className="rounded-lg border border-border divide-y divide-border overflow-hidden">
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] divide-y divide-white/20 overflow-hidden">
             {group.perms.map((perm) => {
               const on = (bits & perm.bit) === perm.bit;
               return (
@@ -526,7 +526,7 @@ export function RolesSection({ detail, canManage, onChanged }: RolesSectionProps
               </div>
             </div>
           </div>
-          <div className="flex items-center gap-4 rounded-lg border border-border p-3">
+          <div className="flex items-center gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-3 row-hover">
             <RoleIconPreview iconUrl={form.icon_url} color={form.color} />
             <div className="flex-1 min-w-0">
               <Label className="text-sm font-medium">Role Icon</Label>

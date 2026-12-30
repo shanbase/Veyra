@@ -144,7 +144,7 @@ export function NotificationsSettings() {
     label: string,
     hint: string,
   ) => (
-    <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
+    <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 row-hover">
       <div className="space-y-0.5">
         <Label>{label}</Label>
         <p className="text-xs text-muted-foreground">{hint}</p>
@@ -164,9 +164,31 @@ export function NotificationsSettings() {
     </div>
   );
 
+  const toggleRow = (
+    id: string,
+    label: string,
+    hint: string,
+    checked: boolean,
+    onChange: (v: boolean) => void,
+    disabled: boolean,
+    busy: boolean,
+  ) => (
+    <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 row-hover">
+      <div className="space-y-0.5">
+        <Label htmlFor={id}>{label}</Label>
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      </div>
+      {busy ? (
+        <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+      ) : (
+        <Switch id={id} checked={checked} onCheckedChange={onChange} disabled={disabled} />
+      )}
+    </div>
+  );
+
   if (loading) {
     return (
-      <Card>
+      <Card className="glass">
         <CardContent className="flex items-center justify-center py-10 text-muted-foreground">
           <Loader2 className="h-5 w-5 animate-spin" />
         </CardContent>
@@ -176,10 +198,10 @@ export function NotificationsSettings() {
 
   return (
     <>
-      <Card>
+      <Card className="glass">
         <CardHeader>
           <CardTitle className="flex items-center gap-2">
-            <Bell className="h-5 w-5" />
+            <Bell className="h-5 w-5 text-brand" />
             Notifications
           </CardTitle>
           <CardDescription>
@@ -187,74 +209,73 @@ export function NotificationsSettings() {
             channel is set to Nothing. Do Not Disturb still silences everything except mentions.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-4">
           {modeSelect("dm_mode", "Direct messages", "Messages in your DM and group chats.")}
           {modeSelect("global_mode", "Global chat", "Messages in the global chat room.")}
           {modeSelect("announcement_mode", "Announcements", "Admin announcement posts.")}
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="notif-friend-requests">Friend requests</Label>
-              <p className="text-xs text-muted-foreground">Notify me when someone sends or accepts a friend request.</p>
-            </div>
-            <Switch
-              id="notif-friend-requests"
-              checked={prefs.friend_request_notifications}
-              onCheckedChange={(v) => setPrefs((prev) => ({ ...prev, friend_request_notifications: v }))}
-            />
-          </div>
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="notif-message-requests">Message requests</Label>
-              <p className="text-xs text-muted-foreground">Notify me when someone asks to message you, or accepts your request.</p>
-            </div>
-            <Switch
-              id="notif-message-requests"
-              checked={prefs.message_request_notifications}
-              onCheckedChange={(v) => setPrefs((prev) => ({ ...prev, message_request_notifications: v }))}
-            />
-          </div>
 
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-border p-4">
-            <div className="space-y-0.5">
-              <Label htmlFor="digest-cooldown">Digest cooldown</Label>
-              <p className="text-xs text-muted-foreground">
-                Minimum minutes between batched digest notifications.
-              </p>
-            </div>
-            <Input
-              id="digest-cooldown"
-              type="number"
-              min={1}
-              max={1440}
-              value={prefs.digest_cooldown_minutes}
-              onChange={(e) =>
-                setPrefs((prev) => ({ ...prev, digest_cooldown_minutes: Number(e.target.value) }))
-              }
-              className="h-9 w-24 flex-shrink-0"
-            />
-          </div>
-
-          <div className="space-y-3 rounded-lg border border-border p-4">
-            <div>
-              <p className="text-sm font-medium">Phone push (Firebase)</p>
-              <p className="mt-0.5 text-xs text-muted-foreground">
-                Push goes to every device where you&apos;re signed in — the Android app receives
-                Firebase notifications; the desktop app shows system notifications while unfocused.
-                Open the Android app once and allow notifications to register the device.
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="secondary" size="sm" onClick={() => void handleTest()} disabled={testing}>
-                {testing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-                Send test to my devices
-              </Button>
+          <div className="border-t border-white/20 pt-4">
+            {toggleRow(
+              "notif-friend-requests",
+              "Friend requests",
+              "Notify me when someone sends or accepts a friend request.",
+              prefs.friend_request_notifications,
+              (v) => setPrefs((prev) => ({ ...prev, friend_request_notifications: v })),
+              false,
+              false,
+            )}
+            {toggleRow(
+              "notif-message-requests",
+              "Message requests",
+              "Notify me when someone asks to message you, or accepts your request.",
+              prefs.message_request_notifications,
+              (v) => setPrefs((prev) => ({ ...prev, message_request_notifications: v })),
+              false,
+              false,
+            )}
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-white/10 bg-white/[0.02] p-4 row-hover mt-3">
+              <div className="space-y-0.5">
+                <Label htmlFor="digest-cooldown">Digest cooldown</Label>
+                <p className="text-xs text-muted-foreground">
+                  Minimum minutes between batched digest notifications.
+                </p>
+              </div>
+              <Input
+                id="digest-cooldown"
+                type="number"
+                min={1}
+                max={1440}
+                value={prefs.digest_cooldown_minutes}
+                onChange={(e) =>
+                  setPrefs((prev) => ({ ...prev, digest_cooldown_minutes: Number(e.target.value) }))
+                }
+                className="h-9 w-24 flex-shrink-0"
+              />
             </div>
           </div>
 
-          <p className="text-xs text-muted-foreground">
-            The desktop app also shows system notifications for new messages while its window is
-            unfocused, following these same settings.
-          </p>
+          <div className="border-t border-white/20 pt-6">
+            <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+              <div>
+                <p className="text-sm font-medium">Phone push (Firebase)</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Push goes to every device where you&apos;re signed in — the Android app receives
+                  Firebase notifications; the desktop app shows system notifications while unfocused.
+                  Open the Android app once and allow notifications to register the device.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 mt-4">
+                <Button type="button" variant="secondary" size="sm" onClick={() => void handleTest()} disabled={testing}>
+                  {testing ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+                  Send test to my devices
+                </Button>
+              </div>
+            </div>
+            <p className="mt-4 text-xs text-muted-foreground">
+              The desktop app also shows system notifications for new messages while its window is
+              unfocused, following these same settings.
+            </p>
+          </div>
         </CardContent>
       </Card>
       <UnsavedChangesBar

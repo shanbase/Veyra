@@ -11,6 +11,26 @@ import { verifyCaptcha, createEmailToken } from './email.mjs';
 // unknown emails (no account-enumeration timing oracle).
 const DUMMY_PASSWORD_HASH = `${'0'.repeat(32)}:${'0'.repeat(128)}`;
 
+// Deterministic base-avatar assignment for signup (mirrors src/lib/avatars.ts).
+// Users can't choose — one of 5 designs is picked by hashing the user ID, so
+// the same user ID always receives the same avatar.
+const BASE_AVATARS = [
+  '/avatars/base/flower.svg',
+  '/avatars/base/planet.svg',
+  '/avatars/base/lightning.svg',
+  '/avatars/base/message.svg',
+  '/avatars/base/crystal.svg',
+];
+
+function baseAvatarIndex(userId) {
+  let hash = 5381;
+  for (let i = 0; i < userId.length; i++) {
+    hash = ((hash << 5) + hash) + userId.charCodeAt(i);
+    hash |= 0;
+  }
+  return Math.abs(hash) % BASE_AVATARS.length;
+}
+
 export function registerAccountAuthRoutes(app) {
   app.post('/api/auth/signup', async (req, res) => {
     if (!await allowRequest(req, res, 'signup', 5, 60 * 60 * 1000)) return;
@@ -27,8 +47,8 @@ export function registerAccountAuthRoutes(app) {
       await connection.execute('INSERT INTO auth_users (id, email, password_hash) VALUES (?, ?, ?)', [userId, email, await passwordHash(password)]);
       const badges = await foundingMemberBadgeValue(connection);
       await connection.execute(
-        'INSERT INTO profiles (id, username, display_name, username_set, badges) VALUES (?, ?, ?, TRUE, ?)',
-        [userId, username, displayName, badges],
+        'INSERT INTO profiles (id, username, display_name, username_set, badges, avatar_url) VALUES (?, ?, ?, TRUE, ?, ?)',
+        [userId, username, displayName, badges, BASE_AVATARS[baseAvatarIndex(userId)]],
       );
       await connection.execute("INSERT INTO user_roles (id, user_id, role) VALUES (?, ?, 'user')", [randomUUID(), userId]);
       await connection.commit();

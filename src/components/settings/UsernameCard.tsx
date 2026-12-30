@@ -17,17 +17,17 @@ interface UsernameCardProps {
 export function UsernameCard({ username, currentUsername, saving, cooldownLabel, cooldownHint, onUsernameChange, onSave }: UsernameCardProps) {
   const dirty = !!username.trim() && username !== currentUsername;
   return (
-    <Card>
+    <Card className="glass">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <AtSign className="h-5 w-5" />
+          <AtSign className="h-5 w-5 text-brand" />
           Username
         </CardTitle>
         <CardDescription>
           Changing your username will update how you appear in all conversations
         </CardDescription>
       </CardHeader>
-      <CardContent className="space-y-2">
+      <CardContent className="space-y-4">
         <div className="flex gap-3">
           <Input
             value={username}
@@ -39,13 +39,15 @@ export function UsernameCard({ username, currentUsername, saving, cooldownLabel,
             {saving ? "Saving..." : "Save"}
           </Button>
         </div>
-        {cooldownLabel ? (
-          <p className="text-xs text-amber-500">
-            You can change your username again in {cooldownLabel}.
-          </p>
-        ) : (
-          <p className="text-xs text-muted-foreground">{cooldownHint}</p>
-        )}
+        <div className="border-t border-white/20 pt-3">
+          {cooldownLabel ? (
+            <p className="text-xs text-amber-500">
+              You can change your username again in {cooldownLabel}.
+            </p>
+          ) : (
+            <p className="text-xs text-muted-foreground">{cooldownHint}</p>
+          )}
+        </div>
       </CardContent>
     </Card>
   );

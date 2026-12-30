@@ -111,10 +111,10 @@ export default function PasswordSettings() {
   };
 
   return (
-    <Card>
+    <Card className="glass">
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <KeyRound className="h-5 w-5" />
+          <KeyRound className="h-5 w-5 text-brand" />
           Password
         </CardTitle>
         <CardDescription>
@@ -122,112 +122,115 @@ export default function PasswordSettings() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-6">
-        <form onSubmit={handleChange} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor="current">Current password</Label>
-            <div className="relative">
-              <Input
-                id="current"
-                type={showCurrent ? "text" : "password"}
-                value={currentPassword}
-                onChange={(e) => setCurrentPassword(e.target.value)}
-                className="pr-10"
-                required
-              />
-              <button
-                type="button"
-                onClick={() => setShowCurrent(!showCurrent)}
-                className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
-              >
-                {showCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
+        <form onSubmit={handleChange} className="space-y-5">
+          <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4">
+            <div className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor="current">Current password</Label>
+                <div className="relative">
+                  <Input
+                    id="current"
+                    type={showCurrent ? "text" : "password"}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    className="pr-10"
+                    required
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowCurrent(!showCurrent)}
+                    className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {showCurrent ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="new">New password</Label>
+                <div className="relative">
+                  <Input
+                    id="new"
+                    type={showNew ? "text" : "password"}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="pr-10"
+                    required
+                    minLength={8}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNew(!showNew)}
+                    className="absolute right-3 top-3 text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="confirm-new">Confirm new password</Label>
+                <Input
+                  id="confirm-new"
+                  type={showNew ? "text" : "password"}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  required
+                  minLength={8}
+                />
+              </div>
+              <div className="space-y-1 pt-1">
+                <Button
+                  type="submit"
+                  disabled={
+                    loading ||
+                    !currentPassword ||
+                    !newPassword ||
+                    !confirmPassword ||
+                    changeCooldown.remaining > 0
+                  }
+                >
+                  {loading
+                    ? "Updating..."
+                    : changeCooldown.remaining > 0
+                    ? `Try again in ${formatCooldown(changeCooldown.remaining)}`
+                    : "Update password"}
+                </Button>
+              </div>
             </div>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="new">New password</Label>
-            <div className="relative">
-              <Input
-                id="new"
-                type={showNew ? "text" : "password"}
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="pr-10"
-                required
-                minLength={8}
-              />
-              <button
-                type="button"
-                onClick={() => setShowNew(!showNew)}
-                className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
-              >
-                {showNew ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-              </button>
-            </div>
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor="confirm-new">Confirm new password</Label>
-            <Input
-              id="confirm-new"
-              type={showNew ? "text" : "password"}
-              value={confirmPassword}
-              onChange={(e) => setConfirmPassword(e.target.value)}
-              required
-              minLength={8}
-            />
-          </div>
-          <div className="space-y-1">
+
+          <div className="border-t border-white/20 pt-6">
+            <p className="text-sm font-medium mb-1">Forgot your current password?</p>
+            <p className="text-xs text-muted-foreground mb-3">
+              We&apos;ll email a reset link to <span className="font-mono">{user?.email}</span>. You can request one
+              email per minute.
+            </p>
+            {siteKey && (
+              <div className="flex justify-start mb-3">
+                <HCaptcha
+                  ref={captchaRef}
+                  sitekey={siteKey}
+                  theme="dark"
+                  onVerify={(token) => setCaptchaToken(token)}
+                  onExpire={() => setCaptchaToken(null)}
+                />
+              </div>
+            )}
             <Button
-              type="submit"
-              disabled={
-                loading ||
-                !currentPassword ||
-                !newPassword ||
-                !confirmPassword ||
-                changeCooldown.remaining > 0
-              }
+              variant="outline"
+              onClick={sendResetEmail}
+              disabled={resetting || resetCooldown.remaining > 0 || (!!siteKey && !captchaToken)}
+              className="gap-2"
             >
-              {loading
-                ? "Updating..."
-                : changeCooldown.remaining > 0
-                ? `Try again in ${formatCooldown(changeCooldown.remaining)}`
-                : "Update password"}
+              <Mail className="h-4 w-4" />
+              {resetting
+                ? "Sending..."
+                : resetCooldown.remaining > 0
+                ? `Wait ${formatCooldown(resetCooldown.remaining)}`
+                : "Send password reset email"}
             </Button>
           </div>
         </form>
-
-        <div className="border-t pt-4">
-          <p className="text-sm font-medium mb-1">Forgot your current password?</p>
-          <p className="text-xs text-muted-foreground mb-3">
-            We'll email a reset link to <span className="font-mono">{user?.email}</span>. You can request one
-            email per minute.
-          </p>
-          {siteKey && (
-            <div className="flex justify-start mb-3">
-              <HCaptcha
-                ref={captchaRef}
-                sitekey={siteKey}
-                theme="dark"
-                onVerify={(token) => setCaptchaToken(token)}
-                onExpire={() => setCaptchaToken(null)}
-              />
-            </div>
-          )}
-          <Button
-            variant="outline"
-            onClick={sendResetEmail}
-            disabled={resetting || resetCooldown.remaining > 0 || (!!siteKey && !captchaToken)}
-            className="gap-2"
-          >
-            <Mail className="h-4 w-4" />
-            {resetting
-              ? "Sending..."
-              : resetCooldown.remaining > 0
-              ? `Wait ${formatCooldown(resetCooldown.remaining)}`
-              : "Send password reset email"}
-          </Button>
-        </div>
       </CardContent>
-
     </Card>
   );
 }
