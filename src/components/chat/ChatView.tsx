@@ -2633,10 +2633,12 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                         }
                       : undefined
                   }
-                  className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-150 rounded-lg px-2 sm:px-3 ${isChainStart ? 'py-1' : 'py-0'} hover:bg-muted/50 items-start min-w-0 ${
-                    messageMentionsMe(message.content, myUsername, myRoleIds) && message.sender_id !== user?.id
-                      ? "ring-1 ring-destructive/40 bg-destructive/[0.04]"
-                      : ""
+                  className={`relative flex gap-1.5 sm:gap-3 group transition-colors duration-200 rounded-xl px-2 sm:px-3 ${isChainStart ? 'py-1.5' : 'py-0.5'} items-start min-w-0 ${isOwn ? 'justify-end' : 'justify-start'} ${
+                    isOwn
+                      ? 'hover:bg-primary/[0.06]'
+                      : messageMentionsMe(message.content, myUsername, myRoleIds) && message.sender_id !== user?.id
+                      ? 'ring-1 ring-destructive/40 bg-destructive/[0.04]'
+                      : 'hover:bg-muted/50'
                   } ${isMobile ? 'select-none [-webkit-touch-callout:none] [touch-action:pan-y]' : ''}`}
 
                   style={{ willChange: 'transform' }}
@@ -2777,7 +2779,7 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
 
                 {!isChainStart ? (
                   <div className="relative w-7 sm:w-8 flex-shrink-0">
-                    <span className="absolute inset-x-0 top-1 hidden group-hover:block text-center text-[9px] leading-tight text-muted-foreground/60 whitespace-nowrap">
+                    <span className="absolute inset-x-0 top-1 hidden group-hover:block text-center text-[10px] leading-tight text-muted-foreground/70 whitespace-nowrap">
                       {formatMessageTime(message.created_at)}
                     </span>
                   </div>
@@ -3103,10 +3105,9 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
                                   onClick={() => toggleReaction(message.id, emoji)}
                                   className={`inline-flex items-center justify-center gap-1 min-w-[44px] h-9 sm:h-8 px-2 rounded-lg border text-sm font-medium transition-colors ${
                                     reacted
-                                      ? "border-[#5865f2] text-foreground"
+                                      ? "border-brand bg-brand/[0.10] text-foreground"
                                       : "bg-muted border-border hover:bg-muted/80"
                                   }`}
-                                  style={reacted ? { backgroundColor: "#1a1d41" } : undefined}
                                 >
                                   {emoji.startsWith(":") && emoji.endsWith(":") && globalEmojiMap[emoji.slice(1, -1)] ? (
                                     <SignedChatImage

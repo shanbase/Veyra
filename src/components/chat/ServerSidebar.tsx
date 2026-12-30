@@ -435,8 +435,8 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
       <div
         key={thread.id}
         className={cn(
-          "group relative flex items-center gap-1.5 rounded-md mx-2 ml-7 px-2 py-1 text-[13px] cursor-pointer transition-colors",
-          activeThread ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium" : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
+          "group relative flex items-center gap-1.5 rounded-xl mx-2 ml-7 px-2 py-1 text-[13px] cursor-pointer transition-colors",
+          activeThread ? "bg-brand/[0.08] font-medium text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-sidebar-foreground",
         )}
       >
         {unread > 0 && !activeThread && (
@@ -497,8 +497,10 @@ export function ServerSidebar({ serverId, selectedChannelId, onSelectChannel }: 
                 else setDraggedChannelId(null);
               }}
               className={cn(
-                "group relative flex items-center gap-1 rounded-md mx-2 px-2 py-2.5 sm:py-1.5 text-sm cursor-pointer transition-colors",
-                active ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium" : "text-muted-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
+                "group relative flex items-center gap-1 rounded-xl mx-2 px-2 py-2.5 sm:py-1.5 text-sm cursor-pointer transition-colors",
+                active
+                  ? "bg-brand/[0.08] font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-muted/50 hover:text-sidebar-foreground",
                 draggedChannelId === channel.id && "opacity-50",
               )}
             >

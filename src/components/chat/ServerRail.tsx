@@ -57,10 +57,10 @@ function RailButton({
           type="button"
           onClick={onClick}
           className={cn(
-            "group relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl transition-all duration-200",
+            "group relative flex items-center justify-center w-11 h-11 sm:w-12 sm:h-12 rounded-2xl transition-all duration-300",
             active
-              ? "bg-primary text-primary-foreground"
-              : "bg-sidebar-accent/70 text-sidebar-foreground hover:bg-primary hover:text-primary-foreground",
+              ? "bg-brand text-brand-foreground shadow-[0_0_0_1px_hsl(var(--brand)/0.3)]"
+              : "bg-white/[0.03] text-sidebar-foreground/80 hover:bg-white/[0.08] hover:text-brand",
           )}
           aria-label={label}
         >
@@ -132,7 +132,7 @@ export function ServerRail({ selectedServerId, onSelectServer }: ServerRailProps
   };
 
   return (
-    <div className="flex flex-col items-center gap-2.5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+    <div className="flex flex-col items-center gap-2.5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] w-full h-full overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-l border-white/5 bg-sidebar-background/50 backdrop-blur-sm">
       <RailButton
         label="Direct Messages"
         active={!selectedServerId && !params.serverId}

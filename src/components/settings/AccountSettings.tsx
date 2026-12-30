@@ -225,13 +225,13 @@ export function AccountSettings() {
               <p className="py-1 text-sm text-muted-foreground">No active sessions found.</p>
             ) : (
               sessions.map((session) => (
-                <div key={session.id} className="flex items-center gap-3 rounded-lg border border-border px-3 py-2.5">
+                <div key={session.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-2.5">
                   <MonitorSmartphone className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium">
                       {session.current ? "This device" : "Another device"}
                       {session.current && (
-                        <span className="ml-2 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-medium text-emerald-500">Current</span>
+                        <span className="ml-2 rounded-full bg-brand/[0.12] px-2 py-0.5 text-[11px] font-medium text-brand">Current</span>
                       )}
                     </p>
                     <p className="truncate text-xs text-muted-foreground">

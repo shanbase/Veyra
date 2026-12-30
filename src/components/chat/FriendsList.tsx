@@ -103,10 +103,10 @@ function SidebarNavRow({
     <button
       type="button"
       onClick={onClick}
-      className={`flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors ${
+      className={`flex w-full items-center gap-3 rounded-xl px-2.5 py-1.5 text-sm font-medium transition-colors ${
         active
-          ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground"
-          : "text-sidebar-foreground/75 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+          ? "bg-brand/[0.10] text-brand"
+          : "text-sidebar-foreground/75 hover:bg-muted/50 hover:text-sidebar-foreground"
       }`}
     >
       {icon}
@@ -719,10 +719,10 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                     onMouseEnter={() => prefetchMessages(g.id, false)}
                     onTouchStart={() => prefetchMessages(g.id, false)}
                     onFocus={() => prefetchMessages(g.id, false)}
-                    className={`flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors w-full text-left ${
+                    className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl transition-colors w-full text-left ${
                       selectedConversationId === g.id
-                        ? "bg-sidebar-accent"
-                        : "hover:bg-sidebar-accent/50"
+                        ? "bg-brand/[0.08] font-medium text-foreground"
+                        : "hover:bg-muted/50"
                     }`}
                   >
                     <GroupAvatar members={g.member_previews} name={g.name} size="sm" />
@@ -768,10 +768,10 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
               return (
                 <div
                   key={conv.id}
-                  className={`flex items-center gap-2.5 px-2 py-1.5 rounded-lg transition-colors ${
+                  className={`flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl transition-colors ${
                     selectedConversationId === conv.id
-                      ? "bg-sidebar-accent"
-                      : "hover:bg-sidebar-accent/50"
+                      ? "bg-brand/[0.08] font-medium text-foreground"
+                      : "hover:bg-muted/50"
                   }`}
                 >
                   <button
@@ -789,8 +789,8 @@ export function FriendsList({ onSelectConversation, selectedConversationId }: Fr
                         </AvatarFallback>
                       </Avatar>
                       <span
-                        className={`absolute bottom-0 right-0 h-2.5 w-2.5 rounded-full border-2 border-sidebar ${
-                          isOnline ? "bg-green-500" : "bg-muted-foreground"
+                        className={`absolute bottom-0 right-0 h-3 w-3 rounded-full border-2 border-card ${
+                          isOnline ? "bg-emerald-400" : "bg-muted-foreground"
                         }`}
                       />
                     </div>

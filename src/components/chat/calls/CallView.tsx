@@ -60,7 +60,7 @@ function AvatarFallback({ name, className }: { name: string; className?: string 
   return (
     <div
       className={cn(
-        "flex h-full w-full items-center justify-center bg-gradient-to-br from-primary/40 via-zinc-800 to-zinc-900 font-bold text-white",
+        "flex h-full w-full items-center justify-center bg-gradient-to-br from-brand/20 via-card/50 to-card/80 font-bold text-brand",
         className,
       )}
     >
@@ -114,9 +114,9 @@ function ParticipantTile({
   return (
     <div
       className={cn(
-        "relative overflow-hidden bg-zinc-900 transition-all duration-150",
+        "relative overflow-hidden bg-card/80 border border-white/10 transition-all duration-200",
         fill ? "h-full w-full min-h-0 rounded-xl" : "aspect-video w-full rounded-2xl",
-        speaking ? "ring-[3px] ring-emerald-400" : "ring-1 ring-white/10",
+        speaking ? "ring-[3px] ring-emerald-400 shadow-[0_0_0_4px_hsl(var(--brand)/0.25)]" : "ring-1 ring-white/10",
       )}
     >
       {participant.cameraTrack ? (
@@ -564,15 +564,17 @@ export function CallView({
             >
               <MonitorUp className="h-6 w-6" />
             </button>
-            <button
+            <Button
               type="button"
               onClick={onEnd}
               aria-label="End call"
               title="End call"
-              className="flex h-16 w-16 items-center justify-center rounded-full bg-red-500 text-white shadow-xl transition-all hover:bg-red-600 active:scale-95"
+              size="icon"
+              variant="destructive"
+              className="h-16 w-16 shadow-xl"
             >
               <Phone className="h-7 w-7 rotate-[135deg]" />
-            </button>
+            </Button>
           </div>
         </div>
       )}

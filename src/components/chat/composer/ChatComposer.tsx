@@ -215,10 +215,10 @@ export function ChatComposer({
         </div>
       ) : null}
       {canPost && replyingTo && (
-        <div className="-mb-1 flex items-center gap-2 rounded-t-lg bg-muted/70 px-3 py-2">
-          <Reply className="h-4 w-4 flex-shrink-0 text-muted-foreground" />
-          <p className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-            <span className="font-medium text-foreground/80">
+        <div className="-mb-1 flex items-center gap-2 rounded-t-xl bg-brand/[0.08] border-t border-b border-brand/20 px-3 py-2.5">
+          <Reply className="h-4 w-4 flex-shrink-0 text-brand" />
+          <p className="min-w-0 flex-1 truncate text-xs text-foreground/90">
+            <span className="font-medium text-foreground">
               Replying to {replyingTo.sender?.display_name || replyingTo.sender?.username || "Unknown"}
             </span>
             {replyingTo.content ? <span> — {replyingTo.content}</span> : null}
@@ -227,7 +227,7 @@ export function ChatComposer({
             type="button"
             size="icon"
             variant="ghost"
-            className="h-6 w-6 flex-shrink-0"
+            className="h-6 w-6 flex-shrink-0 text-foreground/70 hover:text-destructive hover:bg-destructive/10"
             onClick={onCancelReply}
           >
             <X className="h-4 w-4" />
@@ -249,9 +249,9 @@ export function ChatComposer({
               {mediaPreviews.map((preview, index) => (
                 <div key={index} className="relative flex-shrink-0">
                   {preview.type === "video" ? (
-                    <div className="relative w-20 h-20 bg-muted rounded-lg overflow-hidden">
+                    <div className="relative w-20 h-20 bg-card/50 border border-white/10 rounded-xl overflow-hidden">
                       <video src={preview.url} className="w-full h-full object-cover" muted playsInline preload="metadata" />
-                      <div className="absolute inset-0 flex items-center justify-center bg-black/30">
+                      <div className="absolute inset-0 flex items-center justify-center bg-black/40 backdrop-blur-sm">
                         <Play className="h-5 w-5 text-white" />
                       </div>
                     </div>
@@ -259,19 +259,19 @@ export function ChatComposer({
                     <img
                       src={preview.url}
                       alt={`Attachment ${index + 1}`}
-                      className="w-20 h-20 object-cover rounded-lg"
+                      className="w-20 h-20 object-cover rounded-xl border border-white/10"
                     />
                   ) : (
                     <div
-                      className="w-20 h-20 bg-muted rounded-lg flex flex-col items-center justify-center px-1 text-center"
+                      className="w-20 h-20 bg-card/50 border border-white/10 rounded-xl flex flex-col items-center justify-center px-1 text-center"
                       title={preview.file?.name}
                     >
                       {preview.type === "music" ? (
-                        <Music className="h-6 w-6 text-primary mb-1" />
+                        <Music className="h-6 w-6 text-brand mb-1" />
                       ) : (
-                        <FileText className="h-6 w-6 text-primary mb-1" />
+                        <FileText className="h-6 w-6 text-brand mb-1" />
                       )}
-                      <span className="text-[10px] leading-tight truncate w-full">
+                      <span className="text-[10px] leading-tight truncate w-full text-muted-foreground">
                         {preview.file?.name}
                       </span>
                     </div>
@@ -280,7 +280,7 @@ export function ChatComposer({
                     type="button"
                     size="icon"
                     variant="destructive"
-                    className="absolute -top-1 -right-1 h-5 w-5 rounded-full"
+                    className="absolute -top-1 -right-1 h-6 w-6 rounded-full bg-black/50 hover:bg-destructive text-destructive-foreground shadow-md transition-colors"
                     onClick={() => onRemovePreview(index)}
                   >
                     <X className="h-3 w-3" />
@@ -302,7 +302,7 @@ export function ChatComposer({
                   key={preset}
                   type="button"
                   onClick={() => onValueChange(preset)}
-                  className="text-xs px-3 py-1.5 rounded-full bg-muted hover:bg-muted/70 border border-border transition-colors disabled:opacity-50 disabled:pointer-events-none"
+                  className="text-xs px-3 py-1.5 rounded-full border border-border/60 bg-muted/50 hover:bg-brand/[0.08] hover:text-brand hover:border-brand/30 transition-colors disabled:opacity-50 disabled:pointer-events-none"
                 >
                   {preset}
                 </button>
@@ -310,7 +310,7 @@ export function ChatComposer({
             </div>
           )}
 
-          <div data-emoji-anchor="true" className={`flex items-end gap-0.5 bg-muted/70 px-2 py-1 transition-colors focus-within:bg-accent ${replyingTo ? "-mt-1 rounded-b-lg rounded-t-none" : "rounded-lg"}`}>
+          <div data-emoji-anchor="true" className={`flex items-end gap-0.5 bg-card/90 border border-white/10 px-2 py-1.5 transition-colors focus-within:border-brand/40 focus-within:ring-1 focus-within:ring-brand/30 ${replyingTo ? "-mt-1 rounded-b-xl rounded-t-none" : "rounded-xl"}`}>
             <input
               ref={fileInputRef}
               type="file"
@@ -324,7 +324,7 @@ export function ChatComposer({
               size="icon"
               variant="ghost"
               title="Upload a file"
-              className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+              className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand transition-colors"
               onClick={() => fileInputRef.current?.click()}
             >
               <Plus className="h-6 w-6" />
@@ -448,8 +448,8 @@ export function ChatComposer({
                       size="icon"
                       variant="ghost"
                       title="Send a GIF"
-                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
-                    >
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand transition-colors"
+                      >
                       <span className="rounded-[4px] border border-current px-1 py-px text-[9px] font-extrabold leading-none">GIF</span>
                     </Button>
                   </SheetTrigger>
@@ -468,7 +468,7 @@ export function ChatComposer({
                       variant="ghost"
                       title="Emoji and stickers"
                       aria-label="Emoji and stickers"
-                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand transition-colors"
                     >
                       <Smile className="h-6 w-6" />
                     </Button>
@@ -499,8 +499,8 @@ export function ChatComposer({
                       size="icon"
                       variant="ghost"
                       title="Send a GIF"
-                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground px-0"
-                    >
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand transition-colors"
+                      >
                       <span className="rounded-[4px] border border-current px-1 py-px text-[9px] font-extrabold leading-none">GIF</span>
                     </Button>
                   </PopoverTrigger>
@@ -520,7 +520,7 @@ export function ChatComposer({
                       variant="ghost"
                       title="Emoji and stickers"
                       aria-label="Emoji and stickers"
-                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                      className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand transition-colors"
                     >
                       <Smile className="h-6 w-6" />
                     </Button>
@@ -548,7 +548,7 @@ export function ChatComposer({
                 conversationId={conversationIdProp}
                 messagesTable={messagesTable}
                 trigger={
-                  <Button type="button" size="icon" variant="ghost" title="Create poll" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground">
+                  <Button type="button" size="icon" variant="ghost" title="Create poll" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand transition-colors">
                     <BarChart3 className="h-5 w-5" />
                   </Button>
                 }
@@ -558,7 +558,7 @@ export function ChatComposer({
             {value.trim() || mediaPreviews.length > 0 ? (
               <>
                 <div className="mx-1 h-6 w-px self-center bg-border" aria-hidden="true" />
-                <Button type="submit" size="icon" variant="ghost" disabled={sending} title="Send" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-foreground hover:text-foreground">
+                <Button type="submit" size="icon" variant="default" disabled={sending} title="Send" className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0">
                   <SendHorizontal className="h-5 w-5" />
                 </Button>
               </>
@@ -569,7 +569,7 @@ export function ChatComposer({
                 variant="ghost"
                 onClick={voiceRecorder.startRecording}
                 title="Record voice message"
-                className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:text-foreground"
+                className="h-11 w-11 sm:h-9 sm:w-9 flex-shrink-0 rounded-full text-muted-foreground hover:bg-brand/[0.08] hover:text-brand hover:shadow-[0_0_0_1px_hsl(var(--brand)/0.2)] transition-colors"
               >
                 <Mic className="h-5 w-5" />
               </Button>

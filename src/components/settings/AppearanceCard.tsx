@@ -29,10 +29,10 @@ export function AppearanceCard() {
                 type="button"
                 onClick={() => setTheme(option.value)}
                 aria-pressed={active}
-                className={`flex flex-col items-stretch gap-2.5 rounded-lg border p-3 transition-colors ${
+                className={`flex flex-col items-stretch gap-2.5 rounded-xl border p-3 transition-all duration-200 ${
                   active
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border hover:bg-muted/50"
+                    ? "border-brand bg-brand/[0.08] text-brand shadow-[0_0_0_1px_hsl(var(--brand)/0.2)]"
+                    : "border-border hover:bg-muted/50 hover:text-foreground"
                 }`}
               >
                 <span
