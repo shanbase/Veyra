@@ -50,7 +50,7 @@ export function loadServerBundle(serverId: string, force = false): Promise<Serve
     const bundle: ServerBundle = {
       detail,
       categories: ch.categories,
-      channels: ch.channels.filter((c) => c.kind === "channel"),
+      channels: ch.channels.filter((c) => c.kind === "channel" || c.kind === "voice"),
       threads: ch.threads || [],
     };
     cache.set(serverId, bundle);

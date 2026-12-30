@@ -457,7 +457,7 @@ export function ChatComposer({
                     side="bottom"
                     className="rounded-t-2xl border-t border-border p-0 pb-[env(safe-area-inset-bottom)]"
                   >
-                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} onSelectMany={onGifSelectMany ? (gifs) => { setMentionState(null); setEmojiState(null); onGifSelectMany(gifs); } : undefined} maxSelect={gifSelectionLimit} className="w-full" />
+                    <GifPicker open={gifPickerOpen} onOpenChange={onGifPickerOpenChange} onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} className="w-full" />
                   </SheetContent>
                 </Sheet>
                 <Sheet open={expressionOpen} onOpenChange={setExpressionOpen}>
@@ -509,7 +509,7 @@ export function ChatComposer({
                     side="top"
                     align="end"
                   >
-                    <GifPicker onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} onSelectMany={onGifSelectMany ? (gifs) => { setMentionState(null); setEmojiState(null); onGifSelectMany(gifs); } : undefined} maxSelect={gifSelectionLimit} />
+                    <GifPicker open={gifPickerOpen} onOpenChange={onGifPickerOpenChange} onSelect={(gif) => { setMentionState(null); setEmojiState(null); onGifSelect(gif); }} />
                   </PopoverContent>
                 </Popover>
                 <Popover open={expressionOpen} onOpenChange={setExpressionOpen}>

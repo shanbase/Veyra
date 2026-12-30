@@ -41,6 +41,7 @@ import {
   clearNativeOngoingCall,
 } from "@/lib/calls/nativeCallBridge";
 import { AttachedTrack, CallView, formatDuration, ParticipantAvatar } from "./CallView";
+import { VoiceChannelOverlay } from "./VoiceChannelOverlay";
 import { useCallRoom } from "./useCallRoom";
 
 export interface ActiveCall {
@@ -359,11 +360,45 @@ function ActiveCallSession({
     onRemoteJoined,
   });
 
+  const [deafened, setDeafened] = useState(false);
+  const toggleDeafen = useCallback(() => setDeafened((d) => !d), []);
+
   const leaveRoom = room.leave;
   const handleEnd = useCallback(() => {
     leaveRoom();
     onEnd();
   }, [leaveRoom, onEnd]);
+
+  // Voice channels use a Discord-style non-intrusive overlay instead of the
+  // full-screen Messenger-style CallView. Group/1-to-1 calls keep CallView.
+  const isVoiceChannel = !!call.channelId;
+  const voiceParticipants = useMemo(
+    () =>
+      room.participants.map((p) => ({
+        identity: p.identity,
+        name: p.name,
+        avatarUrl: p.avatarUrl,
+        isLocal: p.isLocal,
+        micEnabled: p.micEnabled,
+        speaking: room.speakingIds.has(p.identity),
+      })),
+    [room.participants, room.speakingIds],
+  );
+
+  if (isVoiceChannel) {
+    return (
+      <VoiceChannelOverlay
+        channelId={call.channelId}
+        channelName={call.title}
+        onLeave={handleEnd}
+        onToggleMic={room.toggleMic}
+        onToggleDeafen={toggleDeafen}
+        micOn={room.micOn}
+        deafened={deafened}
+        participants={voiceParticipants}
+      />
+    );
+  }
 
   if (minimized) {
     return <MinimizedCallCard room={room} title={call.title} onExpand={onExpand} onEnd={handleEnd} />;
