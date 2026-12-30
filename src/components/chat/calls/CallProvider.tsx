@@ -385,6 +385,12 @@ function ActiveCallSession({
     [room.participants, room.speakingIds],
   );
 
+  if (minimized) {
+    return <MinimizedCallCard room={room} title={call.title} onExpand={onExpand} onEnd={handleEnd} />;
+  }
+
+  // Voice channels use a Discord-style non-intrusive overlay instead of the
+  // full-screen Messenger-style CallView. Group/1-to-1 calls keep CallView.
   if (isVoiceChannel) {
     return (
       <VoiceChannelOverlay
@@ -398,10 +404,6 @@ function ActiveCallSession({
         participants={voiceParticipants}
       />
     );
-  }
-
-  if (minimized) {
-    return <MinimizedCallCard room={room} title={call.title} onExpand={onExpand} onEnd={handleEnd} />;
   }
 
   return (

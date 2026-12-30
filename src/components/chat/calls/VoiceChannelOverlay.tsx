@@ -66,9 +66,6 @@ export function VoiceChannelOverlay({
   deafened,
   participants,
 }: VoiceChannelOverlayProps) {
-  const local = participants.find((p) => p.isLocal);
-  const remote = participants.filter((p) => !p.isLocal);
-  const speakingRemote = remote.filter((p) => p.speaking);
 
   return (
     <div className="fixed bottom-3 right-3 z-[65] w-[20rem] max-w-[calc(100vw-1.5rem)] overflow-hidden rounded-[1.75rem] border border-white/10 bg-zinc-950/95 text-white shadow-2xl backdrop-blur sm:bottom-4 sm:right-4">

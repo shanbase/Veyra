@@ -396,12 +396,20 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     joinVoice(conversationIdProp, channelInfo?.name || "Voice channel");
   }, [isActive, isVoiceChannel, conversationIdProp, joinVoice, channelInfo?.name]);
   // Full call view only while viewing the call's own conversation/channel;
-  // navigating away collapses to the floating minimized call card.
+  // navigating away collapses to the floating minimized call card. Voice
+  // channel calls are minimized when you're not in the voice channel so the
+  // overlay doesn't follow you into DMs/other chats.
   useEffect(() => {
     if (!activeCall || !conversationIdProp) return;
     const mine =
       activeCall.conversationId === conversationIdProp || activeCall.channelId === conversationIdProp;
-    if (mine) setMinimized(!isActive);
+    if (mine) {
+      setMinimized(!isActive);
+    } else if (activeCall.channelId) {
+      // Voice channel call but viewing a different conversation — minimize it
+      // so the Discord-style overlay doesn't appear on top of DMs etc.
+      setMinimized(true);
+    }
   }, [isActive, activeCall, conversationIdProp, setMinimized]);
   const [messages, setMessages] = useState<Message[]>([]);
   const [pinnedMessages, setPinnedMessages] = useState<Message[]>([]);
