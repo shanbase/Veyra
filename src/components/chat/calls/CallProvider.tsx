@@ -824,6 +824,9 @@ export function CallProvider({ children }: { children: ReactNode }) {
   // ringing/active call resumes even if this device missed the broadcast.
   const refreshCallState = useCallback(
     (conversationId: string) => {
+      // Never clobber an existing active call — e.g. a voice channel call
+      // with channelId must not be replaced by a DM-style call without one.
+      if (activeCallRef.current) return;
       void getCallState(conversationId)
         .then((call) => {
           if (!call) return;
@@ -835,20 +838,24 @@ export function CallProvider({ children }: { children: ReactNode }) {
               callId: call.id,
             });
           } else if (call.state === "active" && !activeCallRef.current) {
-            setActiveCall({
-              key: `conv:${call.conversation_id}`,
-              video: !!call.video,
-              conversationId: call.conversation_id,
-              callId: call.id,
-              initiator: call.caller_id === meId,
-              title: "Call",
+            setActiveCall((cur) => {
+              if (cur) return cur;
+              return {
+                key: `conv:${call.conversation_id}`,
+                video: !!call.video,
+                conversationId: call.conversation_id,
+                callId: call.id,
+                initiator: call.caller_id === meId,
+                title: "Call",
+              };
             });
             setMinimized(false);
             void fetchProfileAvatarUrl(call.caller_id === meId ? null : call.caller_id).then((avatarUrl) => {
               if (avatarUrl) {
-                setActiveCall((cur) =>
-                  cur && cur.callId === call.id ? { ...cur, avatarUrl } : cur,
-                );
+                setActiveCall((cur) => {
+                  if (!cur) return cur;
+                  return cur.callId === call.id ? { ...cur, avatarUrl } : cur;
+                });
               }
             });
           }
