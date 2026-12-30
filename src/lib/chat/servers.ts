@@ -113,7 +113,7 @@ export interface ServerChannel {
 /** Servers are parked while Veyra focuses on DMs/global/announcements.
  *  Flip to true to restore the rail, sidebar, members panel, and routes.
  *  Server-side creation/join are blocked to match (see rpc/servers.mjs). */
-export const SERVERS_ENABLED = false;
+export const SERVERS_ENABLED = true;
 
 export const VOICE_USER_LIMIT_OPTIONS: Array<[number, string]> = [
   [0, "Unlimited"],
