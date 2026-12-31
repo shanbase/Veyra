@@ -404,7 +404,10 @@ export function ChatView({ conversationId: conversationIdProp, onBack, onOpenSer
     const mine =
       activeCall.conversationId === conversationIdProp || activeCall.channelId === conversationIdProp;
     if (mine) {
-      setMinimized(!isActive);
+      // Don't force the call full-screen just because this chat is open. A call
+      // resumed while opening this chat (refreshCallState) opens minimized so the
+      // messages stay visible; only collapse when navigating away.
+      if (!isActive) setMinimized(true);
     } else if (activeCall.channelId) {
       // Voice channel call but viewing a different conversation — minimize it
       // so the Discord-style overlay doesn't appear on top of DMs etc.

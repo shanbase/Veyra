@@ -446,6 +446,26 @@ export async function getActiveCallForConversation(conversationId, userId) {
     await applyCallAction({ callId: call.id, userId: call.caller_id, action: 'expire' }).catch(() => {});
     return null;
   }
+  // A direct (dm:) call whose media room is empty is dead even if the state
+  // row never transitioned (hung-up or killed client, missed webhook). Finalize
+  // it here so opening the DM does not resurrect CallView and the stuck active
+  // row does not block starting a new call in that conversation.
+  if (call.state === 'active') {
+    const members = await sessionMembers(call);
+    if (isDirectCall(call, members)) {
+      const remaining = await activeParticipantCount(call.id);
+      if (remaining <= 0) {
+        const outcome = call.answered_at ? 'completed' : 'missed';
+        await finalizeCall(call, outcome);
+        await publishCallChange(
+          { ...call, state: outcome === 'completed' ? 'ended' : outcome },
+          ['state', 'ended_at'],
+        );
+        await notifyCallEnded(call, outcome === 'completed' ? 'ended' : 'missed');
+        return null;
+      }
+    }
+  }
   return call;
 }
 

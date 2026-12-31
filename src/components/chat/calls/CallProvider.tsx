@@ -850,7 +850,12 @@ export function CallProvider({ children }: { children: ReactNode }) {
                 title: "Call",
               };
             });
-            setMinimized(false);
+            // Resume a call discovered while opening this chat as minimized so the
+            // messages stay visible; the user can expand from the call card. Forcing
+            // full-screen CallView here takes over the DM and, for a stale active
+            // session whose end action never landed, shows a dead call screen with
+            // no way back to the conversation.
+            setMinimized(true);
             void fetchProfileAvatarUrl(call.caller_id === meId ? null : call.caller_id).then((avatarUrl) => {
               if (avatarUrl) {
                 setActiveCall((cur) => {
